@@ -14,6 +14,9 @@ private let index = ShortcutIndex(["/kl": "Keyloom expanded this ✓"])
 private var buffer = TypingBuffer(capacity: index.longestShortcut)
 private var tap: CFMachPort?
 private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
+/// One private-state source for the process lifetime, used only on the main thread (expand runs on the main queue).
+/// Suspected cause of a 16 KB VM-region-per-expansion leak when created per call (docs/BENCHMARKS.md §4).
+private let eventSource = CGEventSource(stateID: .privateState)
 
 /// Keys that move the caret or commit text: after them the buffer no longer reflects what precedes the caret.
 private let resetKeys: Set<Int> = [
@@ -61,7 +64,7 @@ private func expand(deleting count: Int, insert text: String) {
         fputs("KeyloomAgent: match detected; PostEvent unavailable, expansion skipped\n", stderr)
         return
     }
-    let source = CGEventSource(stateID: .privateState)
+    let source = eventSource
     for _ in 0..<count {
         post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: true))
         post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: false))
