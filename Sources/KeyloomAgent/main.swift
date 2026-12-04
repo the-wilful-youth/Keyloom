@@ -1,0 +1,110 @@
+// KeyloomAgent — Phase 0: smallest agent that expands a predefined shortcut system-wide.
+// Links CoreGraphics + Carbon.HIToolbox only (no AppKit/SwiftUI). Idles in CFRunLoopRun with no timers.
+import Carbon.HIToolbox
+import CoreGraphics
+import KeyloomCore
+import os
+
+private let log = Logger(subsystem: "com.keyloom.agent", category: "agent")
+/// Stamped on every event we post so our own tap ignores it (prevents recursive expansion).
+private let selfMarker: Int64 = 0x4B4C_4F4D // "KLOM"
+
+// shortcut: one hard-coded snippet; Phase 2 loads the index from SQLite.
+private let index = ShortcutIndex(["/kl": "Keyloom expanded this ✓"])
+private var buffer = TypingBuffer(capacity: index.longestShortcut)
+private var tap: CFMachPort?
+private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
+
+/// Keys that move the caret or commit text: after them the buffer no longer reflects what precedes the caret.
+private let resetKeys: Set<Int> = [
+    kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape, kVK_ForwardDelete,
+    kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+    kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
+]
+
+private func handleKeyDown(_ event: CGEvent) {
+    if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
+    // Secure Input (password fields etc.): never track. macOS normally withholds these events anyway.
+    if IsSecureEventInputEnabled() { buffer.reset(); return }
+    // Cmd/Ctrl chords are commands, not text. Option is kept: many layouts type characters with it.
+    if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty { buffer.reset(); return }
+
+    let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+    if keyCode == kVK_Delete { buffer.deleteLast(); return }
+    if resetKeys.contains(keyCode) { buffer.reset(); return }
+
+    var length = 0
+    event.keyboardGetUnicodeString(maxStringLength: uniChars.count, actualStringLength: &length, unicodeString: &uniChars)
+    // length 0 = dead key / composition in progress; control chars = not text. Be conservative and reset.
+    guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { buffer.reset(); return }
+    for ch in String(utf16CodeUnits: uniChars, count: length) { buffer.append(ch) }
+
+    if let hit = index.match(buffer) {
+        buffer.reset()
+        // Return from the tap callback first; insertion runs on the next main-loop turn.
+        DispatchQueue.main.async { expand(deleting: hit.shortcut.count, insert: hit.expansion) }
+    }
+}
+
+private func post(_ event: CGEvent?) {
+    guard let event else { return }
+    event.flags = [] // don't inherit modifiers the user is still holding
+    event.setIntegerValueField(.eventSourceUserData, value: selfMarker)
+    event.post(tap: .cghidEventTap)
+}
+
+/// shortcut: synthetic-keystroke insertion only; Phase 3 adds AX and clipboard strategies and focus validation.
+private func expand(deleting count: Int, insert text: String) {
+    let source = CGEventSource(stateID: .privateState)
+    for _ in 0..<count {
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: true))
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: false))
+    }
+    for chunk in unicodeChunks(text) {
+        let units = Array(chunk.utf16)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            post(e)
+        }
+    }
+    log.debug("expansion performed") // never log shortcut or body
+}
+
+private let callback: CGEventTapCallBack = { _, type, event, _ in
+    switch type {
+    case .keyDown:
+        handleKeyDown(event)
+    case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        buffer.reset()
+        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        log.notice("event tap re-enabled after system disabled it")
+    default:
+        buffer.reset() // mouse click: caret may have moved
+    }
+    return Unmanaged.passUnretained(event) // ignored for listen-only taps
+}
+
+// Input Monitoring (listen) + Accessibility (post). Request shows the system prompt once; user must then relaunch.
+let canListen = CGPreflightListenEventAccess() || CGRequestListenEventAccess()
+let canPost = CGPreflightPostEventAccess() || CGRequestPostEventAccess()
+guard canListen, canPost else {
+    log.error("missing permission listen=\(canListen) post=\(canPost)")
+    fputs("KeyloomAgent: grant Input Monitoring and Accessibility in System Settings → Privacy & Security, then relaunch.\n", stderr)
+    exit(77) // EX_NOPERM
+}
+
+let mask: CGEventMask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+    .reduce(0) { $0 | (1 << $1.rawValue) }
+// Listen-only: the callback can never delay or swallow the user's typing.
+guard let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                                      eventsOfInterest: mask, callback: callback, userInfo: nil) else {
+    log.error("CGEvent.tapCreate failed")
+    fputs("KeyloomAgent: could not create event tap.\n", stderr)
+    exit(1)
+}
+tap = created
+CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
+CGEvent.tapEnable(tap: created, enable: true)
+log.info("agent running, \(index.count) snippet(s)")
+CFRunLoopRun()
