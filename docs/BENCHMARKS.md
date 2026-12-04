@@ -1,89 +1,106 @@
 # Benchmarks — Phase 0
 
-Status: **under review. Phase 1 is blocked** by a confirmed memory leak (§4).
+Status: **leak fix validated; waiting for maintainer review before Phase 1.**
 
-- Machine: MacBookAir10,1 (Apple M1), macOS 27.3 (26C5056a), on AC power.
-- Agent: `KeyloomAgent.app`, `com.keyloom.agent`, ad-hoc signed, CDHash `8daffbc640e22947718781eb13c1a4a1683d179e`, pid 82377. The binary was never rebuilt during these measurements.
-- Raw data: `Benchmarks/results/` (file names are given in each section).
+- Machine: MacBookAir10,1 (Apple M1), macOS 27.3 (26C5056a).
+- Raw data: `Benchmarks/results/` (each section names its files).
 
 This document keeps three kinds of numbers apart:
 - **Measured:** produced by the scripts in this repo; the raw files are committed.
 - **Reported:** observed by the maintainer by hand and not re-measured by a script.
 - **Target:** an engineering budget, not a result.
 
-## 1. Targets and status
+| Build | CDHash | Notes |
+|---|---|---|
+| Baseline (tag `phase0-baseline-leak`) | `8daffbc640e22947718781eb13c1a4a1683d179e` | Created a `CGEventSource` per expansion. Kept at `artifacts/baseline-8daffbc6/` (local, git-ignored). |
+| Fixed | `b67b415a1581b690f40f34f88ec553a3d488aea7` | Creates one `CGEventSource` and reuses it. Neither binary was rebuilt during its measurements. |
+
+## 1. Targets and status (fixed build)
 
 | Metric | Target | Measured | Status |
 |---|---|---|---|
-| Idle CPU | < 0.1 % | 0.000 % mean, 0.00 % max (7 min, 14 × 30 s) | ✅ on a partial run; the 30-min run is still to do |
-| Idle wakeups | 0 | 0 over 7 min | ✅ partial |
-| Footprint, fresh agent | < 5 MiB | 3856 KB (3.77 MiB) | ✅ |
-| Footprint after 1,000 expansions | < 5 MiB, no unbounded growth | **20 MB, then 24 MB after 304 more** | ❌ **leak, ~16 KB per expansion** |
-| RSS | < 15 MiB | 1.4–8.1 MiB (varies as macOS compresses pages) | ✅ |
-| Expansion latency p95 | < 20 ms | 7.81 ms (n = 1000) | ✅ |
-| Expansion success | 100 % | 1000/1000 and 300/300 | ✅ |
-| Network activity | 0 | No network symbols imported; no sockets open | ✅ (static + `lsof`; `nettop` not run) |
-| Idle polling | 0 | No timers in the agent; 0 idle wakeups | ✅ |
+| Expansion success | 100 % | 10,000 / 10,000 stress + all edge cases | ✅ |
+| Recursive expansions | 0 | 0 in 10,000 | ✅ |
+| Expansion latency p95 | < 20 ms | 7.34–7.97 ms per batch | ✅ |
+| Idle CPU | < 0.1 % | 0.000 % mean and max (30 min, 60 × 30 s) | ✅ |
+| Idle wakeups | 0 | 0 in 30 min; CPU time unchanged (7.57 s → 7.57 s) | ✅ |
+| Fresh footprint | < 5 MiB | 2064 KB (2.02 MiB) | ✅ |
+| Steady-state footprint | < 5 MiB | 4160 KB after 10,020 expansions; 4176 KB after 30 min idle | ✅ |
+| Linear memory / VM growth | none | Flat from ≤ 104 expansions to 10,020 (table §3) | ✅ |
+| Heap leaks | 0 | `leaks`: 0 leaks; 3556 nodes / 372 KB live | ✅ |
+| RSS | < 15 MiB | 4.6–11.0 MiB (varies as macOS compresses pages) | ✅ |
+| Network | 0 | No network symbols imported; no sockets open | ✅ (static + `lsof`; `nettop` not run) |
 
-## 2. Expansion stress test (measured)
+## 2. Methodology
 
-`Scripts/bench-expansion.sh 1000 40` → `stress-20261204-080656.{md,log,cpu.raw}`
+- **Stress:** `Scripts/bench-expansion.sh N 40` runs `KeyloomBench.app`, a separate ad-hoc app (`com.keyloom.bench`) with its own grants. It types into the frontmost TextEdit document with a 40 ms gap between iterations and stops if TextEdit loses focus. Each run first does the 6 edge cases (4 of which expand), then N × `/kl`, with Return every 20 iterations.
+- **Latency:** the time between the bench's own tap seeing its last shortcut key and seeing the agent's last inserted text event. That covers agent detection, the main-queue hop and event posting. It does **not** include TextEdit's handling or drawing.
+- **Recursion:** each expansion must produce exactly 3 backspaces + 2 text events, otherwise it counts as an `unexpected_event_count`. One edge case also sends `/kl` stamped with the agent's own marker and expects no expansion.
+- **Memory snapshots** (before and after each run): `footprint` (phys_footprint, peak, "Untagged" size and region count, total regions), `vmmap --summary` (allocated bytes in the default malloc zone), `ps` (RSS, CPU time).
+- **CPU during stress:** `top -c d -s 1`. **Idle:** `Scripts/measure-idle.sh 1800 30`, with `top -c d` deltas and the first sample dropped.
+- The checkpoints are cumulative batches of 100, 400, 500, 4,000 and 5,000. The edge cases add 4 expansions per batch, which is why the counts below aren't round.
 
-| | Run 1 | Run 2 |
+## 3. Fixed build: memory at each checkpoint (measured)
+
+| Expansions (cumulative) | Footprint | Untagged (size / regions) | Total VM regions | Heap allocated | RSS | File |
+|---|---|---|---|---|---|---|
+| 0 (fresh) | 2064 KB | 96 KB / 8 | 3136 | 100 K | 4752 KB | `stress-20261204-081924` (before) |
+| 104 | 4096 KB | 240 KB / 18 | 3163 | 357 K | 11248 KB | `stress-20261204-081924` |
+| 508 | 4128 KB | 240 KB / 18 | 3163 | 357 K | 10368 KB | `stress-20261204-081946` |
+| 1,012 | 4128 KB | 240 KB / 18 | 3163 | 357 K | 9712 KB | `stress-20261204-082036` |
+| 5,016 | 4160 KB | 240 KB / 18 | 3163 | 357 K | 6400 KB | `stress-20261204-082134` |
+| 10,020 | 4160 KB | 240 KB / 18 | 3163 | 357 K | 6304 KB | `stress-20261204-082805` |
+| + 30 min idle | 4176 KB | – | – | – | 5504 KB | `idle-20261204-083620` |
+
+The ~2 MB rise between 0 and 104 expansions is a one-time warm-up: the first event posting, CoreGraphics and XPC state (`heap` shows 256 `xpc_dictionary_t` storage nodes), and dyld/ObjC class data. After that, regions and heap stay constant. Footprint rises by 80 KB (five 16 KB pages) from 104 expansions to 10,020 expansions plus 30 min idle, which is allocator page noise, not linear growth.
+
+## 4. Fixed build: latency and CPU per batch (measured)
+
+| Batch | n | p50 | p95 | p99 | max | min (ms) | Agent CPU mean / max |
+|---|---|---|---|---|---|---|---|
+| 1 | 100 | 4.742 | 7.338 | 8.546 | 9.041 | 2.434 | 0.70 % / 2.4 % |
+| 2 | 400 | 4.511 | 7.741 | 8.999 | 10.674 | 2.303 | 0.65 % / 0.8 % |
+| 3 | 500 | 4.509 | 7.971 | 9.160 | 10.499 | 2.325 | 0.65 % / 0.8 % |
+| 4 | 4000 | 5.293 | 7.795 | 10.577 | 13.637 | 2.272 | 0.74 % / 0.9 % |
+| 5 | 5000 | 5.386 | 7.534 | 10.635 | 13.252 | 2.268 | 0.75 % / 0.9 % |
+
+Every batch had 0 failures, 0 unexpected event counts and 0 edge-case failures. The percentiles are per batch; individual samples weren't stored, so there's no pooled p95 over all 10,000. The worst batch p95 is 7.97 ms and the worst max is 13.6 ms. The agent used 7.54 s of CPU for 10,020 expansions, about 0.75 ms each.
+
+## 5. Before and after
+
+| | Baseline `8daffbc6` | Fixed `b67b415a` |
 |---|---|---|
-| Iterations (40 ms gap) | 1000 | 300 |
-| Expanded / failed | 1000 / 0 | 300 / 0 |
-| Unexpected event counts (not 3 backspaces + 2 text events) | 0 | 0 |
-| Latency p50 / p95 / p99 / max (ms) | 4.703 / 7.810 / 8.940 / 10.825 | 4.923 / 7.758 / 8.738 / 9.120 |
-| Latency min (ms) | 1.870 | 2.018 |
-| Agent CPU during run (1 s samples) | mean 0.72 %, max 0.9 % (~11 expansions/s) | mean 0.69 %, max 0.9 % |
-| Agent CPU time used | 0.76 s | 0.25 s |
-| Footprint before → after | 3856 KB → 20 MB | 20 MB → 24 MB |
+| Footprint after ~1,000 expansions | 20 MB | 4128 KB |
+| Untagged regions after ~1,000 expansions | 1023 (16 MB) | 18 (240 KB) |
+| Growth per expansion | +1 region, +16 KB (linear; +304 over the next 304) | 0 regions, 0 heap (flat to 10,020) |
+| Latency p95 (n = 1000) | 7.81 ms | 7.97 ms (n = 500), 7.80 ms (n = 4000) |
+| CPU during stress | 0.72 % | 0.65–0.75 % |
+| Idle CPU / wakeups | 0.000 % / 0 (7 min partial) | 0.000 % / 0 (30 min) |
 
-**What "latency" means here:** the time between `KeyloomBench`'s tap seeing its own last shortcut key and seeing the agent's last inserted text event. That covers agent detection, the main-queue hop and event posting. It does **not** include TextEdit's handling or drawing, so it isn't the full on-screen time.
+Baseline files: `stress-20261204-080656`, `stress-20261204-080947` and `idle-partial-20261204-075910.raw`.
 
-## 3. Edge cases (measured, both runs)
+## 6. Root cause
 
-| Case | Expectation | Result |
-|---|---|---|
-| `/kl` | Expands, exactly 3 backspaces | PASS |
-| Rapid burst `abc/kl` with no inter-key delay | Expands | PASS |
-| Backspace correction `/kx⌫l` | Expands | PASS |
-| Caret move `/k←l` | Does **not** expand (buffer reset) | PASS |
-| `/kl` stamped with the agent's own marker (recursion guard) | Does **not** expand | PASS |
-| Unicode prefix ` é✓日本/kl`, output containing `✓` | Expands; output text exactly matches | PASS |
+**Confirmed by experiment:** the leak came from creating a `CGEventSource(stateID: .privateState)` on every expansion and posting events from it. Each new source left one 16 KB untagged VM region behind. Creating the source once (`Sources/KeyloomAgent/main.swift`, `eventSource`) removed the growth completely, under the same harness, binary layout and workload.
 
-Recursion is also checked on every stress iteration. Each expansion must produce exactly 3 backspaces and 2 text events. More would mean the agent re-expanded its own output. Result: 0 violations in 1,300 stress expansions.
+What's still not known: why CoreGraphics keeps the region after the source is released. That's Apple's code. Creating sources alone, without posting, added only +96 KB per 1,000 in an isolated probe, so the mapping is probably created on first post from a source. That was not verified, because the probe had no PostEvent grant. A minimal reproduction would be worth filing with Apple Feedback.
 
-## 4. Known issue: memory grows ~16 KB per expansion (measured)
+The source is created at startup and used only on the main thread, where `expand()` runs through `DispatchQueue.main.async`. Its key-state table is private, and every posted key is a balanced down/up pair, so reusing it carries no state over between expansions.
 
-- `footprint` shows the growth is **"Untagged" VM regions**: 1023 regions / 16 MB after run 1, then 1327 / 21 MB after run 2. That's +304 regions for about 304 expansions, so one 16 KB region per expansion. It's linear, not a plateau.
-- Not the heap: `vmmap` shows the malloc zone at 2 MB dirty with 397 KB allocated.
-- Isolated with `leakprobe` (scratch tool, not in the repo):
-  - creating 1,000–50,000 `CGEvent`s levels off at +2.6 MB, so it isn't a leak;
-  - creating 1,000 private `CGEventSource`s without posting adds +96 KB.
-- **Hypothesis (unverified):** `expand()` creates a new `CGEventSource(stateID: .privateState)` per expansion, and posting from each new source maps a region that's never released. It's the only object created once per expansion. The probe couldn't post events (no PostEvent grant), so this is still unconfirmed.
-- **Proposed fix:** create the source once and reuse it. It's a one-line change, but it changes the CDHash, so the agent needs to be granted again and then re-run with `bench-expansion.sh` and `measure-idle.sh`.
-- **Impact if not fixed:** at 1,000 expansions a day, that's about 16 MB a day until the agent restarts.
+## 7. Reported by the maintainer (manual, not re-measured)
 
-## 5. Reported by the maintainer (manual, not re-measured)
+Baseline build, 2026-12-04: idle CPU 0.0 % over five samples, footprint 3808 KiB, RSS 9296 KiB, 2 threads, 60 ms CPU time, and `/kl` expanded in TextEdit. Fixed build: the maintainer's `--diagnose` reported Input Monitoring preflight=true, tap created=true, PostEvent preflight=true.
 
-From a manual session on 2026-12-04, before this benchmark run: idle CPU 0.0 % over five samples, footprint 3808 KiB, RSS 9296 KiB, 2 threads, 60 ms CPU time, 0 KiB variation, and `/kl` expanded in TextEdit. The script-measured fresh footprint (3856 KB) agrees with these within 1.3 %.
+## 8. Not measured / unverified
 
-## 6. Idle stability (partial)
-
-`idle-partial-20261204-075910.raw`: 14 samples × 30 s (7 min) gave 0.000 % CPU, 0 idle wakeups and a POWER score of 0.0. The run was stopped early so the stress test wouldn't overlap it. **The required 30-minute and multi-hour runs have not been done.** They should run on the leak-fixed binary.
-
-## 7. Not measured / unverified claims
-
-- **Energy in watts:** not measured. top's POWER score (0.0 idle, ~0.7 under load) is a relative score. Watts need `sudo powermetrics --samplers tasks --show-process-energy`.
-- **Long-term stability (hours or days):** not measured.
-- **Disk writes:** not measured (`fs_usage` needs root). Static check: the agent imports no file-write API besides `fputs` to stderr.
-- **Network:** checked statically and with `lsof` only. `nettop` was not run.
+- **Energy in watts:** top's POWER score is 0.00 idle and ~0.7 under load, which is a relative measure. Watts need `sudo powermetrics --samplers tasks --show-process-energy`.
+- **Stability over several hours or days:** not measured (longest run was 30 min idle plus ~15 min of stress).
+- **Disk writes:** `fs_usage` needs root, so only a static check was done: the agent imports no file-write API besides `fputs` to stderr.
+- **Network:** checked statically and with `lsof`. `nettop` not run.
+- **Power source:** the baseline stress ran on AC and the fixed-build idle on battery. The fixed-build stress source wasn't recorded separately.
 - **Apps other than TextEdit:** not tested.
-- **Battery power:** all runs were on AC.
 
-## 8. Remaining manual tests
+## 9. Remaining manual tests
 
 | Test | Why it isn't automated |
 |---|---|
@@ -94,10 +111,9 @@ From a manual session on 2026-12-04, before this benchmark run: idle CPU 0.0 % o
 | Non-US keyboard layout, dead keys, IME | Needs changing the input source by hand |
 | Sleep / wake, fast user switching | Manual |
 | Revoking PostEvent while running (degraded mode) | Manual: revoke, type `/kl`, check stderr |
-| 30-min idle on the fixed binary; multi-hour stability | Time |
-| `sudo powermetrics` energy | Needs root |
+| Multi-hour stability; `sudo powermetrics` energy | Time / root |
 
-## 9. Reproduce
+## 10. Reproduce
 
 ```sh
 open -n .build/arm64-apple-macosx/release/KeyloomAgent.app      # agent running, granted
@@ -106,4 +122,4 @@ Scripts/bench-expansion.sh 1000 40                               # brings TextEd
 Scripts/measure-idle.sh 1800 30                                  # 30 min, no typing
 ```
 
-When benchmarking is finished, remove the harness's grants: System Settings → Privacy & Security → Input Monitoring and the PostEvent/override pane → select **KeyloomBench** → "−". Then `rm -rf .build/arm64-apple-macosx/release/KeyloomBench.app`. Keyloom doesn't modify TCC itself.
+**After validation, remove the harness's grants:** System Settings → Privacy & Security → Input Monitoring and the PostEvent/override pane → select **KeyloomBench** → "−". Then `rm -rf .build/arm64-apple-macosx/release/KeyloomBench.app`. Keyloom doesn't modify TCC itself.

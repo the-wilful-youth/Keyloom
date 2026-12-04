@@ -27,7 +27,7 @@ Run the agent as its own app. Granting a terminal gives keyboard access to every
 - `Scripts/bundle-agent.sh` produces a new CDHash after any code change, which means granting again. Run it only when you intend to.
 - `swift build` and `Scripts/bundle-bench.sh` don't touch `KeyloomAgent.app`.
 - `swift package clean` or deleting `.build/` **deletes the granted bundle**.
-- Validated Phase 0 identity: `com.keyloom.agent`, ad-hoc, CDHash `8daffbc640e22947718781eb13c1a4a1683d179e`. Check with `codesign -dvvv .build/arm64-apple-macosx/release/KeyloomAgent.app 2>&1 | grep CDHash`.
+- Validated Phase 0 identity: `com.keyloom.agent`, ad-hoc, CDHash `b67b415a1581b690f40f34f88ec553a3d488aea7` (leak-fixed). The earlier baseline `8daffbc6…` is kept in `artifacts/` for rollback. Check with `codesign -dvvv .build/arm64-apple-macosx/release/KeyloomAgent.app 2>&1 | grep CDHash`.
 - Long term: a Developer ID or Apple Development certificate (`SIGN_ID=... Scripts/bundle-agent.sh`) keeps grants across rebuilds because TCC then matches the designated requirement instead of the hash.
 
 `KeyloomBench.app` (`com.keyloom.bench`) is a test harness with its own separate grants. Don't grant it on machines that aren't used for benchmarking.
