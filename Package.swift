@@ -9,6 +9,8 @@ let package = Package(
         // Pure logic, no system frameworks beyond Foundation: unit-testable and shared by agent, app and CLI.
         .target(name: "KeyloomCore"),
         .executableTarget(name: "KeyloomAgent", dependencies: ["KeyloomCore"]),
+        // Black-box harness driving a running agent (not shipped).
+        .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
     ]
 )
