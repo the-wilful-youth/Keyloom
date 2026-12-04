@@ -55,6 +55,12 @@ private func post(_ event: CGEvent?) {
 
 /// shortcut: synthetic-keystroke insertion only; Phase 3 adds AX and clipboard strategies and focus validation.
 private func expand(deleting count: Int, insert text: String) {
+    // Checked per match (rare), not per keystroke: a later grant takes effect without a relaunch.
+    guard CGPreflightPostEventAccess() else {
+        log.notice("match detected; PostEvent unavailable, expansion skipped")
+        fputs("KeyloomAgent: match detected; PostEvent unavailable, expansion skipped\n", stderr)
+        return
+    }
     let source = CGEventSource(stateID: .privateState)
     for _ in 0..<count {
         post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Delete), keyDown: true))
@@ -85,26 +91,52 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
     return Unmanaged.passUnretained(event) // ignored for listen-only taps
 }
 
-// Input Monitoring (listen) + Accessibility (post). Request shows the system prompt once; user must then relaunch.
-let canListen = CGPreflightListenEventAccess() || CGRequestListenEventAccess()
-let canPost = CGPreflightPostEventAccess() || CGRequestPostEventAccess()
-guard canListen, canPost else {
-    log.error("missing permission listen=\(canListen) post=\(canPost)")
-    fputs("KeyloomAgent: grant Input Monitoring and Accessibility in System Settings → Privacy & Security, then relaunch.\n", stderr)
-    exit(77) // EX_NOPERM
+// Only CoreGraphics APIs are used, so the gates are the two CG/TCC checks, not AXIsProcessTrusted().
+// TCC attributes both to the *responsible* process: this bundle when launched via LaunchServices/launchd,
+// otherwise the terminal/IDE that started it.
+// shortcut: add an AXIsProcessTrusted() check in Phase 3 when AX insertion (AXUIElement) is introduced.
+private func createTap() -> CFMachPort? {
+    let mask: CGEventMask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        .reduce(0) { $0 | (1 << $1.rawValue) }
+    // Listen-only: the callback can never delay or swallow the user's typing. Needs Input Monitoring only.
+    return CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                             eventsOfInterest: mask, callback: callback, userInfo: nil)
 }
 
-let mask: CGEventMask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-    .reduce(0) { $0 | (1 << $1.rawValue) }
-// Listen-only: the callback can never delay or swallow the user's typing.
-guard let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
-                                      eventsOfInterest: mask, callback: callback, userInfo: nil) else {
+private func say(_ s: String) { fputs("KeyloomAgent: \(s)\n", stderr) }
+
+// `--diagnose`: read-only report (no permission prompts, no run loop). Listening and posting are checked separately.
+if CommandLine.arguments.contains("--diagnose") {
+    let listen = CGPreflightListenEventAccess()
+    say("[listen] Input Monitoring preflight=\(listen)")
+    let probe = createTap()
+    say("[listen] listen-only event tap created=\(probe != nil)")
+    if let probe { CFMachPortInvalidate(probe) }
+    say("[post] PostEvent preflight=\(CGPreflightPostEventAccess())")
+    exit(probe != nil ? 0 : 77)
+}
+
+// Listening is mandatory: without it the agent can do nothing, so exit and let launchd throttle restarts.
+guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else {
+    log.error("Input Monitoring not granted")
+    say("Input Monitoring not granted. Enable KeyloomAgent in System Settings → Privacy & Security, then relaunch.")
+    exit(77) // EX_NOPERM
+}
+// Posting is optional at startup: degraded mode keeps matching but skips insertion until PostEvent is granted.
+if !CGPreflightPostEventAccess() {
+    _ = CGRequestPostEventAccess() // registers the app in Settings / shows the prompt once
+    log.error("PostEvent not granted; running degraded (no insertion)")
+    say("PostEvent not granted; running degraded: shortcuts are detected but not expanded.")
+}
+
+guard let created = createTap() else {
     log.error("CGEvent.tapCreate failed")
-    fputs("KeyloomAgent: could not create event tap.\n", stderr)
+    say("could not create event tap.")
     exit(1)
 }
 tap = created
 CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
 CGEvent.tapEnable(tap: created, enable: true)
 log.info("agent running, \(index.count) snippet(s)")
+say("event tap created and enabled")
 CFRunLoopRun()
