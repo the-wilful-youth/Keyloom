@@ -13,7 +13,10 @@ PID=$(pgrep -f "KeyloomAgent.app/Contents/MacOS/KeyloomAgent" | head -1)
 OUT=Benchmarks/results; mkdir -p "$OUT"; STAMP=$(date +%Y%m%d-%H%M%S)
 LOG="$OUT/stress-$STAMP.log"; CPU="$OUT/stress-$STAMP.cpu.raw"; REPORT="$OUT/stress-$STAMP.md"
 
-mem() { echo "footprint=$(footprint -p "$PID" | awk '/phys_footprint:/ {print $2 $3; exit}') peak=$(footprint -p "$PID" | awk '/phys_footprint_peak:/ {print $2 $3; exit}') rss=$(ps -o rss= -p "$PID" | tr -d ' ')KB cputime=$(ps -o time= -p "$PID" | tr -d ' ')"; }
+mem() {
+  F=$(footprint -p "$PID")
+  echo "footprint=$(echo "$F" | awk '/phys_footprint:/ {print $2 $3; exit}') peak=$(echo "$F" | awk '/phys_footprint_peak:/ {print $2 $3; exit}') rss=$(ps -o rss= -p "$PID" | tr -d ' ')KB untagged=$(echo "$F" | awk '/Untagged$/ {print $1 $2 "/" $(NF-1) "regions"}') heap_allocated=$(vmmap --summary "$PID" 2>/dev/null | awk '/^DefaultMallocZone/ {print $7; exit}') vm_regions=$(echo "$F" | awk '/TOTAL$/ {print $(NF-1)}') cputime=$(ps -o time= -p "$PID" | tr -d ' ')"
+}
 BEFORE=$(mem)
 top -c d -l 100000 -s 1 -pid "$PID" -stats pid,cpu,idlew,power > "$CPU" & TOP=$!
 open -a TextEdit
