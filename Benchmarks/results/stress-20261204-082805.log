@@ -1,0 +1,60 @@
+KeyloomBench: iterations=5000 gap=40ms. Focus a TextEdit document; starting in 3 s.
+EDGE PASS plain shortcut (expanded=true agentBackspaces=3)
+EDGE PASS rapid burst prefix 'abc/kl' (expanded=true agentBackspaces=3)
+EDGE PASS backspace correction '/kx⌫l' (expanded=true agentBackspaces=3)
+EDGE PASS caret move '/k←l' must not expand (expanded=false agentBackspaces=0)
+EDGE PASS events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+EDGE PASS unicode prefix 'é✓日本/kl' (expanded=true agentBackspaces=3)
+
+progress 100/5000
+progress 200/5000
+progress 300/5000
+progress 400/5000
+progress 500/5000
+progress 600/5000
+progress 700/5000
+progress 800/5000
+progress 900/5000
+progress 1000/5000
+progress 1100/5000
+progress 1200/5000
+progress 1300/5000
+progress 1400/5000
+progress 1500/5000
+progress 1600/5000
+progress 1700/5000
+progress 1800/5000
+progress 1900/5000
+progress 2000/5000
+progress 2100/5000
+progress 2200/5000
+progress 2300/5000
+progress 2400/5000
+progress 2500/5000
+progress 2600/5000
+progress 2700/5000
+progress 2800/5000
+progress 2900/5000
+progress 3000/5000
+progress 3100/5000
+progress 3200/5000
+progress 3300/5000
+progress 3400/5000
+progress 3500/5000
+progress 3600/5000
+progress 3700/5000
+progress 3800/5000
+progress 3900/5000
+progress 4000/5000
+progress 4100/5000
+progress 4200/5000
+progress 4300/5000
+progress 4400/5000
+progress 4500/5000
+progress 4600/5000
+progress 4700/5000
+progress 4800/5000
+progress 4900/5000
+progress 5000/5000
+RESULT iterations=5000 expanded=5000 failed=0 unexpected_event_counts=0 edge_failures=0
+LATENCY_MS p50=5.386 p95=7.534 p99=10.635 max=13.252 min=2.268

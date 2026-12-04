@@ -3,4 +3,6 @@
 *.xcuserstate
 xcuserdata/
 DerivedData/
-Benchmarks/results/*.raw
+
+# Local copies of signed builds (rollback); machine-specific, never committed
+artifacts/

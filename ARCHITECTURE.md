@@ -99,7 +99,7 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | Event | Agent behaviour |
 |---|---|
 | Login | launchd starts it (if enabled). Startup: open DB read-only, build index, create tap. |
-| Permission missing | Log it, exit 77. launchd throttles restarts (`ThrottleInterval`, 60 s). The app shows onboarding. |
+| Permission missing | No Input Monitoring: log it, exit 77, and launchd throttles restarts. No PostEvent: **degraded mode**: keep matching, skip insertion, and re-check PostEvent on each match so a later grant takes effect without a relaunch. `--diagnose` reports listening and posting separately, without prompting. |
 | Tap disabled by system | Re-enable inside the callback, reset the buffer. |
 | Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event. *(Phase 1: also reset on `NSWorkspace` session notifications, through a CF notification centre, since the agent has no AppKit.)* |
 | Snippets edited | Darwin notification → rebuild the index off the main thread → swap. |
