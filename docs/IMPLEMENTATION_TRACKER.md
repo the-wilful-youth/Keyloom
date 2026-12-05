@@ -169,3 +169,19 @@ Defect classes: P0 critical security/data loss · P1 release-blocking correctnes
 | CDHashes | app 62d0dfd3…, agent 75baabb3…, CLI 68d5a314…, bench 9f9bbc30… |
 | Defects open (P0/P1) | none known before the session |
 | Runtime validation | pending: docs/MANUAL_SESSION.md |
+
+### 30-minute validation sprint — 2026-12-06 02:04–02:34 (RC 1.0.0, agent 75baabb3…, bench 9f9bbc30…)
+| Check | Result |
+|---|---|
+| Test-DB isolation via `launchctl setenv KEYLOOM_DB` reaches the launchd job | **passed** (job environment shows the test path; `--diagnose` reads 7 seeded snippets) |
+| Packaging/installed bundle (signatures, identities, no entitlements, versions, resources, LICENSE/NOTICE, checksums, DMG/ZIP, update selftest 15/15) | **passed** (Agent H, automated) |
+| Integration review | **1 suspected P1 (I-1)**: form copy fallback after pre-commit rollback can let a copied counter value be reused; P2 I-2..I-4, P3 I-5..I-7 (docs/INTEGRATION_REVIEW.md) |
+| P5-1 click/key target pid at the session tap | **passed (manual)**: keyDown 11/11 and leftMouseDown 3/3 carry a non-zero target pid, 100 % equal to the front-window owner at the event |
+| KeyloomBench Input Monitoring | granted (probe ran) |
+| **KeyloomAgent Input Monitoring / PostEvent** | **FAILED: P1 blocker (open)** — preflight stays false after toggles, "+" add and a fresh self-request; same CDHash standalone copy also false. Hypothesis (unproven): 5 bundles share `com.keyloom.agent` on this Mac (4 rollback copies in artifacts/ + RC) and TCC binds the grant to another copy. Not reproduced on a clean account. |
+| Core expansion, templates, forms, lifecycle, security runtime, UI walkthrough, compatibility, benchmarks | **not run** (blocked by the agent grant / out of time) |
+| Real DB | untouched by the sprint; earlier `keyloom backup` had migrated it v1→v3 (0 snippets, integrity ok) — P3 defect to fix |
+- Post-sprint fixes: I-1 (P1) and I-2 (P2) fixed by B (commit form counters before exposure and before the focus wait; CounterExposure + 10 tests, Core 65). E: docs/PERMISSION_ARCHITECTURE.md — keep architecture, fix environment first.
+- D: I-3 (P2) form replacement while open, I-4 (P2) sync settings re-read + rewatch, I-5 (P3) honest no-reply outcome without Copy — fixed, AppModel 46 tests. Open: no app/CLI sync run lock (P3); runtime form-replacement test pending.
+- **Permission root cause (A, evidence from tccd logs):** TCC records the code requirement of the oldest LaunchServices registration of `com.keyloom.agent` (9 registrations: .build, artifacts/*, temp copies); ad-hoc DR = cdhash, so the running RC agent (75baabb3…) fails "Failed to match existing code requirement". Rejected: launchd-vs-open, nesting, hardened runtime, quarantine/provenance, AssociatedBundleIdentifiers. Fix now: unregister extra copies (lsregister -u), re-register /Applications/Keyloom.app, re-add rows. Lasting: stable signing identity (self-signed or Apple certificate) so all builds share one requirement; keep archived builds zipped. User-facing risk: old Keyloom copies on a user Mac can cause the same failure with ad-hoc releases (document in INSTALL/TROUBLESHOOTING). docs/PERMISSION_INVESTIGATION.md.
+- Final diagnostic build: RC 1.0.0 (4) app 26375b50…, agent c21faa32… installed in /Applications; all temporary Keyloom app copies deleted; LaunchServices now has exactly one registration each of com.keyloom.agent/app/bench (artifacts/ copies unregistered, still on disk). Tests after integration: 315 unit, 210 CLI, release build ok.

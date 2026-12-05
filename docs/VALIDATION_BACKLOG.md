@@ -209,3 +209,5 @@ Scripts implemented and run once on a snapshot (docs/DISTRIBUTION.md). Source: `
 | RC-2 | Fuzzing at 10⁵ inputs: templates incl. the Phase 5 grammar (extends P4-10), CSV/YAML/plist importers, sync bundle decoder | No crash, hang or limit violation | – | unit tests run only 2,000 template cases | `fuzzCompileAndEvaluateNeverCrashesOrHangs` | Templates, Migration, Sync | Open |
 
 Phase 10 runs everything in this file on the release-candidate build, with a stable signing identity so that one grant covers the whole campaign. The campaign is in docs/VALIDATION_PLAN.md; the maintainer's ordered session (steps, commands, results table) is docs/MANUAL_SESSION.md, with lifecycle helpers in `Scripts/validate-lifecycle.sh`.
+
+> 2026-12-06 sprint: P5-1 click/key target pid **passed (manual probe: 11/11 keyDown, 3/3 clicks non-zero and = front owner)**. New open P1: KeyloomAgent (RC 75baabb3…) can't obtain Input Monitoring/PostEvent on the maintainer's Mac (see IMPLEMENTATION_TRACKER sprint table). New open P1: I-1 (form copy fallback vs counter reuse). All agent-dependent runtime rows remain Open.
