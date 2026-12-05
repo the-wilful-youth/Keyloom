@@ -1,17 +1,23 @@
-// KeyloomAgent — Phase 0: smallest agent that expands a predefined shortcut system-wide.
-// Links CoreGraphics + Carbon.HIToolbox only (no AppKit/SwiftUI). Idles in CFRunLoopRun with no timers.
+// KeyloomAgent — background text expansion. Snippets come from the SQLite store and are hot-reloaded on a
+// Darwin notification. Links CoreGraphics + Carbon.HIToolbox + libsqlite3 (no AppKit/SwiftUI).
+// Idles in CFRunLoopRun with no timers and no open database connection.
 import Carbon.HIToolbox
 import CoreGraphics
+import Darwin
 import KeyloomCore
+import KeyloomStorage
+import notify
 import os
 
 private let log = Logger(subsystem: "com.keyloom.agent", category: "agent")
 /// Stamped on every event we post so our own tap ignores it (prevents recursive expansion).
 private let selfMarker: Int64 = 0x4B4C_4F4D // "KLOM"
 
-// shortcut: one hard-coded snippet; Phase 2 loads the index from SQLite.
-private let index = ShortcutIndex(["/kl": "Keyloom expanded this ✓"])
-private var buffer = TypingBuffer(capacity: index.longestShortcut)
+// Main-thread state: the tap callback, expansion and index swaps all run on the main thread, so no locks.
+private var index = ShortcutIndex([ShortcutIndex.Entry]())
+private var buffer = TypingBuffer(capacity: index.bufferCapacity)
+/// Target process of the previous keyDown; a different target means focus moved to another app.
+private var lastTargetPID: Int64 = -1
 private var tap: CFMachPort?
 private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
 /// One private-state source for the process lifetime, used only on the main thread (expand runs on the main queue).
@@ -32,6 +38,9 @@ private func handleKeyDown(_ event: CGEvent) {
     // Cmd/Ctrl chords are commands, not text. Option is kept: many layouts type characters with it.
     if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty { buffer.reset(); return }
 
+    let target = event.getIntegerValueField(.eventTargetUnixProcessID)
+    if target != lastTargetPID { buffer.reset(); lastTargetPID = target }
+
     let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
     if keyCode == kVK_Delete { buffer.deleteLast(); return }
     if resetKeys.contains(keyCode) { buffer.reset(); return }
@@ -45,7 +54,7 @@ private func handleKeyDown(_ event: CGEvent) {
     if let hit = index.match(buffer) {
         buffer.reset()
         // Return from the tap callback first; insertion runs on the next main-loop turn.
-        DispatchQueue.main.async { expand(deleting: hit.shortcut.count, insert: hit.expansion) }
+        DispatchQueue.main.async { expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing) }
     }
 }
 
@@ -108,6 +117,66 @@ private func createTap() -> CFMachPort? {
 
 private func say(_ s: String) { fputs("KeyloomAgent: \(s)\n", stderr) }
 
+private func millis(since start: UInt64) -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6 }
+
+/// Opens the store, reads enabled snippets, closes it: no connection is held between reloads.
+private func loadIndex() throws -> ShortcutIndex {
+    let store = try SnippetStore()
+    defer { store.close() }
+    return ShortcutIndex(try store.indexEntries())
+}
+
+// MARK: hot reload (Darwin notification → serial utility queue → atomic swap on main)
+
+private let reloadQueue = DispatchQueue(label: "com.keyloom.agent.reload", qos: .utility)
+private var reloading = false, reloadPending = false
+private var generation: UInt32 = 0
+private var stateToken: Int32 = 0
+private var changeToken: Int32 = 0
+
+/// Installs a new index and publishes `(generation << 32) | count` for `keyloom status` / `reload --wait`.
+private func install(_ new: ShortcutIndex, loadMs: Double) {
+    index = new
+    buffer = TypingBuffer(capacity: new.bufferCapacity)
+    generation &+= 1
+    notify_set_state(stateToken, UInt64(generation) << 32 | UInt64(UInt32(clamping: new.count)))
+    notify_post(ChangeNotification.agentReloaded)
+    if !new.rejected.isEmpty { log.error("index skipped \(new.rejected.count) invalid entries") }
+    log.info("index #\(generation) loaded: \(new.count) snippets in \(loadMs, format: .fixed(precision: 1)) ms")
+    say(String(format: "index #%u loaded: %d snippet(s) in %.1f ms", generation, new.count, loadMs))
+}
+
+/// Coalesced: at most one reload running and one pending, however many notifications arrive.
+private func requestReload() {
+    if reloading { reloadPending = true; return }
+    reloading = true
+    reloadQueue.async {
+        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let result = Result { try loadIndex() }
+        let ms = millis(since: start)
+        DispatchQueue.main.async {
+            reloading = false
+            switch result {
+            case .success(let new): install(new, loadMs: ms)
+            case .failure(let error):
+                // Keep serving the last valid index.
+                log.error("reload failed, keeping last index: \(String(describing: error), privacy: .public)")
+                say("reload failed, keeping last index (\(index.count) snippet(s)): \(error)")
+            }
+            if reloadPending { reloadPending = false; requestReload() }
+        }
+    }
+}
+
+/// Process start time, for the cold-start measurement.
+private func processStartNs() -> UInt64? {
+    var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return nil }
+    let t = info.kp_proc.p_un.__p_starttime
+    return UInt64(t.tv_sec) * 1_000_000_000 + UInt64(t.tv_usec) * 1000
+}
+
 // `--diagnose`: read-only report (no permission prompts, no run loop). Listening and posting are checked separately.
 if CommandLine.arguments.contains("--diagnose") {
     let listen = CGPreflightListenEventAccess()
@@ -116,9 +185,13 @@ if CommandLine.arguments.contains("--diagnose") {
     say("[listen] listen-only event tap created=\(probe != nil)")
     if let probe { CFMachPortInvalidate(probe) }
     say("[post] PostEvent preflight=\(CGPreflightPostEventAccess())")
+    do { say("[store] \(SnippetStore.defaultURL().path): \(try loadIndex().count) enabled snippet(s)") } catch { say("[store] \(error)") }
     exit(probe != nil ? 0 : 77)
 }
 
+// KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
+// storage/reload path can be exercised without TCC grants.
+#if !KEYLOOM_NO_TAP
 // Listening is mandatory: without it the agent can do nothing, so exit and let launchd throttle restarts.
 guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else {
     log.error("Input Monitoring not granted")
@@ -132,6 +205,19 @@ if !CGPreflightPostEventAccess() {
     say("PostEvent not granted; running degraded: shortcuts are detected but not expanded.")
 }
 
+#endif
+
+// Initial load is synchronous so the agent expands as soon as the tap is live. A failure leaves an empty index;
+// a later `keyloom reload` (after `keyloom doctor --repair`, say) recovers without a restart.
+let loadStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+notify_register_check(ChangeNotification.agentReloaded, &stateToken)
+do { install(try loadIndex(), loadMs: millis(since: loadStart)) } catch {
+    log.error("initial load failed: \(String(describing: error), privacy: .public)")
+    say("initial snippet load failed, starting with no snippets: \(error)")
+}
+notify_register_dispatch(ChangeNotification.snippetsChanged, &changeToken, DispatchQueue.main) { _ in requestReload() }
+
+#if !KEYLOOM_NO_TAP
 guard let created = createTap() else {
     log.error("CGEvent.tapCreate failed")
     say("could not create event tap.")
@@ -140,6 +226,12 @@ guard let created = createTap() else {
 tap = created
 CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
 CGEvent.tapEnable(tap: created, enable: true)
+#endif
 log.info("agent running, \(index.count) snippet(s)")
-say("event tap created and enabled")
+if let started = processStartNs() {
+    let wall = Date().timeIntervalSince1970 * 1e9
+    say(String(format: "event tap created and enabled (cold start %.1f ms after exec)", (wall - Double(started)) / 1e6))
+} else {
+    say("event tap created and enabled")
+}
 CFRunLoopRun()
