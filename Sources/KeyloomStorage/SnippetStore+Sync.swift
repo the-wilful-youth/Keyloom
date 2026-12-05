@@ -85,8 +85,10 @@ extension SnippetStore {
                 // `base == L` means "the author saw our version" only if the content matches as well: revision numbers
                 // collide across devices (P0 regression: unpushed local edits were overwritten by a colliding revision).
                 // Unchanged since sync: compare with what we agreed on; changed: with the current local content.
-                let expected = synced == local.revision ? state?.hash : try Self.contentHash(local)
-                let sawOurs = remote.baseHash.map { $0.split(separator: ",").contains { $0 == expected ?? "" } } ?? true
+                // Both are comma-separated lists after a resolution acknowledged both sides of a fork (I-6).
+                let expected = synced == local.revision ? state.map { $0.hash.split(separator: ",") } ?? []
+                    : [Substring(try Self.contentHash(local))]
+                let sawOurs = remote.baseHash.map { $0.split(separator: ",").contains(where: expected.contains) } ?? true
                 if synced == local.revision {
                     if remote.revision < local.revision { return .olderIgnored }
                     // Newer, but only safe if its author had seen our version (or a later one): a base below L or

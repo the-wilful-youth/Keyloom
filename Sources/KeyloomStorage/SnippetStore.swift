@@ -39,9 +39,39 @@ public final class SnippetStore {
             .appendingPathComponent("Library/Application Support/Keyloom/keyloom.sqlite3")
     }
 
+    /// How a store opens its file.
+    /// - `readWrite`: creates the file if needed and migrates it in place. Before upgrading an older schema it keeps a
+    ///   copy of the original as `<name>.before-v<N>-<timestamp>` (N = the schema it is upgraded to; 0600; never deleted).
+    /// - `readOnly`: never creates, migrates, chmods or writes the file (SQLITE_OPEN_READONLY). Reads come from a
+    ///   consistent in-memory snapshot, migrated in memory when the file has an older schema, so every read API works on
+    ///   v1/v2 files; writes fail (`query_only`). A missing file is `.notFound("no database yet …")`; a newer schema is refused.
+    /// - `scratchCopy`: like `readOnly`, but the snapshot accepts writes, which are discarded on close (dry runs).
+    public enum OpenMode: Sendable { case readWrite, readOnly, scratchCopy }
+
+    public let mode: OpenMode
+    /// The schema of the file on disk (for `readOnly`/`scratchCopy` it can be older than `currentSchemaVersion()`).
+    public private(set) var fileSchemaVersion = 0
+    /// The copy kept before this open migrated the file (readWrite only), if it did.
+    public private(set) var keptBeforeMigration: URL?
+    /// Read-only connection to the file when `db` is an in-memory snapshot; `backup` copies from it.
+    var fileDB: OpaquePointer?
+
     /// Opens (creating if needed), checks integrity and migrates. `busyTimeoutMs` bounds waits for another writer
     /// (the agent uses a short one for counter reservations so an expansion never waits long).
-    public init(url: URL = SnippetStore.defaultURL(), checkIntegrity: Bool = true, busyTimeoutMs: Int = 5000) throws {
+    public init(url: URL = SnippetStore.defaultURL(), mode: OpenMode = .readWrite, checkIntegrity: Bool = true,
+                busyTimeoutMs: Int = 5000) throws {
+        self.mode = mode
+        if mode != .readWrite {
+            let real = Self.resolved(url)
+            let exists = real.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            // A dry run against no database checks against an empty one; nothing is created on disk.
+            guard exists || mode == .scratchCopy else {
+                throw StoreError.notFound("no database yet at \(url.path) (it is created by the first change)")
+            }
+            self.url = exists ? real! : url
+            do { try openSnapshot(fromFile: exists, checkIntegrity: checkIntegrity, busyTimeoutMs: busyTimeoutMs) } catch { close(); throw error }
+            return
+        }
         let requestedDir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: requestedDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let url = Self.resolved(url) else { throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot resolve \(requestedDir.path)") }
@@ -67,7 +97,10 @@ public final class SnippetStore {
             try exec("PRAGMA secure_delete = ON")
             try exec("PRAGMA journal_mode = DELETE") // see docs/PHASE1.md: WAL brings no benefit for this access pattern
             if checkIntegrity { try quickCheck() }
+            fileSchemaVersion = try currentSchemaVersion()
+            if fileSchemaVersion >= 1 && fileSchemaVersion < Self.schemaVersion { keptBeforeMigration = try keepBeforeMigration() }
             try migrate()
+            fileSchemaVersion = try currentSchemaVersion()
             // A marker can only exist inside an apply transaction; one left by a bug must never silence the journal.
             if try currentSchemaVersion() >= 3, try scalarInt("SELECT 1 FROM meta WHERE key = 'sync_applying'") != nil {
                 try exec("DELETE FROM meta WHERE key = 'sync_applying'")
@@ -76,6 +109,58 @@ public final class SnippetStore {
         } catch {
             close()
             throw error
+        }
+    }
+
+    /// readOnly/scratchCopy: opens the file read-only, checks it, and snapshots it into memory (migrated there if older).
+    private func openSnapshot(fromFile: Bool, checkIntegrity: Bool, busyTimeoutMs: Int) throws {
+        guard fromFile else {
+            guard sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+                throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot open an in-memory database")
+            }
+            try migrate()
+            deviceID = try scalarText("SELECT value FROM meta WHERE key = 'device_id'") ?? ""
+            return
+        }
+        let rc = sqlite3_open_v2(url.path, &fileDB, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_FULLMUTEX, nil)
+        guard rc == SQLITE_OK else {
+            throw StoreError.sqlite(code: rc, message: fileDB.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed")
+        }
+        sqlite3_busy_timeout(fileDB, Int32(clamping: max(0, busyTimeoutMs)))
+        db = fileDB // checks run on the file connection
+        defer { if db == fileDB { db = nil } }
+        if checkIntegrity { try quickCheck() }
+        fileSchemaVersion = try currentSchemaVersion()
+        for s in statements.values { sqlite3_finalize(s) }
+        statements.removeAll()
+        if fileSchemaVersion > Self.schemaVersion { throw StoreError.newerSchema(found: fileSchemaVersion, supported: Self.schemaVersion) }
+        var mem: OpaquePointer?
+        guard sqlite3_open_v2(":memory:", &mem, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              let backup = sqlite3_backup_init(mem, "main", fileDB, "main") else {
+            defer { sqlite3_close(mem) }
+            throw StoreError.sqlite(code: sqlite3_errcode(mem), message: mem.map { String(cString: sqlite3_errmsg($0)) } ?? "snapshot failed")
+        }
+        let step = sqlite3_backup_step(backup, -1), finish = sqlite3_backup_finish(backup)
+        db = mem
+        guard step == SQLITE_DONE, finish == SQLITE_OK else { throw mapError(step == SQLITE_DONE ? finish : step, String(cString: sqlite3_errmsg(mem))) }
+        try migrate() // in memory only
+        if mode == .readOnly { try exec("PRAGMA query_only = ON") }
+        deviceID = try scalarText("SELECT value FROM meta WHERE key = 'device_id'") ?? ""
+    }
+
+    /// Keeps the pre-migration file as `<name>.before-v<N>-<timestamp>` (a 0600 consistent copy; never deleted).
+    private func keepBeforeMigration() throws -> URL {
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withYear, .withMonth, .withDay, .withTime])
+            .replacingOccurrences(of: ":", with: "")
+        let base = url.path + ".before-v\(Self.schemaVersion)-\(stamp)"
+        var n = 1
+        while true {
+            let kept = URL(fileURLWithPath: n == 1 ? base : "\(base)-\(n)")
+            if !FileManager.default.fileExists(atPath: kept.path) {
+                try backup(to: kept, includeSensitiveVariables: true)
+                return kept
+            }
+            n += 1
         }
     }
 
@@ -107,8 +192,9 @@ public final class SnippetStore {
     public func close() {
         for s in statements.values { sqlite3_finalize(s) }
         statements.removeAll()
-        if let db { sqlite3_close_v2(db) }
-        db = nil
+        if let db, db != fileDB { sqlite3_close_v2(db) }
+        if let fileDB { sqlite3_close_v2(fileDB) }
+        db = nil; fileDB = nil
     }
 
     // MARK: schema

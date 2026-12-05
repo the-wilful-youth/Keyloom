@@ -567,3 +567,23 @@ private func based(_ r: SyncRecord, _ base: Int?) -> SyncRecord { var r = r; r.b
     #expect(try store.applyRemote(based(try remoteSnippet(later, revision: 5), 3)) == .applied)    // base > L: saw our version
     #expect(try store.find("/u")?.content == "built on 3, which we missed")
 }
+
+/// I-6: keep-remote on a record with no local row stores both hashes ("old,remote") at the remote revision. A later
+/// edit built on that tombstone (baseHash = the tombstone's hash) must apply, not become a spurious conflict.
+@Test func keepRemoteOfADeletedRecordThenAnEditOnItAppliesWithoutAConflict() throws {
+    let store = try SnippetStore(url: tempDB())
+    let s = snip("/g", "base")
+    #expect(try store.applyRemote(try remoteSnippet(s, revision: 1)) == .applied)               // S = 1
+    var local = try #require(try store.find("/g")); local.content = "local"
+    try store.update(local)                                                                      // L = 2
+    let tombstone = try remoteSnippet(s, revision: 3, deleted: true, base: 1)
+    guard case .conflict(let id) = try store.applyRemote(tombstone) else { Issue.record("expected a conflict"); return }
+    try store.exec("DELETE FROM snippets WHERE id = '\(s.id.uuidString)'")                      // no local row left
+    try store.resolveConflict(id, resolution: .keepRemote)
+    #expect(try store.syncState(.snippet, s.id.uuidString)?.hash.contains(",") == true)         // both sides acknowledged
+    var revived = s; revived.content = "revived"
+    var edit = try remoteSnippet(revived, revision: 4, base: 3)
+    edit.baseHash = try SnippetStore.contentHash(tombstone)
+    #expect(try store.applyRemote(edit) == .applied)
+    #expect(try store.conflicts().isEmpty && store.find("/g")?.content == "revived")
+}

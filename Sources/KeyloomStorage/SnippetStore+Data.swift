@@ -94,7 +94,8 @@ extension SnippetStore {
 
     /// Consistent online copy (sqlite3_backup) to `url`, created owner-only (0600) and moved into place atomically.
     /// Fails if `url` exists. Sensitive variables are removed from the copy (securely) unless
-    /// `includeSensitiveVariables` (security review S-18).
+    /// `includeSensitiveVariables` (security review S-18). Copies the file as it is on disk: a read-only store of an older
+    /// schema produces a copy of that schema, and the source file is never written.
     public func backup(to url: URL, includeSensitiveVariables: Bool = false) throws {
         guard let target = Self.resolved(url) else { throw StoreError.invalid("cannot resolve \(url.deletingLastPathComponent().path)") }
         if FileManager.default.fileExists(atPath: target.path) { throw StoreError.conflict("\(target.path) already exists") }
@@ -103,7 +104,7 @@ extension SnippetStore {
             var dest: OpaquePointer?
             defer { sqlite3_close_v2(dest) }
             guard sqlite3_open_v2(temp.path, &dest, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
-                  let backup = sqlite3_backup_init(dest, "main", db, "main") else {
+                  let backup = sqlite3_backup_init(dest, "main", fileDB ?? db, "main") else {
                 throw StoreError.sqlite(code: sqlite3_errcode(dest), message: dest.map { String(cString: sqlite3_errmsg($0)) } ?? "backup failed")
             }
             let step = sqlite3_backup_step(backup, -1)
@@ -113,7 +114,7 @@ extension SnippetStore {
             }
             // Self-contained file: no journal next to it.
             sqlite3_exec(dest, "PRAGMA journal_mode = DELETE", nil, nil, nil)
-            if !includeSensitiveVariables {
+            if !includeSensitiveVariables && fileSchemaVersion >= 3 { // older schemas have no sensitive flag
                 guard sqlite3_exec(dest, "PRAGMA secure_delete = ON; DELETE FROM variables WHERE sensitive = 1", nil, nil, nil) == SQLITE_OK else {
                     throw StoreError.sqlite(code: sqlite3_errcode(dest), message: String(cString: sqlite3_errmsg(dest)))
                 }
