@@ -8,20 +8,27 @@ let package = Package(
     targets: [
         // Pure logic, no system frameworks beyond Foundation: unit-testable and shared by agent, app and CLI.
         .target(name: "KeyloomCore"),
+        // Template language: parser, validation, evaluation (docs/TEMPLATE_LANGUAGE.md). Pure Swift, no runtime eval.
+        .target(name: "KeyloomTemplates", dependencies: ["KeyloomCore"]),
         // SQLite through the system library; no third-party wrapper.
-        .target(name: "KeyloomStorage", dependencies: ["KeyloomCore"], linkerSettings: [.linkedLibrary("sqlite3")]),
+        .target(name: "KeyloomStorage", dependencies: ["KeyloomCore", "KeyloomTemplates"], linkerSettings: [.linkedLibrary("sqlite3")]),
         // Login item (SMAppService) and launchd control, for the app and the CLI. The agent never links it.
         .target(name: "KeyloomService", linkerSettings: [.linkedFramework("ServiceManagement")]),
         // Typed app ↔ agent XPC protocol and code-signature helpers (Foundation + Security only).
         .target(name: "KeyloomIPC"),
-        .executableTarget(name: "KeyloomAgent", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomIPC"]),
+        .executableTarget(name: "KeyloomAgent", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomIPC", "KeyloomTemplates"]),
         .executableTarget(name: "keyloom", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomService"], path: "Sources/KeyloomCLI"),
         // Keyloom.app executable (KeyloomApp, not "Keyloom": it would collide with "keyloom" on a case-insensitive disk).
-        .executableTarget(name: "KeyloomApp", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomService", "KeyloomIPC"],
-                          path: "Sources/KeyloomApp"),
+        // Non-UI app state and logic (agent monitor, library, editor, previews): importable, so it is unit-tested.
+        .target(name: "KeyloomAppModel", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomService", "KeyloomIPC", "KeyloomTemplates"]),
+        // SwiftUI views and AppKit glue only.
+        .executableTarget(name: "KeyloomApp", dependencies: ["KeyloomAppModel", "KeyloomCore", "KeyloomStorage", "KeyloomService",
+                                                             "KeyloomTemplates"], path: "Sources/KeyloomApp"),
         // Black-box harness driving a running agent (not shipped).
         .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
+        .testTarget(name: "KeyloomTemplatesTests", dependencies: ["KeyloomTemplates", "KeyloomCore"]),
+        .testTarget(name: "KeyloomAppModelTests", dependencies: ["KeyloomAppModel", "KeyloomCore", "KeyloomStorage", "KeyloomTemplates"]),
         .testTarget(name: "KeyloomStorageTests", dependencies: ["KeyloomCore", "KeyloomStorage"]),
     ]
 )

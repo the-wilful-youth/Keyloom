@@ -1,0 +1,238 @@
+import Foundation
+import KeyloomCore
+import KeyloomIPC
+import KeyloomService
+import notify
+import ServiceManagement
+
+/// What the app knows about the background agent. Updated only by events: the agent's status notification and a
+/// process-exit source on its pid (so a crash is noticed too). Details come from an XPC call made on demand (window or
+/// settings appearing, user actions), never on a timer.
+@MainActor @Observable
+public final class AgentMonitor {
+    public struct Details: Equatable, Sendable {
+        public var snippetCount: Int
+        public var generation: Int
+        public var listen: Bool
+        public var post: Bool
+        public var paused: Bool
+        public var agentVersion: String
+    }
+
+    public private(set) var status = AgentStatus()
+    /// The agent job is registered (XPC, manual start, crash recovery available).
+    public private(set) var isInstalled = false
+    public private(set) var installStatus: SMAppService.Status = .notRegistered
+    /// The user's "start at login" choice (the separate login starter job).
+    public private(set) var startsAtLogin = false
+    public private(set) var loginStatus: SMAppService.Status = .notRegistered
+    public private(set) var details: Details?
+    public var lastError: String?
+
+    @ObservationIgnored private var token: Int32 = 0
+    @ObservationIgnored private var exitSource: DispatchSourceProcess?
+    @ObservationIgnored private let client = AgentClient()
+    @ObservationIgnored private var restartedForMismatch = false
+
+    public init(observe: Bool = true) {
+        if observe {
+            notify_register_dispatch(AgentStatus.notificationName, &token, .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.readStatus() }
+            }
+            readStatus()
+            refreshRegistration()
+            migratePhase3Registration()
+        }
+    }
+
+    public var isRunning: Bool { status.running }
+    public var isPaused: Bool { status.paused }
+    /// Pause, status details and the permission request go over XPC, available whenever the job is installed and running.
+    public var canControl: Bool { status.running && isInstalled }
+
+    public var menuBarSymbol: String {
+        if !status.running { return status.paused ? "pause.circle" : "exclamationmark.triangle" }
+        return status.paused ? "pause.circle" : "keyboard"
+    }
+
+    public var summary: String { Self.summary(for: status) }
+
+    /// Status line for an agent state. Pure, so it is unit-tested.
+    public nonisolated static func summary(for status: AgentStatus) -> String {
+        if status.crashLoop { return "Expansion stopped after repeated crashes" }
+        if status.inputMonitoringDenied { return "Expansion off: Input Monitoring needed" }
+        if !status.running { return "Expansion agent not running" }
+        if status.paused { return "Expansion paused" }
+        if status.postEventDenied { return "Detecting shortcuts; typing not allowed yet" }
+        return "Expansion active"
+    }
+
+    // MARK: event-driven state
+
+    public func readStatus() {
+        var state: UInt64 = 0
+        notify_get_state(token, &state)
+        var s = AgentStatus(state: state)
+        if s.running, kill(s.pid, 0) != 0 { s.running = false } // published, then crashed before we looked
+        // Pause is persisted by the agent, so it is meaningful even while the agent isn't running.
+        if !s.running, state == 0 { s.paused = Self.pausedOnDisk }
+        status = s
+        if !s.running { details = nil }
+        watchExit(of: s.running ? s.pid : 0)
+    }
+
+    nonisolated static var pausedOnDisk: Bool {
+        FileManager.default.fileExists(atPath: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Keyloom/agent-paused").path)
+    }
+
+    private func watchExit(of pid: Int32) {
+        if let current = exitSource, current.handle == pid { return }
+        exitSource?.cancel()
+        exitSource = nil
+        guard pid > 0 else { return }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.status.pid == pid else { return }
+                self.status.running = false
+                self.details = nil
+                self.exitSource?.cancel()
+                self.exitSource = nil
+            }
+        }
+        source.resume()
+        exitSource = source
+    }
+
+    public func refreshRegistration() {
+        guard AgentService.isInsideAppBundle else { return }
+        installStatus = AgentService.status
+        isInstalled = installStatus == .enabled
+        loginStatus = AgentService.loginStatus
+        startsAtLogin = loginStatus == .enabled
+    }
+
+    /// Phase 3 registered one job that also started at login. Keep that behaviour once, for users who had it.
+    private func migratePhase3Registration() {
+        let key = "lifecycleVersion"
+        guard AgentService.isInsideAppBundle, UserDefaults.standard.integer(forKey: key) < 2 else { return }
+        UserDefaults.standard.set(2, forKey: key)
+        if isInstalled && !startsAtLogin { setStartAtLogin(true) }
+    }
+
+    public func refreshDetails() async {
+        guard canControl else { details = nil; return }
+        if let d = await client.status() {
+            details = d
+        } else {
+            await recoverFromVersionMismatch()
+        }
+    }
+
+    /// After an update, a still-running old agent rejects the new app (it pins the old app's signature). Detect that
+    /// by comparing the running agent's code with the embedded one and restart it once; never relax the check.
+    private func recoverFromVersionMismatch() async {
+        guard status.running, !restartedForMismatch, AgentService.isInsideAppBundle else { return }
+        let embedded = AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL)
+        if AgentIPC.runningAgentMatches(pid: status.pid, bundle: embedded) == false {
+            restartedForMismatch = true
+            lastError = "Restarted the expansion agent: it was from an older version of Keyloom."
+            AgentService.restart()
+        }
+    }
+
+    // MARK: commands
+
+    public func setPaused(_ paused: Bool) async {
+        guard canControl else {
+            lastError = isInstalled ? "Start the expansion agent to pause or resume it." : "Set up the background agent first (Settings → Startup & Agent)."
+            return
+        }
+        if let result = await client.setPaused(paused) { status.paused = result } else { await recoverFromVersionMismatch() }
+    }
+
+    public func requestPostEventAccess() async -> Bool? {
+        guard canControl else { return nil }
+        return await client.requestPostEventAccess()
+    }
+
+    /// Manual start. Installs the agent job if needed; does not turn on start at login.
+    public func start() {
+        let r = AgentService.start()
+        if r.status != 0 { lastError = "Could not start the agent: \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))" }
+        refreshRegistration()
+        if installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+    }
+
+    public func stop() { AgentService.stop() }
+
+    public func restart() { AgentService.restart() }
+
+    /// The user's choice; independent of starting or stopping the agent now.
+    public func setStartAtLogin(_ on: Bool) {
+        do { try AgentService.setStartAtLogin(on) } catch {
+            lastError = "Login item change failed: \(error.localizedDescription)"
+        }
+        refreshRegistration()
+        if loginStatus == .requiresApproval || installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+    }
+}
+
+/// One short-lived XPC connection per request, validated against the embedded agent's code signature, with a timeout.
+/// Never connects unless the agent is known to be running (a connection to the Mach service would launch it on demand).
+@MainActor
+final class AgentClient {
+    private lazy var agentRequirement: String? =
+        AgentIPC.designatedRequirement(of: AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL))
+
+    func status() async -> AgentMonitor.Details? {
+        await call { proxy, done in
+            proxy.status { count, generation, listen, post, paused, version in
+                done(AgentMonitor.Details(snippetCount: count, generation: generation, listen: listen, post: post, paused: paused,
+                                          agentVersion: version))
+            }
+        }
+    }
+
+    func setPaused(_ paused: Bool) async -> Bool? {
+        await call { proxy, done in proxy.setPaused(paused) { done($0) } }
+    }
+
+    func requestPostEventAccess() async -> Bool? {
+        await call { proxy, done in proxy.requestPostEventAccess { done($0) } }
+    }
+
+    private func call<T>(_ body: @escaping (AgentXPC, @escaping (T) -> Void) -> Void) async -> T? {
+        guard AgentService.isInsideAppBundle, let requirement = agentRequirement else { return nil }
+        let connection = NSXPCConnection(machServiceName: AgentIPC.machServiceName, options: [])
+        connection.remoteObjectInterface = AgentIPC.interface()
+        connection.setCodeSigningRequirement(requirement)
+        connection.resume()
+        defer { connection.invalidate() } // no connection outlives its request, so none can go stale
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let once = ResumeOnce(continuation)
+            connection.interruptionHandler = { once.resume(nil) }
+            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in once.resume(nil) }) as? AgentXPC else {
+                once.resume(nil)
+                return
+            }
+            body(proxy) { once.resume($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + AgentIPC.requestTimeout) { once.resume(nil) } // one-shot timeout
+        }
+    }
+}
+
+/// XPC replies, interruptions and error handlers arrive on arbitrary queues; the continuation must resume exactly once.
+final class ResumeOnce<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T?, Never>?
+    init(_ c: CheckedContinuation<T?, Never>) { continuation = c }
+    func resume(_ value: T?) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: value)
+    }
+}

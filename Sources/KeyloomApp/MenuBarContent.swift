@@ -1,4 +1,5 @@
 import AppKit
+import KeyloomAppModel
 import SwiftUI
 
 /// Menu-style MenuBarExtra: built when opened, from AgentMonitor's event-driven state. No status polling.
@@ -14,9 +15,9 @@ struct MenuBarContent: View {
             Button(agent.isPaused ? "Resume Expansion" : "Pause Expansion") {
                 Task { await agent.setPaused(!agent.isPaused) }
             }
-            .disabled(!agent.isManaged)
+            .disabled(!agent.canControl)
         } else {
-            Button("Start Expansion") { agent.start() }
+            Button("Start Expansion Agent") { agent.start() }
         }
         Divider()
         Button("New Snippet…") { model.pendingAction = .newSnippet; showMain() }
@@ -41,7 +42,7 @@ struct MenuBarContent: View {
     private func confirmStop() {
         let alert = NSAlert()
         alert.messageText = "Stop the expansion agent?"
-        alert.informativeText = "Shortcuts won't expand until you start it again from Keyloom or log in again. Quitting Keyloom, by contrast, leaves expansion running."
+        alert.informativeText = "Shortcuts won't expand until you start it again from Keyloom (or at the next login, if it starts at login). Quitting Keyloom, by contrast, leaves expansion running."
         alert.addButton(withTitle: "Stop Agent")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()

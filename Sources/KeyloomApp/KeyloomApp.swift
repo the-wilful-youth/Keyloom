@@ -1,4 +1,5 @@
 import AppKit
+import KeyloomAppModel
 import KeyloomCore
 import SwiftUI
 
@@ -51,6 +52,11 @@ struct KeyloomCommands: Commands {
                 if let snippet { snippet.newSnippet() } else { model.pendingAction = .newSnippet; openWindow(id: WindowID.main) }
             }
             .keyboardShortcut("n")
+        }
+        CommandGroup(after: .newItem) {
+            Button("New Folder…") { snippet?.newFolder() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(snippet == nil)
         }
         CommandMenu("Snippet") {
             Button("Save") { snippet?.save?() }

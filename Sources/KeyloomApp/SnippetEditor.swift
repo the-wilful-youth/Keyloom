@@ -1,14 +1,18 @@
+import AppKit
+import KeyloomAppModel
 import KeyloomCore
+import KeyloomTemplates
 import SwiftUI
 
 struct SnippetEditor: View {
     @Bindable var editor: EditorModel
     let library: SnippetLibrary
     let onDelete: () -> Void
+    @State private var textController = TemplateTextController()
+    @State private var showHelp = false
 
     var body: some View {
         let conflict = editor.conflictMessage(among: library.snippets)
-        let problem = editor.validationMessage
         Form {
             Section {
                 TextField("Shortcut", text: $editor.draft.shortcut, prompt: Text(";sig"))
@@ -26,37 +30,52 @@ struct SnippetEditor: View {
 
             Section("Snippet") {
                 TextField("Name", text: $editor.draft.name, prompt: Text("Email signature"))
-                TextField("Folder", text: optional(\.folder), prompt: Text("None"))
-                    .textContentType(.none)
+                Picker("Folder", selection: $editor.draft.folderID) {
+                    Text("None").tag(UUID?.none)
+                    ForEach(library.folders) { Text($0.name).tag(UUID?.some($0.id)) }
+                }
                 TextField("Description", text: optional(\.description), prompt: Text("Optional"), axis: .vertical)
                     .lineLimit(1...3)
             }
 
             Section {
-                TextEditor(text: $editor.draft.content)
-                    .font(.body.monospaced())
-                    .frame(minHeight: 140)
-                    .accessibilityLabel("Expansion text")
-            } header: {
-                HStack {
-                    Text("Expansion")
-                    Spacer()
-                    Text("\(editor.draft.content.count) / \(SnippetRules.maxContentLength)")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                Picker("Type", selection: $editor.draft.isTemplate) {
+                    Text("Plain text").tag(false)
+                    Text("Dynamic template").tag(true)
                 }
-            }
-
-            if let preview = editor.preview {
-                Section("Preview") {
-                    LabeledContent("You type", value: visible(preview.typed))
-                    LabeledContent("Keyloom erases", value: "\(preview.backspaces) character\(preview.backspaces == 1 ? "" : "s")")
-                    LabeledContent("Then types") {
-                        Text(visible(preview.inserted)).font(.body.monospaced()).lineLimit(4).multilineTextAlignment(.trailing)
+                .pickerStyle(.segmented)
+                if editor.draft.isTemplate {
+                    TemplateTextView(text: $editor.draft.content, controller: textController)
+                        .frame(minHeight: 140)
+                        .accessibilityLabel("Template text")
+                    HStack {
+                        insertMenu
+                        Button { showHelp = true } label: { Label("Template Help", systemImage: "questionmark.circle") }
+                            .popover(isPresented: $showHelp) { TemplateHelp().frame(width: 420, height: 460) }
+                        Spacer()
+                        counter
                     }
+                } else {
+                    TextEditor(text: $editor.draft.content)
+                        .font(.body.monospaced())
+                        .frame(minHeight: 140)
+                        .accessibilityLabel("Expansion text")
+                    HStack { Spacer(); counter }
+                }
+            } header: {
+                Text("Expansion")
+            } footer: {
+                if let error = editor.templateError {
+                    Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+                } else if !editor.missingReferences(among: library.snippets).isEmpty {
+                    Label("Not found yet: \(editor.missingReferences(among: library.snippets).joined(separator: ", ")). Expansion fails until they exist.",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout)
                 }
             }
 
-            if let problem, conflict == nil, shortcutProblem == nil, editor.isDirty {
+            previewSection
+
+            if let problem = editor.validationMessage, editor.templateError == nil, conflict == nil, shortcutProblem == nil, editor.isDirty {
                 Section { Label(problem, systemImage: "info.circle").foregroundStyle(.secondary) }
             }
             if let error = editor.saveError {
@@ -66,9 +85,7 @@ struct SnippetEditor: View {
         .formStyle(.grouped)
         .toolbar {
             ToolbarItemGroup {
-                if editor.isDirty {
-                    Button("Revert") { editor.revert(from: library) }
-                }
+                if editor.isDirty { Button("Revert") { editor.revert(from: library) } }
                 Button("Save") { editor.save(in: library) }
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled(!editor.canSave(among: library.snippets))
@@ -79,7 +96,74 @@ struct SnippetEditor: View {
         .navigationTitle(editor.isNew ? "New Snippet" : editor.draft.shortcut)
     }
 
-    /// Shortcut problems are shown as soon as something is typed; other validation only once the draft changed.
+    private var counter: some View {
+        Text("\(editor.draft.content.count) / \(SnippetRules.maxContentLength)")
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+    }
+
+    @ViewBuilder private var previewSection: some View {
+        if let preview = editor.plainPreview {
+            Section("Preview") {
+                LabeledContent("You type", value: visible(preview.typed))
+                LabeledContent("Keyloom erases", value: "\(preview.backspaces) character\(preview.backspaces == 1 ? "" : "s")")
+                LabeledContent("Then types") {
+                    Text(visible(preview.inserted)).font(.body.monospaced()).lineLimit(4).multilineTextAlignment(.trailing)
+                }
+            }
+        } else if let result = editor.templatePreview(in: library, clipboard: currentClipboardText) {
+            Section {
+                switch result {
+                case .success(let out):
+                    Text(visible(withCursor(out))).font(.body.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .failure(let error):
+                    Label(error.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            } header: {
+                HStack {
+                    Text("Preview")
+                    Spacer()
+                    Toggle("Live values", isOn: $editor.livePreview)
+                        .toggleStyle(.switch).controlSize(.mini)
+                        .help("Off: sample clipboard and fixed choices. On: reads the clipboard now. Counters are never changed by previews.")
+                }
+            } footer: {
+                Text(editor.livePreview ? "Uses your current clipboard." : "Sample values: the clipboard isn't read; random picks the first choice.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var insertMenu: some View {
+        Menu {
+            Button("Date") { textController.insert("{date}") }
+            Button("Date (yyyy-MM-dd)") { textController.insert("{date:yyyy-MM-dd}") }
+            Button("Date in a week") { textController.insert("{date:+7d}") }
+            Button("Time") { textController.insert("{time:HH:mm}") }
+            Divider()
+            Button("Clipboard") { textController.insert("{clipboard}") }
+            Button("Cursor position") { textController.insert("{cursor}") }
+            Button("Variable…") { textController.insert("{var:name|default}") }
+            Button("Counter…") { textController.insert("{counter:name|4}") }
+            Button("UUID") { textController.insert("{uuid}") }
+            Button("Random choice…") { textController.insert("{random:Hi|Hello|Hey}") }
+            Divider()
+            Button("Uppercase…") { textController.insert("{upper:text}") }
+            Button("Lowercase…") { textController.insert("{lower:text}") }
+            Button("Title case…") { textController.insert("{title:text}") }
+            Button("Trim…") { textController.insert("{trim:text}") }
+            Divider()
+            Menu("Other snippet") {
+                ForEach(library.snippets.filter { $0.id != editor.draft.id }, id: \.id) { s in
+                    Button(s.shortcut) { textController.insert("{snippet:\(s.shortcut)}") }
+                }
+            }
+        } label: {
+            Label("Insert", systemImage: "plus.square.on.square")
+        }
+        .fixedSize()
+    }
+
     private var shortcutProblem: String? {
         editor.draft.shortcut.isEmpty ? nil : SnippetRules.shortcutProblem(editor.draft.shortcut)
     }
@@ -88,11 +172,129 @@ struct SnippetEditor: View {
         Binding(get: { editor.draft[keyPath: key] ?? "" }, set: { editor.draft[keyPath: key] = $0.isEmpty ? nil : $0 })
     }
 
-    /// Makes trailing spaces and newlines visible in the preview.
+    private func withCursor(_ out: TemplateOutput) -> String {
+        guard let back = out.cursorFromEnd else { return out.text }
+        var chars = Array(out.text)
+        chars.insert("‸", at: chars.count - back)
+        return String(chars)
+    }
+
+    /// Makes newlines and a trailing space visible in previews.
     private func visible(_ s: String) -> String {
         var t = s.replacingOccurrences(of: "\n", with: "⏎\n")
         if t.hasSuffix(" ") { t.removeLast(); t += "␣" }
         return t
+    }
+}
+
+/// Lets the Insert menu put text at the caret of the template editor.
+@MainActor
+final class TemplateTextController {
+    weak var textView: NSTextView?
+
+    func insert(_ text: String) {
+        guard let textView else { return }
+        textView.window?.makeFirstResponder(textView)
+        textView.insertText(text, replacementRange: textView.selectedRange())
+    }
+}
+
+/// Monospaced text view with syntax colouring from the engine's own lexer (TemplateSyntax), so highlighting can't
+/// disagree with what the parser accepts. Plain AppKit; no third-party editor.
+struct TemplateTextView: NSViewRepresentable {
+    @Binding var text: String
+    let controller: TemplateTextController
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        let view = scroll.documentView as! NSTextView
+        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.delegate = context.coordinator
+        view.string = text
+        controller.textView = view
+        context.coordinator.highlight(view)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
+        view.string = text
+        context.coordinator.highlight(view)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            text.wrappedValue = view.string
+            highlight(view)
+        }
+
+        func highlight(_ view: NSTextView) {
+            guard let storage = view.textStorage else { return }
+            let full = NSRange(location: 0, length: storage.length)
+            storage.beginEditing()
+            storage.setAttributes([.font: view.font as Any, .foregroundColor: NSColor.textColor], range: full)
+            for span in TemplateSyntax.spans(view.string) where NSMaxRange(NSRange(location: span.location, length: span.length)) <= storage.length {
+                let color: NSColor
+                switch span.kind {
+                case .name: color = .systemPurple
+                case .brace, .separator: color = .systemBlue
+                case .escape: color = .secondaryLabelColor
+                }
+                storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: span.location, length: span.length))
+            }
+            storage.endEditing()
+        }
+    }
+}
+
+/// In-app reference, condensed from docs/TEMPLATE_LANGUAGE.md.
+struct TemplateHelp: View {
+    private let rows: [(String, String)] = [
+        ("{date}  {date:yyyy-MM-dd}", "Today; custom format (ICU pattern) or iso"),
+        ("{date:+7d}  {date:d MMM|-1M}", "Offsets: y M w d h m; combine like +1y-2d"),
+        ("{time:HH:mm||UTC}", "Time, with an optional time zone"),
+        ("{clipboard}  {clipboard:fallback}", "Clipboard text, read only at expansion"),
+        ("{cursor}", "Caret position after expansion (once)"),
+        ("{var:name|Guest}", "Variable from Settings → Templates, with default"),
+        ("{counter:invoice|4}", "Next number of a persistent counter, zero-padded"),
+        ("{random:Hi|Hello}", "One choice at random"),
+        ("{upper:…} {lower:…} {title:…} {trim:…}", "Transform text, including nested expressions"),
+        ("{snippet:/sig}", "Another snippet's text (templates are evaluated)"),
+        ("{uuid}", "A new UUID"),
+        ("\\{  \\}  \\|  \\\\", "Literal brace, pipe or backslash"),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Template syntax").font(.headline)
+                ForEach(rows, id: \.0) { row in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.0).font(.body.monospaced()).textSelection(.enabled)
+                        Text(row.1).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Divider()
+                Text("Example").font(.headline)
+                Text("Hi {var:first_name|there},\nInvoice INV-{date:yyyy}-{counter:invoice|4} is due {date:d MMM|+14d}.\n{cursor}\n{snippet:/sig}")
+                    .font(.callout.monospaced()).textSelection(.enabled)
+                Text("If anything fails (a missing variable, an empty clipboard), nothing is typed and your shortcut stays as it was.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding()
+        }
     }
 }
 
@@ -104,6 +306,7 @@ struct SnippetCommands {
     var toggleEnabled: (() -> Void)?
     var delete: (() -> Void)?
     var find: () -> Void
+    var newFolder: () -> Void
 }
 
 private struct SnippetCommandsKey: FocusedValueKey { typealias Value = SnippetCommands }

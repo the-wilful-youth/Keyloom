@@ -1,10 +1,11 @@
 import AppKit
+import KeyloomAppModel
 import KeyloomCore
 import KeyloomStorage
 import SwiftUI
 
-/// Settings tabs. Reserved for later phases, not shown until they work: sync (Phase 6), templates (Phase 4).
-enum SettingsTab: Hashable { case general, expansion, agent, permissions, privacy, transfer, about }
+/// Settings tabs. Reserved, not shown until it works: sync (Phase 6); forms and workflows (Phase 5) extend `templates`.
+enum SettingsTab: Hashable { case general, expansion, templates, agent, permissions, privacy, transfer, about }
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -14,6 +15,7 @@ struct SettingsView: View {
         TabView(selection: $tab) {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
             ExpansionSettings().tabItem { Label("Expansion", systemImage: "character.cursor.ibeam") }.tag(SettingsTab.expansion)
+            TemplateSettings().tabItem { Label("Templates", systemImage: "curlybraces") }.tag(SettingsTab.templates)
             AgentSettings().tabItem { Label("Startup & Agent", systemImage: "power") }.tag(SettingsTab.agent)
             PermissionSettings().tabItem { Label("Permissions", systemImage: "lock.shield") }.tag(SettingsTab.permissions)
             PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(SettingsTab.privacy)
@@ -22,7 +24,7 @@ struct SettingsView: View {
         }
         .frame(width: 560)
         .task {
-            model.agent.refreshLoginItem()
+            model.agent.refreshRegistration()
             model.settings.refreshOpenAtLogin()
             await model.agent.refreshDetails()
         }
@@ -63,8 +65,8 @@ private struct ExpansionSettings: View {
             Section {
                 Toggle("Pause expansion", isOn: Binding(get: { agent.isPaused },
                                                         set: { on in Task { await agent.setPaused(on) } }))
-                    .disabled(!agent.isRunning || !agent.isManaged)
-                Text("While paused, Keyloom ignores typing completely. Pausing lasts until you resume or the agent restarts.")
+                    .disabled(!agent.canControl)
+                Text("While paused, Keyloom ignores typing completely. The setting is kept across restarts until you resume.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("New snippets") {
@@ -84,6 +86,58 @@ private struct ExpansionSettings: View {
     }
 }
 
+private struct TemplateSettings: View {
+    @State private var data = TemplateData()
+    @State private var newName = ""
+    @State private var newValue = ""
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(data.variables, id: \.name) { variable in
+                    LabeledContent(variable.name) {
+                        HStack {
+                            Text(variable.value).lineLimit(1).foregroundStyle(.secondary)
+                            Button(role: .destructive) { data.setVariable(variable.name, nil) } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).help("Remove variable")
+                        }
+                    }
+                }
+                HStack {
+                    TextField("name", text: $newName).font(.body.monospaced())
+                    TextField("value", text: $newValue)
+                    Button("Add") { data.setVariable(newName, newValue); if data.error == nil { newName = ""; newValue = "" } }
+                        .disabled(!TemplateData.isValidName(newName.trimmingCharacters(in: .whitespaces)))
+                }
+            } header: {
+                Text("Variables")
+            } footer: {
+                Text("Use them in templates as {var:name} or {var:name|default}.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                if data.counters.isEmpty {
+                    Text("No counters yet. A template creates one the first time {counter:name} expands.").foregroundStyle(.secondary)
+                }
+                ForEach(data.counters, id: \.name) { counter in
+                    LabeledContent(counter.name) {
+                        HStack {
+                            Text("last: \(counter.value)").monospacedDigit().foregroundStyle(.secondary)
+                            Button("Reset") { data.setCounter(counter.name, nil) }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+            } header: {
+                Text("Counters")
+            } footer: {
+                Text("Reset makes the next expansion insert 1. Previews never change counters.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let error = data.error { Text(error).foregroundStyle(.red).font(.caption) }
+        }
+        .formStyle(.grouped)
+        .task { data.load() }
+    }
+}
+
 private struct AgentSettings: View {
     @Environment(AppModel.self) private var model
 
@@ -92,17 +146,21 @@ private struct AgentSettings: View {
         Form {
             Section {
                 Toggle("Start expansion automatically at login", isOn: Binding(
-                    get: { agent.isManaged }, set: { agent.setStartAtLogin($0) }))
-                Text("Runs the small background agent that watches for shortcuts. It is separate from this app: quitting Keyloom doesn't stop it.")
+                    get: { agent.startsAtLogin }, set: { agent.setStartAtLogin($0) }))
+                Text("Independent of starting or stopping it now: you can always start the agent manually below. It is separate from this app; quitting Keyloom doesn't stop it.")
                     .font(.caption).foregroundStyle(.secondary)
-                if agent.loginItem == .requiresApproval {
+                if agent.loginStatus == .requiresApproval || agent.installStatus == .requiresApproval {
                     Label("Approve Keyloom in System Settings → General → Login Items.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
             }
             Section("Status") {
                 LabeledContent("Agent", value: agent.summary)
-                if let d = agent.details { LabeledContent("Snippets loaded", value: "\(d.snippetCount)") }
+                LabeledContent("Background job", value: agent.isInstalled ? "Installed" : "Not set up (starting the agent sets it up)")
+                if let d = agent.details {
+                    LabeledContent("Snippets loaded", value: "\(d.snippetCount)")
+                    LabeledContent("Agent version", value: d.agentVersion)
+                }
                 if agent.isRunning { LabeledContent("Process ID", value: "\(agent.status.pid)") }
                 if agent.status.crashLoop {
                     Text("The agent stopped itself after crashing repeatedly. Starting it again resets this.")
@@ -138,6 +196,8 @@ private struct PermissionSettings: View {
                 PermissionRow(title: "Typing expansions", detail: "Lets the agent type the expansion for you (event posting).",
                               granted: agent.isRunning ? !agent.status.postEventDenied : nil)
                 Button("Open Privacy & Security") { SystemSettingsLink.open(SystemSettingsLink.privacy) }
+                Button("Ask macOS for Access") { Task { _ = await agent.requestPostEventAccess() } }
+                    .disabled(!agent.canControl || !agent.status.postEventDenied)
             }
             Section {
                 Text("Both permissions belong to “KeyloomAgent”, not to this app. To revoke them, turn KeyloomAgent off in System Settings → Privacy & Security; Keyloom stops expanding immediately or at the next start.")

@@ -1,4 +1,5 @@
 import AppKit
+import KeyloomAppModel
 import KeyloomCore
 import SwiftUI
 
@@ -11,12 +12,16 @@ struct MainWindow: View {
     @State private var searchPresented = false
     @State private var pendingChange: PendingChange?
     @State private var confirmDelete = false
-    @State private var renamingFolder: String?
-    @State private var folderName = ""
+    @State private var folderSheet: FolderSheet?
+    @State private var folderToDelete: Folder?
     @State private var restoredNotice = false
+    @State private var actionError: String?
 
     /// A navigation that would discard unsaved edits waits here for the user's answer.
-    enum PendingChange: Equatable { case select(UUID?), newSnippet, duplicate(UUID) }
+    enum PendingChange: Equatable { case select(UUID?), newSnippet(folder: UUID?), duplicate(UUID) }
+    enum FolderSheet: Identifiable { case create, rename(Folder)
+        var id: String { if case .rename(let f) = self { return f.id.uuidString } else { return "new" } }
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -29,7 +34,7 @@ struct MainWindow: View {
         .searchable(text: $library.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search snippets")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { request(.newSnippet) } label: { Label("New Snippet", systemImage: "plus") }
+                Button { request(.newSnippet(folder: currentFolder)) } label: { Label("New Snippet", systemImage: "plus") }
                     .help("New snippet (⌘N)")
             }
             ToolbarItem(placement: .status) { AgentStatusPill() }
@@ -55,21 +60,37 @@ struct MainWindow: View {
         } message: {
             Text("Its content is erased from the database. This can't be undone.")
         }
-        .alert("Rename Folder", isPresented: Binding(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
-            TextField("Folder name", text: $folderName)
-            Button("Rename") { renameFolder() }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog("Delete folder “\(folderToDelete?.name ?? "")”?", isPresented: Binding(
+            get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }
+        )) {
+            Button("Delete Folder", role: .destructive) {
+                if let f = folderToDelete { attempt { try library.deleteFolder(f.id) } }
+            }
         } message: {
-            Text("Leave the name empty to move its snippets out of the folder.")
+            Text("Its snippets are kept and moved to Unfiled.")
+        }
+        .sheet(item: $folderSheet) { sheet in
+            FolderNameSheet(sheet: sheet) { name in
+                switch sheet {
+                case .create: try library.createFolder(name)
+                case .rename(let f): try library.renameFolder(f.id, to: name)
+                }
+            }
         }
         .alert("Unsaved changes restored", isPresented: $restoredNotice) {} message: {
             Text("The draft you were editing when the window closed has been restored. It hasn't been saved yet.")
         }
-        .alert("Keyloom", isPresented: Binding(get: { library.loadError != nil }, set: { _ in })) {
-            Button("Retry") { library.reload() }
+        .alert("Keyloom", isPresented: Binding(get: { (library.loadError ?? actionError) != nil },
+                                               set: { if !$0 { actionError = nil } })) {
+            if library.loadError != nil { Button("Retry") { library.reload() } } else { Button("OK") { actionError = nil } }
         } message: {
-            Text(library.loadError ?? "")
+            Text(library.loadError ?? actionError ?? "")
         }
+    }
+
+    private var currentFolder: UUID? {
+        if case .folder(let id) = library.sidebar { return id }
+        return nil
     }
 
     // MARK: columns
@@ -80,22 +101,31 @@ struct MainWindow: View {
                 Label("All Snippets", systemImage: "tray.full").tag(SidebarItem.all)
                 Label("Enabled", systemImage: "checkmark.circle").tag(SidebarItem.enabled)
                 Label("Disabled", systemImage: "slash.circle").tag(SidebarItem.disabled)
+                Label("Templates", systemImage: "curlybraces").tag(SidebarItem.templates)
                 Label("Unfiled", systemImage: "tray").tag(SidebarItem.unfiled)
             }
             Section("Folders") {
-                ForEach(library.folders, id: \.name) { folder in
+                ForEach(library.folders) { folder in
                     Label(folder.name, systemImage: "folder")
-                        .badge(folder.count)
-                        .tag(SidebarItem.folder(folder.name))
+                        .badge(library.count(in: folder))
+                        .tag(SidebarItem.folder(folder.id))
                         .contextMenu {
-                            Button("New Snippet in Folder") { request(.newSnippet, folder: folder.name) }
-                            Button("Rename Folder…") { folderName = folder.name; renamingFolder = folder.name }
-                            Button("Remove Folder (keep snippets)") { try? library.renameFolder(folder.name, to: nil) }
+                            Button("New Snippet in Folder") { request(.newSnippet(folder: folder.id)) }
+                            Button("Rename Folder…") { folderSheet = .rename(folder) }
+                            Button("Delete Folder…", role: .destructive) { folderToDelete = folder }
                         }
                 }
             }
         }
-        .navigationSplitViewColumnWidth(min: 170, ideal: 200)
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Button { folderSheet = .create } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+                    .buttonStyle(.borderless)
+                Spacer()
+            }
+            .padding(8)
+        }
+        .navigationSplitViewColumnWidth(min: 180, ideal: 210)
     }
 
     private var snippetList: some View {
@@ -104,8 +134,15 @@ struct MainWindow: View {
         return List(library.visible, id: \.id, selection: selection) { s in
             SnippetRow(snippet: s)
                 .contextMenu {
-                    Button(s.enabled ? "Disable" : "Enable") { try? library.setEnabled(s.id, !s.enabled) }
+                    Button(s.enabled ? "Disable" : "Enable") { attempt { try library.setEnabled(s.id, !s.enabled) } }
                     Button("Duplicate") { request(.duplicate(s.id)) }
+                    Menu("Move to") {
+                        Button("Unfiled") { attempt { try library.move([s.id], to: nil) } }.disabled(s.folderID == nil)
+                        Divider()
+                        ForEach(library.folders) { f in
+                            Button(f.name) { attempt { try library.move([s.id], to: f.id) } }.disabled(s.folderID == f.id)
+                        }
+                    }
                 }
         }
         .overlay {
@@ -123,7 +160,13 @@ struct MainWindow: View {
             } description: {
                 Text("Create a shortcut like ;sig, and Keyloom types its text wherever you type it.")
             } actions: {
-                Button("New Snippet") { request(.newSnippet) }
+                Button("New Snippet") { request(.newSnippet(folder: currentFolder)) }
+            }
+        } else if case .folder = library.sidebar {
+            ContentUnavailableView {
+                Label("Empty Folder", systemImage: "folder")
+            } actions: {
+                Button("New Snippet in Folder") { request(.newSnippet(folder: currentFolder)) }
             }
         } else {
             ContentUnavailableView("Nothing Here", systemImage: "tray", description: Text("No snippets match this filter."))
@@ -142,13 +185,11 @@ struct MainWindow: View {
 
     // MARK: navigation with unsaved-change protection
 
-    private func request(_ change: PendingChange, folder: String? = nil) {
+    private func request(_ change: PendingChange) {
         if case .select(let id) = change, id == editor?.draft.id { return }
-        pendingFolder = folder
-        if editor?.isDirty == true { pendingChange = change } else { pendingChange = change; performPending() }
+        pendingChange = change
+        if editor?.isDirty != true { performPending() }
     }
-
-    @State private var pendingFolder: String?
 
     private func performPending() {
         guard let change = pendingChange else { return }
@@ -156,14 +197,11 @@ struct MainWindow: View {
         switch change {
         case .select(let id):
             editor = library.snippet(id).map { EditorModel(snippet: $0, isNew: false) }
-        case .newSnippet:
-            var folder = pendingFolder
-            if folder == nil, case .folder(let f) = library.sidebar { folder = f }
-            editor = .newSnippet(folder: folder, trigger: model.settings.defaultTrigger)
+        case .newSnippet(let folder):
+            editor = .newSnippet(folderID: folder, trigger: model.settings.defaultTrigger)
         case .duplicate(let id):
             editor = library.snippet(id).map(EditorModel.duplicate(of:))
         }
-        pendingFolder = nil
     }
 
     /// After any reload (own write, CLI, import), an unedited editor shows the stored version, so its revision is current.
@@ -183,20 +221,19 @@ struct MainWindow: View {
         do { try library.delete(editor.draft.id); self.editor = nil } catch { editor.saveError = String(describing: error) }
     }
 
-    private func renameFolder() {
-        guard let old = renamingFolder else { return }
-        do { try library.renameFolder(old, to: folderName) } catch { library.reload() }
-        renamingFolder = nil
+    private func attempt(_ body: () throws -> Void) {
+        do { try body() } catch { actionError = String(describing: error) }
     }
 
     private var commands: SnippetCommands {
         SnippetCommands(
-            newSnippet: { request(.newSnippet) },
+            newSnippet: { request(.newSnippet(folder: currentFolder)) },
             save: editor.flatMap { e in e.canSave(among: library.snippets) ? { _ = e.save(in: library) } : nil },
             duplicate: editor.flatMap { e in e.isNew ? nil : { request(.duplicate(e.draft.id)) } },
-            toggleEnabled: editor.flatMap { e in e.isNew || e.isDirty ? nil : { try? library.setEnabled(e.draft.id, !e.draft.enabled) } },
+            toggleEnabled: editor.flatMap { e in e.isNew || e.isDirty ? nil : { attempt { try library.setEnabled(e.draft.id, !e.draft.enabled) } } },
             delete: editor.map { _ in { confirmDelete = true } },
-            find: { searchPresented = true })
+            find: { searchPresented = true },
+            newFolder: { folderSheet = .create })
     }
 
     // MARK: window lifecycle
@@ -210,7 +247,7 @@ struct MainWindow: View {
             restoredNotice = true
         }
         handlePendingAction()
-        Task { model.agent.refreshLoginItem(); await model.agent.refreshDetails() }
+        Task { model.agent.refreshRegistration(); await model.agent.refreshDetails() }
         if !model.settings.onboardingCompleted { openWindow(id: WindowID.onboarding) }
     }
 
@@ -227,9 +264,42 @@ struct MainWindow: View {
         guard let action = model.pendingAction else { return }
         model.pendingAction = nil
         switch action {
-        case .newSnippet: request(.newSnippet)
+        case .newSnippet: request(.newSnippet(folder: currentFolder))
         case .search: searchPresented = true
         }
+    }
+}
+
+/// Name entry for creating or renaming a folder; errors (duplicate name, invalid) are shown inline.
+struct FolderNameSheet: View {
+    let sheet: MainWindow.FolderSheet
+    let commit: (String) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            TextField("Folder name", text: $name)
+                .onSubmit(save)
+            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+        }
+        .formStyle(.grouped)
+        .frame(width: 320)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isRename ? "Rename" : "Create", action: save)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .onAppear { if case .rename(let f) = sheet { name = f.name } }
+    }
+
+    private var isRename: Bool { if case .rename = sheet { return true } else { return false } }
+
+    private func save() {
+        do { try commit(name); dismiss() } catch { self.error = String(describing: error) }
     }
 }
 
@@ -240,6 +310,9 @@ struct SnippetRow: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(snippet.shortcut).font(.body.monospaced()).foregroundStyle(snippet.enabled ? .primary : .secondary)
+                if snippet.isTemplate {
+                    Image(systemName: "curlybraces").font(.caption).foregroundStyle(.secondary).help("Dynamic template")
+                }
                 if snippet.trigger == .delimiter {
                     Image(systemName: "space").font(.caption).foregroundStyle(.secondary).help("Expands after a space or punctuation")
                 }

@@ -1,3 +1,4 @@
+import KeyloomAppModel
 import SwiftUI
 
 /// First-run guide: what Keyloom observes and stores, the two permissions (why, how to grant and revoke), and whether
@@ -52,7 +53,7 @@ struct OnboardingView: View {
             Text("Background agent").font(.title.bold())
             Text("Expansion is handled by KeyloomAgent, a separate lightweight process. It keeps working when this window or the Keyloom app is closed.")
             Toggle("Start expansion automatically at login", isOn: $startAtLogin)
-            Text("You can change this anytime in Settings → Startup & Agent. Pausing from the menu bar requires this option.")
+            Text("You can change this anytime in Settings → Startup & Agent. Either way you can start, stop and pause expansion from the menu bar.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -82,7 +83,7 @@ struct OnboardingView: View {
                 Button("Ask macOS for Access") {
                     Task {
                         let result = await model.agent.requestPostEventAccess()
-                        postRequestResult = result == nil ? "The agent must be running as a login item to ask." :
+                        postRequestResult = result == nil ? "Start the agent first, then ask again." :
                             result == true ? "Allowed." : "Not allowed yet. Enable KeyloomAgent in System Settings, then restart the agent."
                     }
                 }
@@ -100,8 +101,9 @@ struct OnboardingView: View {
 
     private func advance() {
         if step == 1 {
-            // The user's choice: managed login item, or a one-off start without login (no pause, no crash restart).
-            if startAtLogin { model.agent.setStartAtLogin(true) } else if !model.agent.isRunning { model.agent.start() }
+            // The user's choice about login. Either way the agent job is set up and started now (manual start).
+            model.agent.setStartAtLogin(startAtLogin)
+            if !model.agent.isRunning { model.agent.start() }
         }
         step += 1
     }
