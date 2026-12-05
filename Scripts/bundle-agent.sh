@@ -8,7 +8,8 @@ swift build -c release
 APP=.build/arm64-apple-macosx/release/KeyloomAgent.app
 mkdir -p "$APP/Contents/MacOS"
 cp Configuration/KeyloomAgent-Info.plist "$APP/Contents/Info.plist"
-cp .build/arm64-apple-macosx/release/KeyloomAgent "$APP/Contents/MacOS/KeyloomAgent"
+# Ask SwiftPM where products go: it moved between toolchains (Swift 6.4: .build/out/Products/Release).
+cp "$(swift build -c release --show-bin-path)/KeyloomAgent" "$APP/Contents/MacOS/KeyloomAgent"
 codesign --force --sign "${SIGN_ID:--}" --identifier com.keyloom.agent "$APP"
 codesign --verify --strict "$APP"
 echo "$APP"
