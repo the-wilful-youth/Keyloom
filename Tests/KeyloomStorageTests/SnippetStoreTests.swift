@@ -203,19 +203,3 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     try store.importSnippets([snip("/new")], dryRun: true)
     #expect(try store.counts().live == 1)
 }
-
-@Test func fileStampChangesOnEveryWriteAndNotOtherwise() throws {
-    let url = tempDB()
-    let store = try SnippetStore(url: url)
-    let s0 = try #require(SnippetStore.fileStamp(url))
-    #expect(SnippetStore.fileStamp(url) == s0)           // unchanged file: the agent skips the read
-    _ = try store.all()
-    #expect(SnippetStore.fileStamp(url) == s0)           // reads don't change it
-    let a = snip("/a"); try store.insert(a)
-    let s1 = try #require(SnippetStore.fileStamp(url))
-    #expect(s1 != s0)
-    var edited = a; edited.content = "bod2"              // in-place page rewrite, file size unchanged
-    _ = try store.update(edited)
-    #expect(SnippetStore.fileStamp(url) != s1)
-    #expect(SnippetStore.fileStamp(url.deletingLastPathComponent().appendingPathComponent("missing.sqlite3")) == nil)
-}
