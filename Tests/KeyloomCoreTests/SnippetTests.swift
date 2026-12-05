@@ -58,6 +58,9 @@ private func typed(_ s: String) -> TypingBuffer {
     #expect(c.contains { $0.shortcut == "/e" && $0.other == "/email" })
     #expect(!c.contains { $0.shortcut == "mail" })
     #expect(!c.contains { $0.shortcut == "/em" })                 // delimiter shortcuts never fire mid-word
+    // an immediate suffix of a delimiter shortcut fires before the delimiter arrives, so the delimiter one is unreachable
+    let d = SnippetRules.conflicts(in: [("brb", .delimiter), ("rb", .immediate), ("b", .delimiter)])
+    #expect(d.map(\.shortcut) == ["rb"] && d[0].other == "brb")
     #expect(SnippetRules.conflicts(in: [("/a", .immediate), ("/a", .delimiter)]).map(\.reason) == ["duplicate shortcut"])
     // focus limits the report to conflicts involving the shortcuts being written
     #expect(SnippetRules.conflicts(in: [("/email", .immediate), ("/e", .immediate), ("/x", .immediate)], focus: ["/x"]).isEmpty)

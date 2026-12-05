@@ -1,6 +1,6 @@
 # Phase 1 — Persistent Snippet Engine: plan
 
-Status: in progress on branch `phase-1`. Baseline: tag `phase0-validated` (agent CDHash `b67b415a…`).
+Status: integration validation run on branch `phase-1-validation` (agent CDHash `4ee7a9d2…`); **not yet validated**, one open defect (see "Integration validation"). Baseline: tag `phase0-validated` (agent CDHash `b67b415a…`).
 
 ## Audit of Phase 0 (what's reused as-is)
 
@@ -28,16 +28,46 @@ No third-party dependencies. Argument parsing is hand-written because the comman
 ## Key decisions
 
 1. **Journal mode: rollback journal (`DELETE`), not WAL.** The writers are the short-lived CLI, run rarely. The only reader is the agent, at startup and on a change notification, for milliseconds. WAL's benefit, readers running alongside a writer, has no practical value here. Its costs are two extra files (`-wal`, `-shm`), shared memory and checkpointing. Concurrency is handled by `BEGIN IMMEDIATE` plus `busy_timeout = 5 s`. *Revisit* if a GUI keeps a long-lived connection (Phase 5).
-2. **The agent holds no open database connection while idle.** It opens, runs `quick_check`, reads enabled snippets and closes, in about 10 ms at 10k snippets (to be measured). There's no file descriptor and nothing to wake up between reloads.
-3. **Bodies live in memory, in the index.** That means no database access when a match fires, either. Ordinary snippets come to roughly 0.3 KB each, so ~3 MB at 10k (to be measured). `shortcut:` fetch-by-id-on-match if large libraries break the 10 MiB budget.
+2. **The agent holds no open database connection while idle.** It opens, runs `quick_check`, reads enabled snippets and closes, in 9–12 ms at 1k and 34–52 ms at 10k snippets (measured, docs/BENCHMARKS.md §11.4.1). There's no file descriptor and nothing to wake up between reloads.
+3. **Bodies live in memory, in the index.** That means no database access when a match fires, either. Ordinary snippets come to roughly 0.3 KB each, measured: 956 bodies = 402 KB of strings at 1k; 4.7 MB heap at 10k. `shortcut:` fetch-by-id-on-match if large libraries break the 10 MiB budget.
 4. **Change notification: Darwin `notify_post("com.keyloom.snippets.changed")`** (libnotify, already in libSystem). It's mach-port based and event-driven, with no polling and no persistent connection. **It isn't authenticated.** Any local process can post it, but it carries no data: the agent only re-reads the trusted database file (mode 0600 in a 0700 directory). A spoofed post causes a harmless reload, and reloads are coalesced. The agent publishes `(generation << 32) | snippetCount` with `notify_set_state` and posts `com.keyloom.agent.reloaded` after each swap, so `keyloom status` / `reload --wait` can observe it. That state is informational and spoofable. Authenticated XPC (code-signing requirement on the peer) comes with the SMAppService Mach service in the app-bundle phase.
-5. **Atomic swap:** the reload runs on a serial utility queue and produces a new immutable `ShortcutIndex`, which is assigned on the main thread (the same thread as the tap callback) together with a buffer reset. If the reload fails (corrupt or missing database, newer schema), the last valid index is kept and an error is logged.
-6. **Overlap rule (deterministic):** longest match wins. Immediate shortcuts that would make another shortcut untypable are **rejected when written**. For example, `/e` fires while typing `/email`, so it's rejected because it occurs inside `/email` somewhere other than the end. Delimiter-mode shortcuts fire only at a word boundary followed by a delimiter, so they don't block anything. Duplicates (exact, case-sensitive) are rejected; there's also a partial unique index on live rows.
-7. **Delimiter trigger:** a snippet with `trigger = delimiter` expands when it's followed by a delimiter character (space or punctuation) and preceded by start-of-buffer or a non-alphanumeric character. The agent deletes the shortcut plus the delimiter, then types the body plus the delimiter. Return and Tab still reset the buffer (Phase 0 behaviour), so they aren't delimiters.
+5. **Atomic swap:** the reload runs on a serial utility queue and produces a new immutable `ShortcutIndex`, which is assigned on the main thread (the same thread as the tap callback) together with a buffer reset. **Defect found in validation:** the reset drops a shortcut that is half-typed when the swap lands (docs/BENCHMARKS.md §11.4.6); fix proposed: keep the buffered characters. If the reload fails (corrupt or missing database, newer schema), the last valid index is kept and an error is logged.
+6. **Overlap rule (deterministic):** see "Overlap and delimiter behaviour" below.
+7. **Delimiter trigger:** see "Overlap and delimiter behaviour" below.
 8. **App change:** the buffer resets when a keyDown's target PID (`eventTargetUnixProcessID`) differs from the previous keyDown's. That's one integer read per keystroke, with no AppKit or notifications.
 9. **Deletion = tombstone without content:** `deleted = 1`, and name, content and description are cleared. The id, revision and timestamps stay for future sync. The data a user deletes is actually gone from the row.
 10. **No encryption at rest.** The database is protected only by file permissions and FileVault. This is documented.
 11. **DB location:** `~/Library/Application Support/Keyloom/keyloom.sqlite3`. `KEYLOOM_DB` overrides it, for tests and benchmark datasets.
+
+## Overlap and delimiter behaviour
+
+How the agent decides, on every keystroke (`ShortcutIndex.match`):
+1. **Immediate snippets first.** Check the end of the typing buffer against every immediate shortcut, longest length first. The first hit expands at once.
+2. **Then delimiter snippets**, only if the key just typed is a delimiter: whitespace except newline (space, non-breaking space) or Unicode punctuation (`.`, `,`, `!`, `?`, `;`, `:`, `'`, `"`, `-`, `(`, `)` …). Check the characters before it, longest first. The shortcut must start at the beginning of the buffer or after a character that is not a letter or digit (word boundary).
+3. **Delimiters are preserved.** For a delimiter snippet the agent erases the shortcut plus the delimiter (`length + 1` backspaces), then types the body followed by the same delimiter, so `brb␣` → `be right back␣` and `brb.` → `be right back.`. There is no "consume the delimiter" option in Phase 1; it is a fixed behaviour, verified by the bench (`brb␣`: 4 backspaces, "be right back ").
+4. Return and Tab are not delimiters: they reset the buffer (Phase 0 behaviour). So `brb⏎` does not expand.
+
+Overlaps, and what happens:
+
+| Situation | Example | Behaviour |
+|---|---|---|
+| Same shortcut twice (any trigger) | `/a` immediate + `/a` delimiter | rejected on write ("duplicate shortcut") |
+| Immediate shortcut inside another shortcut, not at its end | `/e` and `/email` | rejected on write: `/e` would fire first, `/email` could never be typed |
+| Immediate shortcut is a suffix of an immediate shortcut | `mail` and `/email` | allowed; typing `/email` expands `/email` (longest wins on the same keystroke); typing ` mail` expands `mail` (bench-verified) |
+| Immediate shortcut is a suffix of a **delimiter** shortcut | `rb` immediate and `brb` delimiter | **rejected on write** (added during integration validation): `rb` would fire on the last letter, before the delimiter arrives |
+| Immediate shortcut inside a delimiter shortcut, not at its end | `/e` immediate, `/em` delimiter | rejected on write |
+| Delimiter shortcut inside/suffix of another delimiter shortcut | `rb` and `brb`, both delimiter | allowed; `brb␣` → `brb` (longest first); `rb` needs a word boundary, so it never fires inside `brb` |
+| Delimiter shortcut that is a prefix of another delimiter shortcut | `e` and `e.g` (both delimiter) | **known limitation:** typing `e.` fires `e` (`.` is a delimiter) before `e.g` can complete. Not rejected on write; avoid punctuation inside delimiter shortcuts that a shorter delimiter shortcut ends at |
+| Immediate shortcut equal to delimiter shortcut + punctuation | `x.` immediate, `x` delimiter | allowed; `x.` expands the immediate one (immediate wins); `x␣` still expands the delimiter one |
+
+## Security considerations
+
+- **Same-user limitation (file permissions).** The database is mode 0600 in a 0700 directory. That stops other macOS users (and non-admin processes running as other users). It does **not** stop any process running as you: such a process can read, modify or replace the database, and the agent will type whatever the database says on the next reload. 0600 is access control, **not encryption**; contents are clear text on disk, protected at rest only by FileVault.
+- **Same-user limitation (IPC).** `com.keyloom.snippets.changed` is an unauthenticated Darwin notification; any local process can post it. It carries no data, so the worst a spoofer can do is trigger a reload of the trusted file (measured: one harmless reload). `com.keyloom.agent.reloaded` state is informational and spoofable, so `keyloom status` / `reload --wait` can be fooled by a same-user process; nothing security-relevant depends on it. Authenticated XPC (code-signing requirement on the peer) is planned for the app-bundle/SMAppService phase.
+- **What a same-user attacker gains** that it doesn't already have: nothing beyond what it could do by typing synthetic events itself, which needs its own PostEvent grant. The database is a text-injection source for the agent, so treat write access to it like access to your keyboard.
+- **No keystroke persistence:** the typing buffer is ≤ 66 characters in memory, never written or logged. Logs contain counts and error messages only.
+- Exports are clear text (written 0600). `doctor --repair` keeps the damaged file (clear text) next to the database until you delete it.
+- No network code, sockets or entitlements in the agent (`nm`, `lsof`, `nettop`).
 
 ## Schema v1
 
@@ -98,15 +128,42 @@ Versioned by `PRAGMA user_version`. Migrations run in one `BEGIN IMMEDIATE` tran
 
 ## Implementation status
 
-| Part | Commit | Verified by |
-|---|---|---|
-| Core: model, validation, conflicts, delimiter trigger | `feat(core)` | 15 unit tests |
-| Storage: SQLite, migrations, salvage | `feat(storage)` | 16 unit tests (CRUD, Unicode/multiline, duplicates, concurrency, invalid imports, corruption, newer schema, permissions, 10k load) |
-| CLI | `feat(cli)` | `Scripts/test-cli.sh`: 36 end-to-end checks incl. exit codes and `doctor --repair` |
-| Agent: SQLite load, hot reload, delimiter, target-change reset | `feat(agent)` | No-tap build: reload, coalescing, corruption fallback, idle (docs/BENCHMARKS.md §11.3); real agent pending |
-| Bench fixtures, datasets, matcher comparison | `chore(bench)` | Matcher comparison test; edge cases pending re-grant |
+| Part | Verified by |
+|---|---|
+| Core: model, validation, conflicts, delimiter trigger | 16 unit tests (incl. the immediate-suffix-of-delimiter conflict added in validation) |
+| Storage: SQLite, migrations, salvage | 15 unit tests (CRUD, Unicode/multiline, duplicates, concurrency, invalid imports, corruption, newer schema, permissions, 10k load) |
+| CLI | `Scripts/test-cli.sh`: 36 end-to-end checks incl. exit codes and `doctor --repair` |
+| Agent: SQLite load, hot reload, delimiter, target-change reset | Real agent `4ee7a9d2…`, docs/BENCHMARKS.md §11.4 |
+| Bench fixtures, datasets, matcher comparison | 13 edge cases on the real agent (1 harness false positive, fixed in source) |
 
-**Not verified yet:** whether `eventTargetUnixProcessID` is filled in for keyDowns seen at the session tap. If it's always 0, the app-change reset does nothing; it never causes false resets. The manual app-switching check below settles it.
+## Integration validation (2026-12-05) — result: not yet validated
+
+Full numbers and raw files: docs/BENCHMARKS.md §11.4–§11.6. Summary:
+
+| # | Criterion | Result |
+|---|---|---|
+| A1 | Unit tests | ✅ 31 unit + 36 CLI checks |
+| A2 | `keyloom add` works without a restart | ✅ create/modify/delete live, reload 6–12 ms at 1k; ❌ a reload during a half-typed shortcut drops it (4/500 missed under ~10 reloads/s) |
+| A3 | Corrupt DB: keep index, doctor, repair keeps original | ✅ (984/1,000 recovered after 4 random pages; 16 rows on damaged pages lost) |
+| A4 | 100 % success, 0 recursion, p95 < 20 ms at 1k | ✅ without reload storms (14,000+ expansions, p95 ≤ 7.9 ms, one 22.5 ms max sample); ❌ under the reload storm |
+| A5 | Idle CPU < 0.1 %, 0 wakeups, no DB fd | ✅ 0.000 %, 0 wakeups, no fd (30 min) |
+| A6 | < 10 MiB at 1k; no linear growth | ✅ 5,457 KB; flat over 10,000; 0 leaks |
+| A7 | Scaling 10/100/1k/10k | ✅ measured; 10k = 12–15 MB (over 10 MiB, exempt) |
+| A8 | 0600/0700; no keystrokes in logs | ✅ |
+
+**Open before tagging `phase1-validated`:** fix the buffer reset on index swap (agent rebuild + re-grant), re-run the reload-storm test and one 1k dataset run, and rebuild the bench with the fixed recursion-case grading (re-grant) or accept the documented false positive.
+
+## Known limitations
+
+- A same-user process can modify the database or spoof notifications (see Security considerations).
+- `reload --wait` can't distinguish a failed reload from a slow one (it times out; the reason is in the agent's stderr/log).
+- `keyloom status` / `doctor` compare the database they opened with whatever database the running agent loaded; with `KEYLOOM_DB` pointing elsewhere they report a spurious count mismatch.
+- `doctor --repair` loses rows stored on damaged pages.
+- Delimiter shortcuts containing punctuation can be pre-empted by a shorter delimiter shortcut (overlap table above).
+- Agent idle CPU time rose 0.11 s in 30 min (0.006 %, 0 wakeups); cause not determined.
+- One expansion sample took 22.5 ms (of 10,000); not investigated.
+- `eventTargetUnixProcessID` app-change reset still unverified (manual check below).
+- Tested only in TextEdit; energy in watts and multi-hour stability not measured.
 
 ## Manual compatibility checklist (to run after the integration build)
 

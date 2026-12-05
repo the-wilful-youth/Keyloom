@@ -1,6 +1,6 @@
 # Benchmarks
 
-Phase 0 (§§1–10) is validated and tagged `phase0-validated`. Phase 1 results are in §11.
+Phase 0 (§§1–10) is validated and tagged `phase0-validated`. Phase 1 results are in §11 (real agent: §11.4; Phase 0 vs Phase 1: §11.5).
 
 ## Phase 0
 
@@ -130,7 +130,7 @@ Scripts/measure-idle.sh 1800 30                                  # 30 min, no ty
 
 ## 11. Phase 1 — persistent snippet engine
 
-Status: **in progress.** The real-agent numbers are pending the integration build and re-grant (docs/PHASE1.md). Everything below is labelled with how it was produced.
+Status: **integration run done 2026-12-05; NOT validated.** One defect found (missed expansions when a reload lands mid-shortcut, §11.4.6); fix awaits approval because it needs an agent rebuild and re-grant. Everything below is labelled with how it was produced.
 
 ### 11.1 Datasets (`Scripts/gen-dataset.py`, deterministic)
 
@@ -173,17 +173,150 @@ These numbers isolate the storage, index and reload path. The real agent adds th
 - **Coalescing:** 50 back-to-back `keyloom reload` processes produced 50 reloads, because each finished before the next notification arrived. Coalescing only applies to overlapping notifications.
 - **Corruption:** with the database replaced by random bytes, the reload failed and the agent kept its last index (2 snippets). After `doctor --repair` and `reload`, it loaded the new database.
 
-### 11.4 Real agent (pending integration build)
+### 11.4 Real agent (measured, 2026-12-05)
 
-Planned per dataset (`Scripts/bench-dataset.sh N 1000`):
-- startup, index load, reload latency, database size, footprint and RSS;
-- 1,000 expansions with all 13 edge cases;
-- on the 1k dataset, also staged 10,000 expansions with memory, VM-region and heap snapshots, `leaks`, and a 30-min idle run.
+| Build | Bundle ID | CDHash | Source |
+|---|---|---|---|
+| KeyloomAgent.app | `com.keyloom.agent` | `4ee7a9d2020bd23cf7052c9a73b989b62aed4922` | commit `47f3caa` (same tree as `ba91166`), branch `phase-1-validation` |
+| KeyloomBench.app | `com.keyloom.bench` | `86136591e96c99c903b9191304910100919e5bfb` | same commit |
 
-| Phase 1 budget | Target |
-|---|---|
-| Idle CPU / idle wakeups | < 0.1 % / 0 |
-| Footprint at 1,000 snippets | < 10 MiB (steady state) |
-| Expansion latency p95 | < 20 ms |
-| Memory growth | none (linear) |
-| Database access per keystroke / idle polling / network | none |
+- Machine: MacBookAir10,1 (Apple M1), macOS 27.3 (26C5056a). Dataset runs on battery, idle run on AC.
+- Neither bundle was rebuilt during the measurements. The maintainer's `--diagnose`: Input Monitoring preflight=true, tap created=true, PostEvent preflight=true, store initialised.
+- Every run used an isolated database under `Benchmarks/datasets/` via `KEYLOOM_DB`. The real database (`~/Library/Application Support/Keyloom/keyloom.sqlite3`) was last modified at 20:43:37, before the first benchmark (20:54).
+- Raw data: `Benchmarks/results/*-20261205-*` (each table names its files).
+
+**Known harness false positive.** The edge case "events stamped with agent marker must be ignored (recursion guard)" reports `FAIL` in every run below, always with `expanded=false agentBackspaces=0`. The bench types `/kl` itself with the agent's marker, and its own tap then counts those 3 keyDowns as agent events. The Phase 1 negative-case check (`events == 0`) therefore fails on the bench's own keys. The agent emitted nothing: a recursive expansion would show 3 backspaces. The stress loop's per-expansion check (exactly 3 backspaces + 2 text events) found `unexpected_event_counts=0` everywhere. The grading is fixed in source (`Benchmarks/KeyloomBench/main.swift`). The granted bench binary predates the fix and wasn't rebuilt, to avoid another re-grant. All "edge_failures=1" below are this case only.
+
+#### 11.4.1 Dataset scaling (`Scripts/bench-dataset.sh N 1000`)
+
+| Snippets (enabled) | DB size | Initial index load | Cold start (exec → tap) | `reload --wait` end to end (5 runs, ms) | Footprint after start → after reloads (peak) | RSS after start | File |
+|---|---|---|---|---|---|---|---|
+| 10 (9) | 28,672 B | 3.7 ms | 53.3 ms | 2.6 2.0 2.0 1.8 3.4 | 2,688 KB → 3,312 KB (3,360 KB) | 5,600 KB | `dataset-10-20261205-205406` |
+| 100 (93) | 98,304 B | 3.9 ms | 62.1 ms | 3.1 2.7 3.2 3.2 2.4 | 2,832 KB → 3,536 KB (3,648 KB) | 4,160 KB | `dataset-100-20261205-205623` |
+| 1,000 (956) | 651,264 B | 8.8 ms | 71.9 ms | 9.4 10.6 12.3 9.7 9.2 | 3,680 KB → 4,800 KB (5,488 KB) | 6,576 KB | `dataset-1000-20261205-205812` |
+| 10,000 (9,527) | 6,438,912 B | 40.1 ms | 92.1 ms | 50.9 51.5 34.4 49.9 49.8 | 8,864 KB → 14 MB (21 MB) | 11,744 KB | `dataset-10000-20261205-210000` |
+
+Content sizes per dataset: §11.1. Cold start is measured from the kernel's process start time to tap creation and includes the initial load.
+
+| Snippets | n | Expanded | p50 | p95 | p99 | max | min (ms) | Agent CPU mean / max | Footprint before → after 1,000 expansions | Edge cases |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 1000 | 1000 | 3.939 | 5.196 | 8.869 | 11.862 | 1.927 | 0.77 % / 2.2 % | 3,312 KB → 4,769 KB | 12/13 (+ false positive) |
+| 100 | 1000 | 1000 | 3.970 | 5.534 | 9.777 | 12.689 | 1.938 | 0.77 % / 2.2 % | 3,536 KB → 4,929 KB | 12/13 (+ false positive) |
+| 1,000 | 1000 | 1000 | 3.889 | 5.758 | 9.715 | 12.318 | 1.930 | 0.78 % / 2.3 % | 4,800 KB → 6,177 KB | 12/13 (+ false positive) |
+| 10,000 | 1000 | 1000 | 3.936 | 5.625 | 9.136 | 12.759 | 1.946 | 0.77 % / 2.2 % | 14 MB → 12 MB | 12/13 (+ false positive) |
+
+Files: `stress-20261205-205413`, `-205629`, `-205818`, `-210007`. Edge cases that passed in every run: plain, rapid-burst prefix, backspace correction, caret move (no expansion), Unicode prefix, multiline `/ml`, Unicode shortcut `;café` with emoji body (5 backspaces), delimiter `brb␣` (4 backspaces, "be right back "), word boundary `xbrb␣` (no expansion), overlap `/email` beats `mail` (6 backspaces), `mail` alone, disabled `/off` (no expansion).
+
+Latency doesn't depend on snippet count (p95 5.2–5.8 ms from 10 to 10,000), as the matcher comparison predicted (§11.2). The 10k footprint (14 MB) is over the 10 MiB budget, which applies to 1,000 snippets; it is reported, not gated.
+
+#### 11.4.2 Live create / modify / delete (1k dataset, one agent pid 71145, no restart)
+
+| Step | `reload --wait` | Bench (20 iterations) |
+|---|---|---|
+| baseline | – | 20/20 expanded |
+| `keyloom delete /kl` | 955 snippets, 6.6 ms | 0/20 (correct: shortcut gone) |
+| `keyloom add --shortcut /kl …` | 956 snippets, 11.2 ms | 20/20 |
+| `keyloom edit /kl --content 'changed body'` | 6.5 ms | 0/20 match the old text; agent still sent 3 backspaces + the new body (correct) |
+| `keyloom edit /kl` back | 11.0 ms | 20/20 |
+
+Files: `stress-20261205-210207` … `-210336`. Each CLI change posts a notification and `reload --wait` posts another, so the agent log shows two reloads per step (generations 1→9).
+
+#### 11.4.3 Failed reload, repair and restart
+
+- **Failed reload** (copy of the 1k database, 4 pages overwritten with random bytes while the agent ran on it): `keyloom status` exit 5 (corrupt); the agent logged `reload failed, keeping last index (956 snippet(s))`; bench 20/20 expanded afterwards (`stress-20261205-210416`).
+- **Repair:** `doctor --repair` kept the damaged file as `keyloom.sqlite3.corrupt-2026-12-05T15-34-37Z` (0600) and recovered **984 of 1,000** snippets: the 16 rows on the overwritten pages were lost, as expected for page-level damage. The agent reloaded the repaired file on its own (940 enabled) and expanded 20/20 (`stress-20261205-210446`).
+- `reload --wait` reports "agent did not reload within 3.0 s" after a failed reload; it can't tell a failed reload from a slow one. The agent's stderr/log has the reason.
+- **Restart persistence:** `pkill -x KeyloomAgent`, relaunch on the same database: 956 snippets reloaded, the edits from §11.4.2 still present (revision 3), every expansion in §11.4.4 used them.
+
+#### 11.4.4 Regression on the 1k dataset: 10,000 expansions, leaks, idle
+
+Staged batches of 100/400/500/4,000/5,000 on one agent (pid 72249), right after the restart above. File: `stress10k-1k-20261205-210516.txt` plus `stress-20261205-210518` … `-211346`.
+
+| Expansions (cumulative) | Footprint | Peak | VM regions | Heap nodes | RSS | CPU time |
+|---|---|---|---|---|---|---|
+| 0 (after restart) | 3,616 KB | 3,856 KB | 3140 | 2,313 | 6,496 KB | 0.04 s |
+| 100 | 5,377 KB | 5,425 KB | 3165 | 4,572 | 12,176 KB | 0.14 s |
+| 500 | 5,409 KB | 5,425 KB | 3165 | 4,572 | 11,712 KB | 0.46 s |
+| 1,000 | 5,425 KB | 5,425 KB | 3165 | 4,574 | 11,712 KB | 0.89 s |
+| 5,000 | 5,441 KB | 5,457 KB | 3165 | 4,574 | 7,824 KB | 4.28 s |
+| 10,000 | 5,457 KB | 5,473 KB | 3165 | 4,574 | 7,504 KB | 8.49 s |
+| + 30 min idle | 5,457 KB | – | – | – | 4,800 KB | 8.60 s |
+
+| Batch | n | p50 | p95 | p99 | max | min (ms) | Agent CPU mean / max |
+|---|---|---|---|---|---|---|---|
+| 1 | 100 | 3.974 | 7.918 | 9.992 | 10.793 | 2.099 | 0.68 % / 2.0 % |
+| 2 | 400 | 4.003 | 6.290 | 10.687 | 13.054 | 1.972 | 0.70 % / 0.9 % |
+| 3 | 500 | 4.457 | 5.945 | 6.859 | 12.476 | 2.011 | 0.77 % / 1.0 % |
+| 4 | 4000 | 4.479 | 5.947 | 6.415 | 12.387 | 1.893 | 0.84 % / 1.0 % |
+| 5 | 5000 | 4.481 | 5.949 | 6.894 | **22.456** | 1.953 | 0.84 % / 1.0 % |
+
+- 10,000/10,000 expanded, 0 unexpected event counts (0 recursion or duplication).
+- **No linear growth:** after the warm-up to 100 expansions (+1.7 MB, the same one-time CoreGraphics/XPC warm-up as Phase 0 §3), footprint rose 80 KB over 9,900 expansions and 30 min idle (five 16 KB pages); VM regions and heap nodes are constant.
+- One sample in batch 5 took 22.5 ms, above the 20 ms p95 budget; p95 and p99 are unaffected. Not investigated (single sample; the machine was in normal use).
+- **`leaks`:** 0 leaks; 4,574 nodes / 860 KB live (`leaks-1k-20261205-212200.txt`). `heap`: the largest class is 956 × `Swift.StringStorage` (402 KB), one per enabled snippet body, as designed (`heap-1k-20261205-212200.txt`). `vmmap --summary`: `vmmap-1k-20261205-212200.txt`.
+- **Idle** (`idle-20261205-212211`, 1,800 s, 60 × 30 s, AC): mean and max CPU 0.000 %, **0 idle wakeups**, POWER 0.00, footprint 5,457 KB unchanged. CPU time rose 0.11 s over 30 min (0.006 %, below `top`'s 0.1 % resolution); Phase 0 showed no change. The cause wasn't determined: candidates are keyDowns typed anywhere on the machine reaching the session tap (the run can't stop the user from typing in other apps) and kernel page compression (RSS fell 7.3 → 4.8 MB).
+- `lsof` during stress and while idle: no database file descriptor, no sockets. `nettop -p <pid>`: no flows.
+
+#### 11.4.5 Security and robustness checks
+
+| Check | Method | Result |
+|---|---|---|
+| No keystroke persistence or logging | `log show --last 40m` for KeyloomAgent: no persisted entries; source: the only per-expansion log is `log.debug("expansion performed")` with no content; no file-write symbols imported; `lsof` shows no files | ✅ |
+| IPC can't inject text or run commands | Notifications carry no payload; the agent registers only `com.keyloom.snippets.changed` (→ reload from the 0600 file). `notifyutil -p` of `snippets.changed`, `agent.reloaded` and an unrelated name from another process: exactly one reload, nothing else | ✅ (spoofing causes a harmless reload) |
+| IPC requests validated | There is no request payload to validate; the reloaded data goes through `ShortcutIndex` validation and storage constraints | ✅ by design |
+| Reloads don't block the hot path | 487 reloads of the 10k index (~10/s) during 500 expansions: p95 7.0 ms, max 10.2 ms, 0 unexpected events; agent CPU 33 % (reload cost) | ✅ latency; ❌ **4 missed expansions**, see §11.4.6 |
+| Concurrent CLI updates | 40 adds + 20 edits of one snippet + 10 deletes in parallel on a copy: 40/40 adds; 1 edit won, 19 got exit 4 (revision conflict, no lost update); 8 deletes + 2 not found; `integrity_check` ok; counts consistent (1,032 live + 9 tombstones) | ✅ |
+| Invalid imports can't replace data | duplicate, bad shortcut, conflict, immediate-suffix conflict, wrong format, newer version, truncated JSON, random bytes, over-long content: all exit 4; database content hash unchanged | ✅ |
+| Recovery keeps the damaged database | §11.4.3 | ✅ |
+| Benchmark databases isolated | `KEYLOOM_DB` per dataset, 0700 dirs / 0600 files; real database untouched | ✅ |
+| No network | No network/XPC symbols (`nm -u`), no sockets (`lsof`), no flows (`nettop`), no entitlements | ✅ |
+| Unauthorized processes can't modify storage | Other users: 0600/0700. **Same user: not protected**, see docs/PHASE1.md "Security considerations" | partial (documented) |
+
+#### 11.4.6 Defect: a reload during a shortcut drops the typed prefix
+
+**Observed:** with ~10 index swaps per second (`keyloom reload` in a loop on the 10k dataset), 496/500 expanded and the `mail` edge case missed (`stress-20261205-215423`). No incorrect text and no extra events; the shortcut simply didn't fire.
+**Root cause (code inspection):** `install()` in `Sources/KeyloomAgent/main.swift` replaces the typing buffer with an empty one on every swap. Keys typed before the swap are forgotten, so a shortcut straddling a reload can't match. With normal use (a reload only after a CLI change) the window is a single reload, but it's real.
+**Proposed fix (not applied: changes the agent binary, needs a rebuild and re-grant):** carry the buffered characters into the new buffer (trimmed to the new capacity) instead of starting empty, plus a unit test. Re-run this test and the 1k bench afterwards.
+An earlier attempt (`stress-20261205-215354`) aborted after one case because TextEdit lost focus; the harness stops by design.
+
+### 11.5 Phase 0 vs Phase 1
+
+| | Phase 0 (`b67b415a`, 1 hard-coded snippet) | Phase 1 (`4ee7a9d2`, 1k dataset) | Note |
+|---|---|---|---|
+| Binary size | 98,864 B | 370,576 B | storage layer, Foundation, newer toolchain output |
+| Fresh footprint | 2,064 KB | 3,616 KB (956 snippets) | snippet bodies in memory (~400 KB of strings), SQLite |
+| Footprint after 10,000 expansions | 4,160 KB | 5,457 KB | same ~1.7 MB warm-up, then flat in both |
+| Growth over 10,000 expansions | 0 regions, 0 heap | 0 regions, +2 heap nodes | flat |
+| Leaks | 0 | 0 | |
+| Latency p95 per batch | 7.34–7.97 ms | 5.95–7.92 ms | different days/power; don't read as a speed-up |
+| Worst max | 13.6 ms | 22.5 ms (1 sample) | |
+| CPU during stress | 0.65–0.75 % | 0.68–0.84 % | |
+| CPU time per expansion | ~0.75 ms | ~0.85 ms | 8.45 s / 10,000 |
+| Idle CPU / wakeups (30 min) | 0.000 % / 0 | 0.000 % / 0 | Phase 1: +0.11 s CPU time, unexplained (§11.4.4) |
+| Cold start | not measured | 69–92 ms (warm), 53 ms at 10 snippets | |
+| Snippet changes | rebuild + re-grant | `keyloom` CLI, live reload 2–12 ms (≤1k), 34–52 ms (10k) | |
+
+### 11.6 Phase 1 acceptance (measured against the budgets)
+
+| Criterion | Target | Measured | Status |
+|---|---|---|---|
+| Expansion success | 100 % | 100 % in the ~14,000 expansions run without a reload storm; **99.2 % (496/500) during ~10 reloads/s** | ❌ until §11.4.6 is fixed |
+| Recursion | 0 | 0 unexpected events in every run | ✅ |
+| Tests | all pass | 31 unit tests, 36 CLI checks | ✅ |
+| Idle CPU / wakeups | < 0.1 % / 0 | 0.000 % / 0 (30 min) | ✅ |
+| Footprint at 1k snippets | < 10 MiB | 5,457 KB steady state, peak 6,193 KB | ✅ |
+| 10k snippets (reported, exempt) | – | 12–15 MB, peak 25 MB under reload storm | reported |
+| Latency p95 | < 20 ms | 5.2–7.9 ms in every run | ✅ |
+| Linear growth / leaks | none / 0 | flat; 0 leaks | ✅ |
+| DB access per keystroke / polling / network | none | bodies in memory; no DB fd between reloads; 0 wakeups; no sockets | ✅ |
+| Reliable live reload | yes | create/modify/delete/failed reload/repair all correct; drops in-progress shortcut on swap | ❌ (§11.4.6) |
+
+### 11.7 Reproduce
+
+```sh
+Scripts/bench-dataset.sh 1000 1000                         # per dataset: 10, 100, 1000, 10000
+K=$(swift build --show-bin-path)/keyloom; export KEYLOOM_DB=$PWD/Benchmarks/datasets/db-1000/keyloom.sqlite3
+for b in 100 400 500 4000 5000; do Scripts/bench-expansion.sh $b 40; done
+leaks $(pgrep -x KeyloomAgent); Scripts/measure-idle.sh 1800 30
+pkill -x KeyloomAgent; open -n .build/arm64-apple-macosx/release/KeyloomAgent.app   # back to the real database
+```

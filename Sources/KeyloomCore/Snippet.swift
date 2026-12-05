@@ -108,12 +108,15 @@ public enum SnippetRules {
             if focus?.contains(e.shortcut) ?? true { result.append(Conflict(shortcut: e.shortcut, other: e.shortcut, reason: "duplicate shortcut")) }
         }
         let immediates = Set(entries.lazy.filter { $0.trigger == .immediate }.map(\.shortcut))
+        let delimited = Set(entries.lazy.filter { $0.trigger == .delimiter }.map(\.shortcut))
         guard !immediates.isEmpty else { return result }
         for b in seen {
             let chars = Array(b)
+            // An immediate shortcut ending before b's last character fires before b is complete. If b waits for a
+            // delimiter, an immediate suffix of b also fires first (immediate wins on the same keystroke).
+            let lastEnd = delimited.contains(b) ? chars.count : chars.count - 1
             for start in 0..<chars.count {
-                // ends before the last character: an immediate shortcut found there fires before `b` is complete
-                for end in (start + 1)..<chars.count {
+                for end in (start + 1)..<(lastEnd + 1) where !(start == 0 && end == chars.count) {
                     let a = String(chars[start..<end])
                     guard immediates.contains(a), focus.map({ $0.contains(a) || $0.contains(b) }) ?? true else { continue }
                     result.append(Conflict(shortcut: a, other: b, reason: "\(a) expands while typing \(b), so \(b) can never be typed"))

@@ -71,6 +71,21 @@ public final class SnippetStore {
 
     /// NOFOLLOW refuses a symlinked database file, so directory symlinks (e.g. /var → /private/var) are resolved first.
     /// realpath, not resolvingSymlinksInPath: Foundation re-strips /private, reintroducing the symlink.
+    /// Identity, size and change times of the database file: one `lstat`, no open. Every committed write changes
+    /// mtime (and repair replaces the inode), so equal stamps mean nothing to re-read.
+    public struct FileStamp: Equatable, Sendable {
+        let device, inode, size, mtimeNs, ctimeNs: Int64
+    }
+
+    public static func fileStamp(_ url: URL = defaultURL()) -> FileStamp? {
+        guard let path = resolved(url)?.path else { return nil }
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        func ns(_ t: timespec) -> Int64 { Int64(t.tv_sec) * 1_000_000_000 + Int64(t.tv_nsec) }
+        return FileStamp(device: Int64(st.st_dev), inode: Int64(st.st_ino), size: Int64(st.st_size),
+                         mtimeNs: ns(st.st_mtimespec), ctimeNs: ns(st.st_ctimespec))
+    }
+
     static func resolved(_ url: URL) -> URL? {
         guard let real = realpath(url.deletingLastPathComponent().path, nil) else { return nil }
         defer { free(real) }
