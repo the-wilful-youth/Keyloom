@@ -1,6 +1,7 @@
 // keyloom — short-lived snippet management CLI. Opens the database, runs one command, notifies the agent, exits.
 import Foundation
 import KeyloomCore
+import KeyloomService
 import KeyloomStorage
 import notify
 
@@ -33,6 +34,9 @@ COMMANDS
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database
   reload [--wait [seconds]]         Ask the running agent to reload (and wait for it)
+  agent status|enable|disable|start|stop|restart
+                                    Login item and launchd control (enable/disable need the keyloom
+                                    inside Keyloom.app: Keyloom.app/Contents/MacOS/keyloom)
   help | version
 
   --content - reads the content from standard input (use for multiline text).
@@ -367,6 +371,39 @@ func reload(_ raw: ArraySlice<String>) throws {
     }
 }
 
+func agent(_ raw: ArraySlice<String>) throws {
+    guard let action = raw.first, raw.count == 1 else { throw Failure(.usage, "usage: keyloom agent status|enable|disable|start|stop|restart") }
+    func needBundle() throws {
+        guard AgentService.isInsideAppBundle else {
+            throw Failure(.error, "login items need the app bundle: run Keyloom.app/Contents/MacOS/keyloom agent \(action)")
+        }
+    }
+    func run(_ r: (status: Int32, output: String), _ ok: String) throws {
+        guard r.status == 0 else { throw Failure(.error, "launchctl failed (\(r.status)): \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))") }
+        print(ok)
+    }
+    switch action {
+    case "status":
+        let login = AgentService.isInsideAppBundle ? AgentService.describe(AgentService.status) : "unknown (run the keyloom inside Keyloom.app)"
+        print("login item: \(login)")
+        print("launchd:    \(AgentService.isLoaded ? "job loaded" : "job not loaded")")
+        print("process:    \(agentPID().map { "running (pid \($0))" } ?? "not running")")
+    case "enable":
+        try needBundle()
+        try AgentService.enable()
+        print("agent \(AgentService.describe(AgentService.status))")
+        if AgentService.status == .requiresApproval { AgentService.openLoginItemsSettings() }
+    case "disable":
+        try needBundle()
+        try AgentService.disable()
+        print("agent disabled at login and stopped")
+    case "start": try run(AgentService.start(), "agent started")
+    case "stop": try run(AgentService.stop(), "agent stopped (it starts again at login or with `keyloom agent start`)")
+    case "restart": try run(AgentService.restart(), "agent restarted")
+    default: throw Failure(.usage, "unknown agent action \(action)")
+    }
+}
+
 // MARK: main
 
 let argv = CommandLine.arguments
@@ -386,6 +423,7 @@ do {
     case "status": try status(rest)
     case "doctor": try doctor(rest)
     case "reload": try reload(rest)
+    case "agent": try agent(rest)
     case "help", "--help", "-h": print(help)
     case "version", "--version": print("keyloom \(version)")
     case let other: throw Failure(.usage, "unknown command \(other); see `keyloom help`")

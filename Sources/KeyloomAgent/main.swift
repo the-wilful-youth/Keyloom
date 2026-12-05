@@ -193,10 +193,21 @@ if CommandLine.arguments.contains("--diagnose") {
     exit(probe != nil ? 0 : 77)
 }
 
+// Single instance, before anything that can prompt or tap: two agents would expand every shortcut twice. The lock lives
+// next to the user's real data even when KEYLOOM_DB points elsewhere, so a benchmark agent and the login agent exclude
+// each other too. Exit 0: launchd's KeepAlive restarts only crashes, so a duplicate isn't relaunched.
+private let lockURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Keyloom/agent.lock")
+guard let instanceLock = InstanceLock.acquire(at: lockURL) else {
+    say("another KeyloomAgent is already running; exiting.")
+    exit(0)
+}
+
 // KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
 // storage/reload path can be exercised without TCC grants.
 #if !KEYLOOM_NO_TAP
-// Listening is mandatory: without it the agent can do nothing, so exit and let launchd throttle restarts.
+// Listening is mandatory: without it the agent can do nothing, so exit 77. launchd does not restart it (KeepAlive =
+// crashes only), so there is no restart loop; launching Keyloom.app or `keyloom agent start` after the grant starts it.
 guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else {
     log.error("Input Monitoring not granted")
     say("Input Monitoring not granted. Enable KeyloomAgent in System Settings → Privacy & Security, then relaunch.")
@@ -221,6 +232,23 @@ do { install(try loadIndex(), loadMs: millis(since: loadStart)) } catch {
     say("initial snippet load failed, starting with no snippets: \(error)")
 }
 notify_register_dispatch(ChangeNotification.snippetsChanged, &changeToken, DispatchQueue.main) { _ in requestReload() }
+
+// Graceful shutdown (launchd stop, `keyloom agent stop`, logout, Ctrl-C): stop listening and exit 0. Dispatch signal
+// sources run on the main queue between events, so no expansion is cut off half-posted. No timers involved.
+private var signalSources: [DispatchSourceSignal] = []
+for sig in [SIGTERM, SIGINT, SIGHUP] {
+    signal(sig, SIG_IGN) // the dispatch source receives it instead of the default handler
+    let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+    source.setEventHandler {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
+        notify_cancel(changeToken)
+        log.info("shutting down on signal \(sig)")
+        say("shutting down (signal \(sig))")
+        exit(0)
+    }
+    source.resume()
+    signalSources.append(source)
+}
 
 #if !KEYLOOM_NO_TAP
 guard let created = createTap() else {
