@@ -1,0 +1,33 @@
+# Compile check for every PR and every push to main. Catches merges that drop or break code (see docs/DEVELOPMENT.md).
+# No keyboard permissions, signing, Apple Developer membership or benchmarks: SwiftPM build + fast unit tests only.
+# macOS runners are free for public repositories.
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version
+      - name: Build all targets (debug, incl. tests)
+        run: swift build --build-tests
+      - name: Release build
+        run: swift build -c release
+      - name: Unit tests (pure logic + temp SQLite files; no permissions, ~1 s)
+        run: swift test --skip-build
