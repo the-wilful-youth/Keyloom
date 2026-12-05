@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- LaunchAgent registered by Keyloom.app through SMAppService.agent(plistName:). Lives in
+     Keyloom.app/Contents/Library/LaunchAgents; BundleProgram is relative to Keyloom.app.
+     KeepAlive restarts only after a crash: a clean exit (SIGTERM, "keyloom agent stop") or exit 77
+     (permission missing) is not restarted, so a missing grant can't cause a restart loop. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.keyloom.agent</string>
+    <key>BundleProgram</key>
+    <string>Contents/Library/LoginItems/KeyloomAgent.app/Contents/MacOS/KeyloomAgent</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>com.keyloom.app</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>Crashed</key>
+        <true/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <!-- Interactive: not CPU/IO-throttled like Background jobs, so the tap callback stays responsive. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ExitTimeOut</key>
+    <integer>5</integer>
+</dict>
+</plist>
