@@ -1,0 +1,42 @@
+# Compile check for every PR and every push to main. Catches merges that drop or break code (see docs/DEVELOPMENT.md).
+# No keyboard permissions, signing, Apple Developer membership or benchmarks: SwiftPM build + fast unit tests only.
+# macOS runners are free for public repositories.
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      # Manual checkout: this repository uses SHA-256 object IDs, which actions/checkout cannot fetch.
+      # Public repo, so no token is used or stored.
+      - name: Checkout
+        env:
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$REPO.git"
+          git fetch -q --depth 1 --no-tags origin "$REF"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: Toolchain
+        run: swift --version
+      - name: Build all targets (debug, incl. tests)
+        run: swift build --build-tests
+      - name: Release build
+        run: swift build -c release
+      - name: Unit tests (pure logic + temp SQLite files; no permissions, ~1 s)
+        run: swift test --skip-build
