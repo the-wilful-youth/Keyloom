@@ -1,0 +1,27 @@
+KeyloomBench: iterations=1000 gap=40ms. Focus a TextEdit document; starting in 3 s.
+EDGE PASS plain shortcut (expanded=true agentBackspaces=3)
+EDGE PASS rapid burst prefix 'abc/kl' (expanded=true agentBackspaces=3)
+EDGE PASS backspace correction '/kx⌫l' (expanded=true agentBackspaces=3)
+EDGE PASS caret move '/k←l' must not expand (expanded=false agentBackspaces=0)
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+EDGE PASS unicode prefix 'é✓日本/kl' (expanded=true agentBackspaces=3)
+EDGE PASS multiline body '/ml' (expanded=true agentBackspaces=3)
+EDGE PASS unicode shortcut ';café' + emoji body (expanded=true agentBackspaces=5)
+EDGE PASS delimiter trigger 'brb␣' (expanded=true agentBackspaces=4)
+EDGE PASS delimiter needs word boundary 'xbrb␣' (expanded=false agentBackspaces=0)
+EDGE PASS overlap: longest wins '/email' over 'mail' (expanded=true agentBackspaces=6)
+EDGE PASS overlap: 'mail' alone (expanded=true agentBackspaces=4)
+EDGE PASS disabled snippet '/off' must not expand (expanded=false agentBackspaces=0)
+
+progress 100/1000
+progress 200/1000
+progress 300/1000
+progress 400/1000
+progress 500/1000
+progress 600/1000
+progress 700/1000
+progress 800/1000
+progress 900/1000
+progress 1000/1000
+RESULT iterations=1000 expanded=1000 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=3.970 p95=5.534 p99=9.777 max=12.689 min=1.938

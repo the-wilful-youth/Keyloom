@@ -1,0 +1,21 @@
+[0 (after restart)] footprint=3616KB peak=3856KB vm_regions=3140 rss=6496KB heap=2313nodes/- cpu=0:00.04
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+RESULT iterations=100 expanded=100 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=3.974 p95=7.918 p99=9.992 max=10.793 min=2.099
+[100 cumulative stress expansions] footprint=5377KB peak=5425KB vm_regions=3165 rss=12176KB heap=4572nodes/- cpu=0:00.14
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+RESULT iterations=400 expanded=400 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=4.003 p95=6.290 p99=10.687 max=13.054 min=1.972
+[500 cumulative stress expansions] footprint=5409KB peak=5425KB vm_regions=3165 rss=11712KB heap=4572nodes/- cpu=0:00.46
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+RESULT iterations=500 expanded=500 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=4.457 p95=5.945 p99=6.859 max=12.476 min=2.011
+[1000 cumulative stress expansions] footprint=5425KB peak=5425KB vm_regions=3165 rss=11712KB heap=4574nodes/- cpu=0:00.89
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+RESULT iterations=4000 expanded=4000 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=4.479 p95=5.947 p99=6.415 max=12.387 min=1.893
+[5000 cumulative stress expansions] footprint=5441KB peak=5457KB vm_regions=3165 rss=7824KB heap=4574nodes/- cpu=0:04.28
+EDGE FAIL events stamped with agent marker must be ignored (recursion guard) (expanded=false agentBackspaces=0)
+RESULT iterations=5000 expanded=5000 failed=0 unexpected_event_counts=0 edge_failures=1
+LATENCY_MS p50=4.481 p95=5.949 p99=6.894 max=22.456 min=1.953
+[10000 cumulative stress expansions] footprint=5457KB peak=5473KB vm_regions=3165 rss=7504KB heap=4574nodes/- cpu=0:08.49

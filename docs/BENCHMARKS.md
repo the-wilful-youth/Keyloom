@@ -108,7 +108,7 @@ Baseline build, 2026-12-04: idle CPU 0.0 % over five samples, footprint 3808 KiB
 
 | Test | Why it isn't automated |
 |---|---|
-| Multiline snippet | The only snippet is single-line; changing it means a rebuild and re-grant (comes in Phase 2 with the database) |
+| Multiline snippet | Done in Phase 1 (TextEdit only, §11.4.1) |
 | Switching apps during an expansion | Needs a human, or a second app driver |
 | Other apps (Safari, Chrome, Notes, Mail, VS Code, Terminal, Slack…) | Phase 3 compatibility matrix |
 | Password field / Secure Input | Should see no keystrokes; needs a manual check |
