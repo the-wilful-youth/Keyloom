@@ -2,7 +2,7 @@
 
 A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, no AppKit and no timers.
 
-**Status: Phase 3** (native app; Phase 2 agent lifecycle below it). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+**Status: Phase 4** (dynamic templates: [docs/TEMPLATE_LANGUAGE.md](docs/TEMPLATE_LANGUAGE.md), [docs/PHASE4.md](docs/PHASE4.md)). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
 Requires macOS 14+.
 
@@ -23,7 +23,7 @@ open "$APP"                                   # first launch shows the welcome g
 "$APP/Contents/MacOS/keyloom" agent stop|start|restart|enable|disable
 ```
 
-The app manages snippets (folders, search, editor with preview), and from the menu bar you can pause or resume expansion. Quitting the app leaves expansion running; stopping the agent is a separate action. See docs/PHASE3.md.
+The app manages snippets: folders (including empty ones), search, and an editor with a preview. Snippets can be plain text or **dynamic templates**, e.g. `Hi {var:name|there}, see you {date:EEEE|+1d}.{cursor}` (full syntax in docs/TEMPLATE_LANGUAGE.md). From the menu bar you can pause or resume expansion; pausing persists across restarts. Starting at login is optional: the agent can always be started, stopped and paused manually. Quitting the app leaves expansion running; stopping the agent is a separate action. See docs/PHASE3.md.
 
 The agent restarts only after a crash. A clean stop, or exit 77 for missing permissions, stays stopped until the next login or until you open Keyloom.app. Signing uses your "Apple Development" certificate when one exists, so permissions survive rebuilds; otherwise it falls back to ad-hoc (`Scripts/sign-id.sh`).
 
@@ -46,6 +46,7 @@ K=$(swift build -c release --show-bin-path)/keyloom
 $K add --shortcut /sig --name Signature --content 'Best regards,\nAnu'     # \n and \t escapes are allowed
 printf 'Line 1\nLine 2\n' | $K add --shortcut /two --content -           # multiline from stdin
 $K add --shortcut brb --content 'be right back' --trigger delimiter       # expands after space/punctuation
+$K add --shortcut ;inv --content 'INV-{date:yyyy}-{counter:invoice|4}' --template   # dynamic template
 $K list
 $K show /sig
 $K search regards

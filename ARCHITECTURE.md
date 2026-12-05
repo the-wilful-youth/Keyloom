@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status: **Phase 3** (native app) implemented; Phase 4 next. Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
+Status: **Phase 4** (dynamic templates) implemented; Phase 5 next after review. Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
 
 ---
 
@@ -47,7 +47,8 @@ Status: **Phase 3** (native app) implemented; Phase 4 next. Phase 0 is tagged `p
 | Module | Responsibility | Depends on |
 |---|---|---|
 | `KeyloomCore` | Pure logic: `ShortcutIndex`, `TypingBuffer`, chunking, models. Foundation only. | — |
-| `KeyloomTemplates` | Lexer, parser, AST, validator, evaluator with limits. | Core |
+| `KeyloomTemplates` | Parser, AST, semantic validation, evaluator with injected context and limits, highlighting (docs/TEMPLATE_LANGUAGE.md). *Built in Phase 4.* | Core |
+| `KeyloomAppModel` | Non-UI app state: agent monitor + XPC client, library, editor, template preview, archive service. *Built in Phase 4.* | Core, Storage, Templates, IPC, Service |
 | `KeyloomStorage` | SQLite (system `libsqlite3`), migrations, DAOs, change journal. | Core |
 | `KeyloomKeyboard` | Event tap lifecycle, key → buffer pipeline, secure-input/IME guards. | Core, CoreGraphics, Carbon.HIToolbox |
 | `KeyloomExpansion` | Insertion strategies, clipboard save/restore, focus validation. | Core, ApplicationServices |
@@ -99,6 +100,10 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 5. *(Phase 3+)* Check the focused app's PID hasn't changed since the match. Pick a strategy: keys for ≤ 200 chars of plain text, clipboard for long or rich text, AX `kAXSelectedTextAttribute` where it's reliable.
 6. Post backspaces × `shortcut.count` (counted in grapheme clusters), then the text in ≤ 20-UTF-16-unit chunks. Everything we post carries the marker.
 
+**ADR-9: Two launchd jobs: the agent on demand, login start optional.** *(Phase 4.)* `com.keyloom.agent` has `RunAtLoad false`, the XPC Mach service and crash-only KeepAlive. It is registered once, so manual start, stop, pause and XPC work whether or not the user wants login start. `com.keyloom.agent.login` runs the bundled CLI once at login to `kickstart` the agent, and is registered only while "start at login" is on. Both use documented plist keys only (`EnvironmentVariables` markers instead of the undocumented `XPC_SERVICE_NAME`).
+
+**ADR-10: Templates are an explicit per-snippet mode, compiled once, evaluated off the tap.** *(Phase 4.)* Plain snippets never touch the engine. Storage rejects invalid templates on write, and the agent compiles them at reload. A template match evaluates on a background queue and types only a complete result, only if no input happened meanwhile. The agent's single write path is counter reservation, inside a transaction that commits only on success. Details: docs/PHASE4.md, docs/TEMPLATE_LANGUAGE.md.
+
 ## 5. Process lifecycle
 
 *As built in Phase 2 (`docs/PHASE2.md`).* Keyloom.app registers the embedded LaunchAgent with `SMAppService`; the agent bundle (`com.keyloom.agent`) is nested unchanged under `Contents/Library/LoginItems`.
@@ -110,7 +115,9 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | Permission missing | No Input Monitoring: exit 77, **not restarted** (KeepAlive restarts crashes only), so no restart loop. Opening Keyloom.app or `keyloom agent start` starts it after the grant. No PostEvent: **degraded mode**: keep matching, skip insertion, re-check PostEvent on each match. `--diagnose` reports both without prompting. |
 | Tap disabled by system | Re-enable inside the callback, reset the buffer. |
 | Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event (*verify*, backlog P0-5). |
-| Snippets edited | Darwin notification → `lstat` (skip if unchanged) → rebuild the index off the main thread → swap the index only (typed characters kept). |
+| Snippets edited | Darwin notification → `lstat` (skip if unchanged) → rebuild the index and compile templates off the main thread → swap index + templates (typed characters kept). |
+| Login | Only if the user turned on login start: the login job runs `keyloom` once, which kickstarts the agent job. Otherwise the agent starts on demand (Start in the app or CLI). |
+| Paused | Persisted (`agent-paused`); a restarted agent stays paused. |
 | Crash | launchd restarts it after a crash signal, throttled to one start per 10 s. No state to recover. After 5 launchd starts within 120 s the agent exits 0 and stays stopped (crash-loop guard) until the user starts it. |
 | Stop (`keyloom agent stop`, logout, launchd) | SIGTERM → dispatch signal source → tap off, exit 0. Not restarted until login / start. |
 | Disable at login | `SMAppService.unregister()` from Keyloom.app or the bundled CLI. |
@@ -242,7 +249,7 @@ Feature-first since 2026-12-05: each phase ships working code with unit and regr
 | **1** ✅ impl. | SQLite storage + migrations, index from DB, hot reload, delimiter trigger, `keyloom` CLI, JSON import/export | Done; reload-during-typing defect fixed (unit-tested) | Backlog P1-* (not validated, no tag) |
 | **2** ✅ impl. | Agent lifecycle: `Keyloom.app` bundle with the agent embedded as an `SMAppService` LaunchAgent, enable/disable at login, single instance, graceful shutdown (SIGTERM → clean exit), crash recovery (launchd `KeepAlive` with throttling, no state to lose), `keyloom agent` status/start/stop | Builds and unit tests pass; register/unregister code paths in place | Login-start, kill -9 restart, throttle, grants survive rebuild |
 | **3** ✅ impl. | Native SwiftUI app: menu bar (ADR-6), snippet management (list/detail/editor, folders), search panel, settings, permission onboarding; authenticated XPC app ↔ agent | Feature-complete UI over the existing store | GUI cold start, footprint, accessibility audit |
-| 4 | Dynamic templates: placeholders, variables, dates/times, clipboard references, cursor positioning (lexer, parser, AST, limits, cached evaluation) | All syntax covered by tests; fuzz harness exists | Fuzz run, per-app cursor positioning |
+| **4** ✅ impl. | Dynamic templates (parser, AST, validation, evaluation, counters, variables, clipboard, cursor, nested snippets), template editor; plus Phase 3 follow-ups: persistent folders (schema v2), two-job lifecycle, persisted pause, testable app models | Done; docs/PHASE4.md | Backlog P3-11…16, P4-* |
 | 5 | Advanced forms (app-hosted), conditional logic, reusable snippet workflows | Forms round-trip through XPC; logic tested | Form latency, multi-app behaviour |
 | 6 | Optional, secure cross-device sync (CloudKit `CKSyncEngine` provider, outbox, conflicts, optional AES-GCM key layer); everything works offline | Provider behind `SyncProvider`; offline unaffected; needs the paid program to run for real | Two-Mac offline/merge test, `nettop` with sync off |
 | 7 | Import/export/migration (CSV, Espanso YAML, TextExpander-style formats, backups), integrations | Round-trip tests; malformed input rolls back | Large real-world imports |

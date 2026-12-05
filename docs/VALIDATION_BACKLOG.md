@@ -62,7 +62,7 @@ Implementation complete; nothing below has run on hardware. Source: `Configurati
 | P2-7 | Grants survive a rebuild with the Apple Development certificate | After `bundle-app.sh`, the agent still listens/posts without re-granting | IM, PE | needs the certificate (not yet created) | – | `Scripts/sign-id.sh` | Open |
 | P2-8 | Idle cost of the login-item agent (launchd-started, `ProcessType Interactive`) | Same as the Phase 1 budgets: 0.000 % CPU, 0 wakeups, < 10 MiB at 1k | IM | – | – | plist | Open |
 | P2-9 | Disable at login | `unregister` stops the agent; not started at next login | – | – | – | AgentService | Open |
-| P2-10 | Crash-loop guard: make the agent crash at startup (debug build with a forced trap) while registered | 5th launchd start within 120 s exits 0, `agent-crash-loop` exists, no further launches in `log show`; `keyloom agent start` clears it and retries | IM | `XPC_SERVICE_NAME` may not be set for SMAppService jobs (then no guard, only the 10 s throttle) | `StartHistoryTests` | `StartHistory.swift`, agent, `AgentService` | Unit-tested |
+| P2-10 | Crash-loop guard: make the agent crash after the permission gate (debug build with a forced trap) while installed | 5th launchd start within 120 s exits 0, `agent-crash-loop` exists, no further launches in `log show`; `keyloom agent start` clears it and retries | IM | relies on `KEYLOOM_LAUNCHD_JOB` from the plist's `EnvironmentVariables` (documented key; *verify* it reaches SMAppService jobs) | `StartHistoryTests` | `StartHistory.swift`, agent, `AgentService` | Unit-tested |
 
 ## Phase 3 — native app and app ↔ agent IPC
 
@@ -81,6 +81,35 @@ Implementation complete; the app has never been launched. Source: `Sources/Keylo
 | P3-9 | Accessibility: VoiceOver labels, full keyboard navigation, contrast in light and dark mode, Dynamic Type where applicable | WCAG-style audit passes or issues filed | – | – | – | all views | Open |
 | P3-10 | Open Keyloom at login (`SMAppService.mainApp`) starts menu-bar-only, without the main window | No window at login | – | `keyAELaunchedAsLogInItem` detection | – | `AppDelegate` | Open |
 
-## Phase 4 onward
+### Phase 3 follow-ups (done in the Phase 4 round)
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P3-11 | Two-job lifecycle: login start off → no agent after login; Start/Stop/Restart and Pause work; login start on → agent at login via `com.keyloom.agent.login`; turning it off leaves the agent job (XPC, crash restart) installed | Exactly as described; Login Items shows Keyloom entries | IM, PE, Login Items | `EnvironmentVariables` + `BundleProgram` for the login job (*verify*); approval prompts for two jobs | `loginStarterRunsOnceAndOnlyStartsTheAgent`, `launchAgentRestartsOnlyAfterCrashes` | `com.keyloom.agent*.plist`, `AgentService`, CLI login-start path | Open |
+| P3-12 | Pause persists: pause, restart the agent (and reboot) → still paused; resume clears it | Persisted | IM | – | – | agent `setPaused`, `AgentMonitor` | Open |
+| P3-13 | Update path: replace Keyloom.app with a different build while the agent runs → the app detects the mismatch on the first XPC failure, restarts the agent once, then XPC works | One restart, no auth weakening | IM | `SecCodeCopyGuestWithAttributes` by pid (race-tolerant, used only to decide a restart) | – | `AgentIPC.runningAgentMatches`, `AgentMonitor.recoverFromVersionMismatch` | Open |
+| P3-14 | Phase 3 → 4 migration: a Mac with the Phase 3 single-job registration keeps starting at login after updating | Login start preserved once (`lifecycleVersion` 2) | Login Items | – | – | `AgentMonitor.migratePhase3Registration` | Open |
+| P3-15 | Folder UI: create (incl. duplicate-name error), rename, delete (snippets to Unfiled), move via context menu and editor picker, empty folders listed; schema v1 database migrates on first open | Matches the store; no data loss | – | – | `foldersAreEntitiesThatCanBeEmptyRenamedAndDeleted`, `migrationFromV1KeepsSnippetsAndTurnsFolderNamesIntoFolders`, `libraryManagesPersistentFoldersAndFilters` | `MainWindow.swift`, `SnippetLibrary`, storage v2 | Unit-tested |
+| P3-16 | Stale-connection handling: kill the agent mid-request, quit the app mid-request | App shows not running / times out after 2 s; no hang, no leaked connection | IM | – | – | `AgentClient`, agent `AppCommandService` | Open |
+
+## Phase 4 — dynamic templates
+
+Implementation complete; never run on hardware. Source: `Sources/KeyloomTemplates/*`, agent `expandTemplate`/`evaluateTemplate`/`readClipboardText`/`loadIndex`, `SnippetStore` (v2 counters/variables), `KeyloomAppModel/EditorModel.swift` (`TemplatePreview`), `KeyloomApp/SnippetEditor.swift`.
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P4-1 | Template expansion end to end in TextEdit: date, time, offset, zone, variables (set and default), transformations, random, UUID, nested snippets, counters, clipboard, cursor | Exact expected text; caret at the marker | IM, PE | – | `KeyloomTemplatesTests` (18) | agent, engine | Unit-tested |
+| P4-2 | Failure safety: missing variable, empty clipboard without fallback, missing/circular snippet, output limit, locked database (hold `BEGIN IMMEDIATE` elsewhere > 200 ms) | Shortcut stays as typed, nothing erased, counter not consumed, reason in the unified log only | IM, PE | – | `failedEvaluationProducesNoOutputAndReportsTheCause`, `counterReservationsCommitOrRollBack` | `evaluateTemplate` | Unit-tested |
+| P4-3 | Context safety: keep typing or click right after the shortcut while evaluation is slow (large nested template, contended counter) | Dropped, never typed into the wrong place; counter may show a gap, never a duplicate | IM, PE | fast typists may see drops on slow templates | – | `expandTemplate` | Open |
+| P4-4 | Plain-text path unchanged: plain-snippet latency and allocations equal to Phase 1 (bench, 1k dataset), with 100 templates loaded | p95 unchanged within noise; no template code on the plain path | IM, PE | – | `ShortcutIndexTests` | `handleKeyDown` | Open |
+| P4-5 | Cursor placement across apps (TextEdit, Notes, Safari/Chrome textarea, VS Code, Terminal) with multiline, emoji and combining characters | Caret at the marker, or a documented per-app limitation | IM, PE, manual | ← semantics differ per app | `unicodeAndCursorCountGraphemeClusters` | `expand(cursorLeft:)` | Open |
+| P4-6 | Clipboard: text, image-only, empty, very large text; macOS pasteboard privacy prompts for background reads | Text used / fallback or clean failure; no prompts loop; nothing stored | IM, PE | pasteboard privacy rules on recent macOS (*verify*) | `clipboardIsReadOnlyWhenUsedAndAtMostOnce` | `readClipboardText` | Open |
+| P4-7 | Counters: concurrent expansions from two quick shortcuts, agent restart in between, reset from Settings, corrupt database | Unique increasing values; reset → next is 1; corrupt DB → expansion fails, shortcut kept | IM, PE | – | `concurrentCounterReservationsNeverRepeat` | storage counters, agent | Unit-tested |
+| P4-8 | Resource use with templates: agent footprint at 1k snippets incl. 100 templates, idle CPU/wakeups, binary 758 KB | Phase 1 budgets hold (< 10 MiB, 0.000 %, 0 wakeups) | IM | engine + compiled ASTs in memory | – | – | Open |
+| P4-9 | Editor: highlighting, Insert at caret, errors with line/column, missing-reference warning, preview sample vs live (live reads the clipboard only when toggled), counters unchanged by preview | As described | – | `NSTextView` wrapper focus/undo behaviour | `templatePreviewHasNoSideEffectsAndSamplesTheClipboard`, `editorValidatesLikeTheStoreAndReportsConflicts` | `SnippetEditor.swift` | Unit-tested (models) |
+| P4-10 | Fuzzing: 10⁵ random/mutated templates through compile + evaluate | No crash, hang or limit violation | – | – | – | engine | Open |
+| P4-11 | Time zones and locales: non-Gregorian locale display, DST transitions with hour offsets | Documented behaviour (arithmetic in Gregorian calendar in the target zone) | – | – | `dateFormatsOffsetsAndTimeZones` | `formatDate` | Unit-tested (partial) |
+
+## Phase 5 onward
 
 Each phase adds its rows here when it lands. Phase 10 runs everything in this file on the release-candidate build, with a stable signing identity so that one grant covers the whole campaign.

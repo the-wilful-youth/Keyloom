@@ -1,6 +1,6 @@
 # Phase 3 — Native macOS application
 
-Status: **implementation complete; validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P3-*). Not validated. It builds in debug and release, and the bundle layout and signatures were checked. The app has **not been launched** on this machine, by instruction: no login items registered, no permissions requested, no UI automation.
+Status: **implementation complete; validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P3-*). Not validated. Several limitations below were resolved in the Phase 4 round: persistent folders, persisted pause, IPC without login start, testable models and the update path. See docs/PHASE4.md "Phase 3 follow-ups". It builds in debug and release, and the bundle layout and signatures were checked. The app has **not been launched** on this machine, by instruction: no login items registered, no permissions requested, no UI automation.
 
 ## Architecture (inspected before building)
 

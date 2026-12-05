@@ -1,5 +1,7 @@
 # Phase 2 — Agent lifecycle
 
+> **Changed in Phase 4:** the agent job is now on demand (`RunAtLoad false`) and login start is the separate `com.keyloom.agent.login` job; launchd starts are detected through `KEYLOOM_LAUNCHD_JOB` (plist `EnvironmentVariables`) instead of `XPC_SERVICE_NAME`. See docs/PHASE4.md and ARCHITECTURE.md ADR-9.
+
 Status: **implementation complete; runtime validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P2-*). Not validated. Builds and unit tests pass (CI: `.github/workflows/build.yml`). Login-item registration, launchd restarts, the crash-loop guard and permission behaviour have **not** been exercised on this machine.
 
 ## Bundle layout (`Scripts/bundle-app.sh`)
