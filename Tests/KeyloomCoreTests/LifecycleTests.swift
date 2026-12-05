@@ -31,6 +31,7 @@ private func plist(_ name: String) throws -> [String: Any] {
     #expect(p["ProcessType"] as? String == "Interactive")
     #expect(p["Program"] == nil && p["ProgramArguments"] == nil) // SMAppService resolves BundleProgram
     #expect(p["StartInterval"] == nil && p["WatchPaths"] == nil)  // no periodic or file-watching launches
+    #expect((p["MachServices"] as? [String: Bool]) == ["com.keyloom.agent.xpc": true]) // app ↔ agent XPC only
 }
 
 @Test func appBundleConfigurationIsConsistent() throws {
