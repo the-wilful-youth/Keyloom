@@ -161,7 +161,7 @@ public final class ExclusionsModel {
             error = nil
             if notify && notifies { ChangeNotification.post() } // the agent reloads its exclusion list
         } catch {
-            self.error = String(describing: error)
+            self.error = UserMessage.text(for: error)
         }
     }
 }

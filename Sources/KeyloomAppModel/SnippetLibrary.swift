@@ -87,7 +87,7 @@ public final class SnippetLibrary {
             if case .folder(let id) = sidebar, folder(id) == nil { sidebar = .all }
             loadError = nil
         } catch {
-            loadError = String(describing: error)
+            loadError = UserMessage.text(for: error)
         }
     }
 

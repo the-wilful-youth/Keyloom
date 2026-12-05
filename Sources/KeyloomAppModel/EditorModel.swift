@@ -54,7 +54,7 @@ public final class EditorModel {
     }
 
     public var validationMessage: String? {
-        do { try SnippetRules.validate(normalized) } catch { return String(describing: error) }
+        do { try SnippetRules.validate(normalized) } catch { return UserMessage.text(for: error) }
         return templateError
     }
 
@@ -110,12 +110,23 @@ public final class EditorModel {
             isNew = false
             saveError = nil
             return true
-        } catch StoreError.conflict(let m) where m.contains("changed elsewhere") {
-            saveError = "This snippet was changed elsewhere (CLI or another window). Revert to load the current version."
         } catch {
-            saveError = String(describing: error)
+            saveError = UserMessage.text(for: error) // a revision conflict says "changed elsewhere … Revert"
         }
         return false
+    }
+
+    /// After this window itself changed the edited snippet (move, enable/disable, folder deleted) while the draft has
+    /// unsaved edits: take the stored version and keep the user's edits on the fields they changed, so saving doesn't
+    /// report a revision conflict for our own write. Never used for changes made elsewhere (those must conflict).
+    public func rebase(onto current: Snippet) {
+        guard !isNew, current.id == draft.id else { return }
+        var merged = current
+        func keep<T: Equatable>(_ k: WritableKeyPath<Snippet, T>) { if draft[keyPath: k] != original[keyPath: k] { merged[keyPath: k] = draft[keyPath: k] } }
+        keep(\.name); keep(\.shortcut); keep(\.content); keep(\.description); keep(\.folderID)
+        keep(\.isTemplate); keep(\.trigger); keep(\.enabled)
+        original = current
+        draft = merged
     }
 
     public func revert(from library: SnippetLibrary) {

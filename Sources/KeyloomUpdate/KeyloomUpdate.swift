@@ -13,12 +13,14 @@ public struct UpdateManifest: Codable, Equatable, Sendable {
     public var size: Int                    // artifact byte count
     public var releaseNotes: String
     public var publishedAt: Date
+    /// Optional: after this instant the manifest is refused (limits how long a stale manifest can be replayed).
+    public var expiresAt: Date?
 
     public init(version: String, build: Int, minimumSystemVersion: String, url: URL, sha256: String, size: Int,
-                releaseNotes: String, publishedAt: Date) {
+                releaseNotes: String, publishedAt: Date, expiresAt: Date? = nil) {
         self.version = version; self.build = build; self.minimumSystemVersion = minimumSystemVersion
         self.url = url; self.sha256 = sha256; self.size = size; self.releaseNotes = releaseNotes
-        self.publishedAt = publishedAt
+        self.publishedAt = publishedAt; self.expiresAt = expiresAt
     }
 
     public static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
@@ -38,6 +40,8 @@ public enum UpdateError: Error, Equatable, Sendable {
     case invalidVersion(String)
     case sizeMismatch(expected: Int, actual: Int)
     case hashMismatch(expected: String, actual: String)
+    case expired(Date)                     // signed, but past its expiresAt
+    case staleManifest                     // signed, but older than a manifest accepted before (replay/rollback)
 }
 
 /// Semantic version (MAJOR.MINOR.PATCH, optional `-prerelease`; build metadata after `+` is ignored).
@@ -56,9 +60,14 @@ public struct SemanticVersion: Comparable, Sendable, CustomStringConvertible {
         }
         let n = core.map { $0! } + Array(repeating: 0, count: 3 - core.count)
         major = n[0]; minor = n[1]; patch = n[2]
-        prerelease = parts.count > 1 ? parts[1].split(separator: ".").map(String.init) : []
+        prerelease = parts.count > 1 ? parts[1].split(separator: ".", omittingEmptySubsequences: false).map(String.init) : []
+        // SemVer §9: identifiers are non-empty [0-9A-Za-z-]. Also keeps "/" and ".." out of names derived from versions.
+        guard prerelease.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } })
+        else { throw UpdateError.invalidVersion(string) }
         if parts.count > 1, prerelease.isEmpty { throw UpdateError.invalidVersion(string) }
     }
+
+    public var isPrerelease: Bool { !prerelease.isEmpty }
 
     public var description: String {
         "\(major).\(minor).\(patch)" + (prerelease.isEmpty ? "" : "-" + prerelease.joined(separator: "."))
@@ -117,7 +126,7 @@ public struct UpdateVerifier: Sendable {
         do { m = try UpdateManifest.decoder.decode(UpdateManifest.self, from: data) }
         catch { throw UpdateError.malformedManifest(String(describing: error)) }
         guard m.url.scheme?.lowercased() == "https" else { throw UpdateError.insecureURL }
-        guard m.size > 0, m.sha256.count == 64, m.sha256.allSatisfy(\.isHexDigit) else {
+        guard m.size > 0, m.sha256.utf8.count == 64, m.sha256.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
             throw UpdateError.malformedManifest("size or sha256 invalid")
         }
         _ = try SemanticVersion(m.version)
@@ -130,16 +139,70 @@ public struct UpdateVerifier: Sendable {
     }
 
     /// Checks a downloaded artifact against the signed manifest (size first: cheap, and stops oversized downloads).
+    /// Size and hash come from one open descriptor, so the bytes hashed are the bytes of the file the caller then
+    /// shows the user (no stat-then-open race on the path).
     public func verifyArtifact(at url: URL, against manifest: UpdateManifest) throws {
-        let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? -1
-        guard size == manifest.size else { throw UpdateError.sizeMismatch(expected: manifest.size, actual: size) }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        let size = Int(try handle.seekToEnd())
+        guard size == manifest.size else { throw UpdateError.sizeMismatch(expected: manifest.size, actual: size) }
+        try handle.seek(toOffset: 0)
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        var read = 0
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty, read <= size {
+            hasher.update(data: chunk); read += chunk.count
+        }
+        guard read == size else { throw UpdateError.sizeMismatch(expected: manifest.size, actual: read) } // grew/shrank
         let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard actual == manifest.sha256.lowercased() else {
             throw UpdateError.hashMismatch(expected: manifest.sha256.lowercased(), actual: actual)
         }
+    }
+}
+
+/// The newest manifest accepted so far on one channel; persisted by the app (UpdateChecker) between checks.
+public struct UpdateRecord: Codable, Equatable, Sendable {
+    public var version: String
+    public var publishedAt: Date
+    public init(version: String, publishedAt: Date) { self.version = version; self.publishedAt = publishedAt }
+}
+
+/// Pure replay/freeze/downgrade/channel rules, applied to a manifest whose signature already verified.
+public struct UpdatePolicy: Sendable {
+    public enum Channel: String, Codable, Sendable { case stable, prerelease }
+    public enum Decision: Equatable, Sendable {
+        case offer          // newer than the running app, on an allowed channel
+        case notNewer       // valid, nothing to offer
+        case ignoredPrerelease
+    }
+
+    public var currentVersion: String
+    public var includePrereleases: Bool
+    /// Newest accepted manifest per channel. Channels are tracked apart so a beta published after a stable release
+    /// doesn't make that stable manifest look stale once the user leaves the beta channel.
+    public var lastAccepted: [Channel: UpdateRecord]
+    public var now: Date
+
+    public init(currentVersion: String, includePrereleases: Bool = false, lastAccepted: [Channel: UpdateRecord] = [:],
+                now: Date = Date()) {
+        self.currentVersion = currentVersion; self.includePrereleases = includePrereleases
+        self.lastAccepted = lastAccepted; self.now = now
+    }
+
+    public static func channel(of m: UpdateManifest) throws -> Channel {
+        try SemanticVersion(m.version).isPrerelease ? .prerelease : .stable
+    }
+
+    /// Throws `.expired` / `.staleManifest` for manifests that must not be trusted (the caller shows an error and
+    /// must not record them). Otherwise returns the decision and the record to persist (nil = keep the stored one).
+    public func evaluate(_ m: UpdateManifest) throws -> (Decision, record: UpdateRecord?) {
+        if let expiry = m.expiresAt, expiry <= now { throw UpdateError.expired(expiry) }
+        let channel = try Self.channel(of: m)
+        if channel == .prerelease, !includePrereleases { return (.ignoredPrerelease, nil) }
+        let last = lastAccepted[channel]
+        if let last, m.publishedAt < last.publishedAt { throw UpdateError.staleManifest }
+        let record = (last == nil || m.publishedAt > last!.publishedAt) ? UpdateRecord(version: m.version, publishedAt: m.publishedAt) : nil
+        let newer = try SemanticVersion(m.version) > SemanticVersion(currentVersion)
+        return (newer ? .offer : .notNewer, record)
     }
 }

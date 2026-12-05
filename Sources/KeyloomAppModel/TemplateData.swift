@@ -49,7 +49,7 @@ public final class TemplateData {
             error = nil
             if notify && notifies { ChangeNotification.post() }
         } catch {
-            self.error = String(describing: error)
+            self.error = UserMessage.text(for: error)
         }
     }
 }

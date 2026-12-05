@@ -143,7 +143,7 @@ public final class SyncCoordinator {
     }
 
     public func refresh() {
-        do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = String(describing: error) }
+        do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error) }
         hasKey = ((try? keys.load()) ?? nil) != nil
         guard let store = try? SnippetStore(url: storeURL) else { return }
         defer { store.close() }
@@ -322,9 +322,23 @@ public final class SyncCoordinator {
             error = nil
             if notifies { ChangeNotification.post() } // the resolution is a local write: it syncs on the next run
         } catch {
-            self.error = String(describing: error)
+            self.error = Self.resolutionMessage(error, resolution, kind: conflicts.first { $0.id == id }?.kind)
         }
         refresh()
+    }
+
+    /// Keep Theirs can clash with a shortcut or folder name that exists on this Mac; say what to do about it.
+    static func resolutionMessage(_ error: Error, _ resolution: SyncConflictResolution, kind: SyncRecordKind?) -> String {
+        switch error {
+        case StoreError.conflict(let clash) where resolution == .keepRemote:
+            let what = kind == .folder ? "folder" : "snippet"
+            return "Can't keep the other Mac's version: \(clash). Rename or delete the clashing \(what) on this Mac, then choose Keep Theirs again"
+                + (kind == .snippet ? ", or choose Keep Both to compare them side by side." : ".")
+        case StoreError.notFound:
+            return "This conflict was already resolved (perhaps in another window or with the keyloom command)."
+        default:
+            return UserMessage.text(for: error)
+        }
     }
 
     /// The current recovery code (for "Show Recovery Code"); nil without a key.
