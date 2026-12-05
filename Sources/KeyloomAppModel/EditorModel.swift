@@ -82,6 +82,20 @@ public final class EditorModel {
                                         mode: livePreview ? .live(clipboard: clipboard) : .sample)
     }
 
+    /// Fields the template declares (for the editor's Fields panel); empty for plain text or a template that doesn't compile.
+    public var fields: [TemplateField] {
+        guard draft.isTemplate, let t = try? TemplateCompiler.compile(draft.content) else { return [] }
+        return t.fields
+    }
+
+    /// "Try form": the same form the agent would show, with nothing sent anywhere and no counters or variables changed.
+    public func trialForm(in library: SnippetLibrary) -> FormSession? {
+        guard draft.isTemplate, let t = try? TemplateCompiler.compile(draft.content), t.isInteractive else { return nil }
+        return FormSession(id: "trial", shortcut: normalized.shortcut, title: normalized.name, templateSource: draft.content,
+                           fields: t.fields, expiresAt: .distantFuture,
+                           sources: PreviewSources(snippets: library.snippets, variables: library.variables, peek: library.peekCounter))
+    }
+
     public func canSave(among snippets: [Snippet]) -> Bool {
         isDirty && validationMessage == nil && conflictMessage(among: snippets) == nil
     }
@@ -122,13 +136,14 @@ public enum TemplatePreview {
     public static let sampleClipboard = "‹clipboard text›"
 
     public static func evaluate(source: String, shortcut: String, snippets: [Snippet], variables: [String: String],
-                                peekCounter: @escaping (String) -> Int, mode: Mode, now: Date = Date()) -> Result<TemplateOutput, TemplateError> {
+                                peekCounter: @escaping (String) -> Int, mode: Mode, now: Date = Date(),
+                                fieldValues: [String: TemplateFieldValue] = [:]) -> Result<TemplateOutput, TemplateError> {
         let template: CompiledTemplate
         do { template = try TemplateCompiler.compile(source) } catch {
             return .failure(error as? TemplateError ?? TemplateError(String(describing: error)))
         }
         let byShortcut = Dictionary(snippets.map { ($0.shortcut, $0) }, uniquingKeysWith: { a, _ in a })
-        var context = TemplateContext(now: now, variables: variables)
+        var context = TemplateContext(now: now, variables: variables, fieldValues: fieldValues)
         context.snippet = { name in
             guard let s = byShortcut[name] else { return nil }
             if !s.isTemplate { return .plain(s.content) }
@@ -143,7 +158,8 @@ public enum TemplatePreview {
         case .live(let clipboard):
             context.clipboard = clipboard
         }
-        do { return .success(try TemplateEngine.evaluate(template, shortcut: shortcut, context: context)) } catch {
+        // Placeholders: fields without a value preview as ‹label› instead of failing validation.
+        do { return .success(try TemplateEngine.evaluate(template, shortcut: shortcut, context: context, missingFields: .placeholder)) } catch {
             return .failure(error as? TemplateError ?? TemplateError(String(describing: error)))
         }
     }

@@ -1,6 +1,7 @@
 import Foundation
 import KeyloomCore
 import KeyloomStorage
+import KeyloomTemplates
 import notify
 
 public enum SidebarItem: Hashable, Sendable {
@@ -141,6 +142,13 @@ public final class SnippetLibrary {
     public func move(_ ids: [UUID], to folderID: UUID?) throws {
         try withStore { try $0.moveSnippets(ids, toFolder: folderID) }
         didWrite()
+    }
+
+    /// Adds a gallery example (TemplateExamples) as a new, disabled template: it never expands until the user enables it.
+    @discardableResult
+    public func addExample(_ example: TemplateExample, shortcut: String, folderID: UUID? = nil) throws -> Snippet {
+        try save(Snippet(name: example.title, shortcut: shortcut.trimmingCharacters(in: .whitespaces), content: example.source,
+                         folderID: folderID, isTemplate: true, trigger: .immediate, enabled: false), isNew: true)
     }
 
     /// Would-be next value of a counter (never writes); for previews.
