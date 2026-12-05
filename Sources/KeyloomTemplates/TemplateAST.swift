@@ -57,6 +57,8 @@ public enum TemplateLimits {
     public static let eachItems = 100
     /// Options of one select, radio or multiselect field.
     public static let fieldOptions = 100
+    /// Fields in one chain of `if=` / `requiredif=` dependencies (a → b → c is 3).
+    public static let fieldConditionDepth = 32
     /// Decimal places accepted by `{round}`.
     public static let roundPlaces = 10
 }

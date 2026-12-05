@@ -188,7 +188,7 @@ enum TemplateFields {
         case .list(let l): texts = l
         case .bool: texts = []
         }
-        if texts.count > TemplateLimits.fieldOptions || texts.contains(where: Evaluator.tooLong) { return "the value is too long" }
+        if oversized(value) { return "the value is too long" }
         switch (field.kind, value) {
         case (.text, .text), (.multiline, .text), (.checkbox, .bool):
             return nil
@@ -205,6 +205,15 @@ enum TemplateFields {
         case (.multiselect, _): return "expected a list of options"
         case (.checkbox, _): return "expected true or false"
         default: return "expected text"
+        }
+    }
+
+    /// More list items than options allowed, or a text over the output caps (characters or UTF-16, S-02).
+    static func oversized(_ value: TemplateFieldValue) -> Bool {
+        switch value {
+        case .text(let s): return Evaluator.tooLong(s)
+        case .list(let l): return l.count > TemplateLimits.fieldOptions || l.contains(where: Evaluator.tooLong)
+        case .bool: return false
         }
     }
 
@@ -272,6 +281,8 @@ struct FieldResolver {
     private let placeholders: Bool
     private var memo: [String: State] = [:]
     private var visiting: Set<String> = []
+    /// Expressions evaluated by all conditions together: an untrusted field list can't multiply the limit by its size.
+    private var steps = 0
 
     init(_ fields: [TemplateField], values: [String: TemplateFieldValue], placeholders: Bool) {
         var byName: [String: TemplateField] = [:]
@@ -283,7 +294,8 @@ struct FieldResolver {
 
     mutating func state(_ name: String) -> State? {
         if let s = memo[name] { return s }
-        guard let field = byName[name], visiting.insert(name).inserted else { return nil }
+        // Deeper chains only come from untrusted lists (the compiler rejects them): treated like a cycle, no stack overflow.
+        guard let field = byName[name], visiting.count < TemplateLimits.fieldConditionDepth, visiting.insert(name).inserted else { return nil }
         defer { visiting.remove(name) }
         let visible = field.visibleIf.map { condition($0) } ?? true
         let required = visible && (field.required || (field.requiredIf.map { condition($0) } ?? false))
@@ -299,21 +311,24 @@ struct FieldResolver {
         return result
     }
 
-    /// The submitted value unless it is empty, then the default, then empty (or a placeholder in preview mode).
+    /// The submitted value unless it is empty or over the size caps (validation reports those), then the default, then
+    /// empty (or a placeholder in preview mode).
     private func effectiveValue(_ field: TemplateField) -> Value {
-        if let v = values[field.name].map(Value.init), !v.isEmpty { return v }
+        if let raw = values[field.name], !TemplateFields.oversized(raw), case let v = Value(raw), !v.isEmpty { return v }
         if let d = field.defaultValue { return Value(d) }
         return placeholders ? .missing(field.label ?? field.name) : TemplateFields.emptyValue(field.kind)
     }
 
     /// A condition that fails to parse or evaluate (e.g. comparing a non-number) is false.
     private mutating func condition(_ source: String) -> Bool {
-        guard let nodes = try? TemplateParser.parse(source) else { return false }
+        guard steps < TemplateLimits.evaluatedExpressions, let nodes = try? TemplateParser.parse(source) else { return false }
         var refs: Set<String> = []
         TemplateNode.collectValueReferences(nodes, into: &refs)
         var fieldValues: [String: Value] = [:]
         for ref in refs { fieldValues[ref] = state(ref)?.value ?? .text("") }
         var evaluator = Evaluator(context: Evaluator.pureContext, fields: fieldValues, placeholders: false, conditionMode: true)
+        evaluator.steps = steps
+        defer { steps = evaluator.steps }
         return (try? evaluator.value(nodes).isTruthy) ?? false
     }
 }
