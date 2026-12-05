@@ -45,6 +45,9 @@ expect 4 "import invalid json"        "$K" import "$TMP/bad.json"
 expect 0 "status"                     "$K" status
 expect 0 "reload (no wait)"           "$K" reload
 expect 0 "help"                       "$K" help
+expect 0 "add template"               "$K" add --shortcut /tpl --content 'Hi {var:name|there}' --template
+expect 4 "invalid template rejected"  "$K" add --shortcut /badt --content 'Hi {nope}' --template
+expect 0 "move to folder via edit"    "$K" edit /tpl --folder Templates
 expect 2 "agent: unknown action"      "$K" agent bogus
 expect 1 "agent enable needs bundle"  "$K" agent enable
 head -c 8192 /dev/urandom > "$KEYLOOM_DB"

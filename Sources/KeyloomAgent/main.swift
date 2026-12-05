@@ -1,12 +1,14 @@
 // KeyloomAgent — background text expansion. Snippets come from the SQLite store and are hot-reloaded on a
 // Darwin notification. Links CoreGraphics + Carbon.HIToolbox + libsqlite3 (no AppKit/SwiftUI).
 // Idles in CFRunLoopRun with no timers and no open database connection.
+import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
 import KeyloomCore
 import KeyloomIPC
 import KeyloomStorage
+import KeyloomTemplates
 import notify
 import os
 
@@ -16,8 +18,20 @@ private let selfMarker: Int64 = 0x4B4C_4F4D // "KLOM"
 
 // Main-thread state: the tap callback, expansion and index swaps all run on the main thread, so no locks.
 private var engine = KeystrokeEngine() // snippet index + typed characters; reloads swap the index only
-/// Set by the app over XPC. Runtime only: a restarted agent starts unpaused.
+/// Set by the app over XPC; persisted (`agent-paused`) so a restart keeps the user's choice.
 private var paused = false
+/// Incremented by every user keystroke and click. A template result is typed only if this hasn't changed since the match,
+/// so text is never erased into a context the user has moved on from.
+private var typingGeneration: UInt64 = 0
+/// Compiled templates (enabled template snippets), referenced snippet bodies and variables, swapped with the index.
+private var templates: [String: CompiledTemplate] = [:]
+private var templateSources: [String: TemplateSnippetSource] = [:]
+private var templateVariables: [String: String] = [:]
+/// Template evaluation (clipboard, counters) runs here, never in the tap callback.
+private let templateQueue = DispatchQueue(label: "com.keyloom.agent.templates", qos: .userInitiated)
+private let supportDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Keyloom")
+private let pausedFile = supportDirectory.appendingPathComponent("agent-paused")
+private let launchedByLaunchd = ProcessInfo.processInfo.environment["KEYLOOM_LAUNCHD_JOB"] == "1" // set in the plist
 private var statusToken: Int32 = 0
 private var lastPostGranted = false
 private var tap: CFMachPort?
@@ -35,6 +49,7 @@ private let resetKeys: Set<Int> = [
 
 private func handleKeyDown(_ event: CGEvent) {
     if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
+    typingGeneration &+= 1
     if paused { return } // nothing is matched or buffered while paused; resume starts from an empty buffer
     // Secure Input (password fields etc.): never track. macOS normally withholds these events anyway.
     if IsSecureEventInputEnabled() { engine.reset(); return }
@@ -51,7 +66,8 @@ private func handleKeyDown(_ event: CGEvent) {
     // length 0 = dead key / composition in progress; control chars = not text. Be conservative and reset.
     guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { engine.reset(); return }
     if let hit = engine.type(String(utf16CodeUnits: uniChars, count: length)) {
-        // Return from the tap callback first; insertion runs on the next main-loop turn.
+        if hit.isTemplate { expandTemplate(hit); return }
+        // Plain text (unchanged fast path): return from the tap callback first; insertion runs on the next main-loop turn.
         DispatchQueue.main.async { expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing) }
     }
 }
@@ -63,8 +79,77 @@ private func post(_ event: CGEvent?) {
     event.post(tap: .cghidEventTap)
 }
 
-/// shortcut: synthetic-keystroke insertion only; Phase 3 adds AX and clipboard strategies and focus validation.
-private func expand(deleting count: Int, insert text: String) {
+/// Templates: evaluate off the tap callback, then type only a complete result, only if nothing was typed or clicked in
+/// between, and only while not paused. On any failure nothing is erased: the typed shortcut stays as it was.
+private func expandTemplate(_ hit: ShortcutIndex.Match) {
+    guard let template = templates[hit.shortcut] else { return }
+    let generation = typingGeneration
+    let sources = templateSources, variables = templateVariables
+    templateQueue.async {
+        let result = evaluateTemplate(template, shortcut: hit.shortcut, sources: sources, variables: variables)
+        DispatchQueue.main.async {
+            guard generation == typingGeneration, !paused else {
+                log.info("template expansion dropped: typing continued before it was ready")
+                return
+            }
+            switch result {
+            case .success(let out):
+                let left = out.cursorFromEnd.map { $0 + hit.trailing.count } ?? 0
+                expand(deleting: hit.deleteCount, insert: out.text + hit.trailing, cursorLeft: left)
+            case .failure(let error):
+                log.error("template expansion failed: \(error.message, privacy: .private)")
+                say("template expansion failed: \(error.message)")
+            }
+        }
+    }
+}
+
+/// One evaluation with real dependencies. Counters are reserved in one short transaction (200 ms busy timeout) that
+/// commits only if the whole template succeeded; the clipboard is read only if the template asks for it.
+private func evaluateTemplate(_ template: CompiledTemplate, shortcut: String, sources: [String: TemplateSnippetSource],
+                              variables: [String: String]) -> Result<TemplateOutput, TemplateError> {
+    var store: SnippetStore?
+    var context = TemplateContext(variables: variables)
+    context.clipboard = readClipboardText
+    context.snippet = { sources[$0] }
+    context.counter = { name in
+        if store == nil {
+            let opened = try SnippetStore(checkIntegrity: false, busyTimeoutMs: 200)
+            try opened.beginTransaction()
+            store = opened
+        }
+        return try store!.reserveCounter(name)
+    }
+    do {
+        let output = try TemplateEngine.evaluate(template, shortcut: shortcut, context: context)
+        try store?.commit()
+        store?.close()
+        return .success(output)
+    } catch {
+        store?.rollback()
+        store?.close()
+        return .failure(error as? TemplateError ?? TemplateError(String(describing: error)))
+    }
+}
+
+/// Plain text from the general pasteboard, through the C Pasteboard API (no AppKit in the agent). Called only while
+/// evaluating a template that contains {clipboard}; never polled, stored or logged.
+private func readClipboardText() -> String? {
+    var board: Pasteboard?
+    guard PasteboardCreate(kPasteboardClipboard as CFString, &board) == noErr, let board else { return nil }
+    _ = PasteboardSynchronize(board)
+    var count = 0
+    guard PasteboardGetItemCount(board, &count) == noErr, count > 0 else { return nil }
+    var item: PasteboardItemID?
+    guard PasteboardGetItemIdentifier(board, 1, &item) == noErr, let item else { return nil }
+    var data: CFData?
+    guard PasteboardCopyItemFlavorData(board, item, "public.utf8-plain-text" as CFString, &data) == noErr, let data else { return nil }
+    return String(data: data as Data, encoding: .utf8)
+}
+
+/// shortcut: synthetic-keystroke insertion only; Phase 8 adds AX and clipboard strategies and focus validation.
+/// `cursorLeft` presses ← that many times afterwards (grapheme clusters after the template's {cursor}).
+private func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0) {
     // Checked per match (rare), not per keystroke: a later grant takes effect without a relaunch.
     let postGranted = CGPreflightPostEventAccess()
     if postGranted != lastPostGranted { lastPostGranted = postGranted; publishStatus() }
@@ -86,6 +171,10 @@ private func expand(deleting count: Int, insert text: String) {
             post(e)
         }
     }
+    for _ in 0..<min(cursorLeft, TemplateLimits.outputLength) {
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_LeftArrow), keyDown: true))
+        post(CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_LeftArrow), keyDown: false))
+    }
     log.debug("expansion performed") // never log shortcut or body
 }
 
@@ -94,10 +183,12 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
     case .keyDown:
         handleKeyDown(event)
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        typingGeneration &+= 1
         engine.reset()
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         log.notice("event tap re-enabled after system disabled it")
     default:
+        typingGeneration &+= 1
         engine.reset() // mouse click: caret may have moved
     }
     return Unmanaged.passUnretained(event) // ignored for listen-only taps
@@ -119,11 +210,39 @@ private func say(_ s: String) { fputs("KeyloomAgent: \(s)\n", stderr) }
 
 private func millis(since start: UInt64) -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6 }
 
-/// Opens the store, reads enabled snippets, closes it: no connection is held between reloads.
-private func loadIndex() throws -> ShortcutIndex {
+/// Everything a reload produces; swapped as a unit on the main thread.
+private struct Snapshot {
+    let index: ShortcutIndex
+    let templates: [String: CompiledTemplate]
+    let sources: [String: TemplateSnippetSource]
+    let variables: [String: String]
+}
+
+/// Opens the store, reads enabled snippets, compiles templates once (never per keystroke), collects the snippets they
+/// reference (transitively, bounded) and variables, closes the store: no connection is held between reloads.
+private func loadIndex() throws -> Snapshot {
     let store = try SnippetStore()
     defer { store.close() }
-    return ShortcutIndex(try store.indexEntries())
+    let entries = try store.indexEntries()
+    var compiled: [String: CompiledTemplate] = [:]
+    for e in entries where e.isTemplate {
+        if let t = try? TemplateCompiler.compile(e.expansion) { compiled[e.shortcut] = t } // storage validates on write
+    }
+    var sources: [String: TemplateSnippetSource] = [:]
+    var wanted = Set(compiled.values.flatMap(\.snippetReferences)), seen = Set<String>()
+    while !wanted.isEmpty, seen.count < 1_000 {
+        let batch = wanted.subtracting(seen)
+        seen.formUnion(batch)
+        wanted = []
+        for (shortcut, body) in try store.snippetBodies(batch) {
+            if !body.isTemplate { sources[shortcut] = .plain(body.content) }
+            else if let t = try? TemplateCompiler.compile(body.content) { sources[shortcut] = .template(t); wanted.formUnion(t.snippetReferences) }
+        }
+    }
+    let variables = compiled.isEmpty ? [:] : try store.variables()
+    // A template that doesn't compile is left out of the index, so its shortcut is never erased for nothing.
+    let index = ShortcutIndex(entries.filter { !$0.isTemplate || compiled[$0.shortcut] != nil })
+    return Snapshot(index: index, templates: compiled, sources: sources, variables: variables)
 }
 
 // MARK: hot reload (Darwin notification → serial utility queue → atomic swap on main)
@@ -145,8 +264,12 @@ private func publish() {
 }
 
 /// Swaps in a new index. The typed characters stay (see KeystrokeEngine), so a reload never drops a half-typed shortcut.
-private func install(_ new: ShortcutIndex, loadMs: Double) {
+private func install(_ snapshot: Snapshot, loadMs: Double) {
+    let new = snapshot.index
     engine.install(new)
+    templates = snapshot.templates
+    templateSources = snapshot.sources
+    templateVariables = snapshot.variables
     publish()
     if !new.rejected.isEmpty { log.error("index skipped \(new.rejected.count) invalid entries") }
     log.info("index #\(generation) loaded: \(new.count) snippets in \(loadMs, format: .fixed(precision: 1)) ms")
@@ -162,7 +285,7 @@ private func requestReload() {
         // Notifications are unauthenticated: skip the read when the file is unchanged, so a flood costs one stat
         // per coalesced batch. The stamp is taken before reading, so a write racing the read triggers another reload.
         let stamp = SnippetStore.fileStamp()
-        let result: Result<ShortcutIndex, Error>? = stamp != nil && stamp == lastStamp ? nil : Result { try loadIndex() }
+        let result: Result<Snapshot, Error>? = stamp != nil && stamp == lastStamp ? nil : Result { try loadIndex() }
         lastStamp = stamp // also after a failure: an unchanged corrupt file isn't re-read on every notification
         let ms = millis(since: start)
         DispatchQueue.main.async {
@@ -192,6 +315,11 @@ private func publishStatus(_ status: AgentStatus? = nil) {
 private func setPaused(_ value: Bool) {
     guard value != paused else { return }
     paused = value
+    if value {
+        FileManager.default.createFile(atPath: pausedFile.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+    } else {
+        try? FileManager.default.removeItem(at: pausedFile)
+    }
     engine.reset()
     log.info("expansion \(value ? "paused" : "resumed")")
     publishStatus()
@@ -217,9 +345,9 @@ private final class AppCommandService: NSObject, NSXPCListenerDelegate, AgentXPC
         return true
     }
 
-    func status(reply: @escaping (Int, Int, Bool, Bool, Bool) -> Void) {
+    func status(reply: @escaping (Int, Int, Bool, Bool, Bool, String) -> Void) {
         DispatchQueue.main.async {
-            reply(engine.index.count, Int(generation), CGPreflightListenEventAccess(), CGPreflightPostEventAccess(), paused)
+            reply(engine.index.count, Int(generation), CGPreflightListenEventAccess(), CGPreflightPostEventAccess(), paused, agentVersion)
         }
     }
 
@@ -238,6 +366,8 @@ private final class AppCommandService: NSObject, NSXPCListenerDelegate, AgentXPC
 }
 
 private var commandListener: NSXPCListener?
+private let agentVersion = [Bundle.main.infoDictionary?["CFBundleShortVersionString"], Bundle.main.infoDictionary?["CFBundleVersion"]]
+    .compactMap { $0 as? String }.joined(separator: " (") + ")"
 private let commandService = AppCommandService()
 
 /// Process start time, for the cold-start measurement.
@@ -257,7 +387,7 @@ if CommandLine.arguments.contains("--diagnose") {
     say("[listen] listen-only event tap created=\(probe != nil)")
     if let probe { CFMachPortInvalidate(probe) }
     say("[post] PostEvent preflight=\(CGPreflightPostEventAccess())")
-    do { say("[store] \(SnippetStore.defaultURL().path): \(try loadIndex().count) enabled snippet(s)") } catch { say("[store] \(error)") }
+    do { say("[store] \(SnippetStore.defaultURL().path): \(try loadIndex().index.count) enabled snippet(s)") } catch { say("[store] \(error)") }
     exit(probe != nil ? 0 : 77)
 }
 
@@ -271,6 +401,7 @@ guard let instanceLock = InstanceLock.acquire(at: lockURL) else {
     exit(0)
 }
 notify_register_check(AgentStatus.notificationName, &statusToken)
+paused = FileManager.default.fileExists(atPath: pausedFile.path) // the user's choice survives restarts
 
 // KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
 // storage/reload path can be exercised without TCC grants.
@@ -303,11 +434,11 @@ if !lastPostGranted {
 #endif
 
 // Bounded crash-loop guard, for launchd starts only, after the permission gate (so exit-77 starts, including on-demand
-// XPC launches while ungranted, don't count) (launchd sets XPC_SERVICE_NAME to the job label). launchd restarts
+// XPC launches while ungranted, don't count). `launchedByLaunchd` comes from the plist's EnvironmentVariables. launchd restarts
 // this job only after crashes, so StartHistory.limit starts within StartHistory.window mean a crash loop: exit 0 and
 // stay stopped (clean exits aren't restarted) until the user starts it, which clears the history. One small file
 // write per launchd start; nothing runs while idle.
-if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.keyloom.agent" {
+if launchedByLaunchd {
     let dir = lockURL.deletingLastPathComponent()
     let historyFile = dir.appendingPathComponent("agent-starts"), marker = dir.appendingPathComponent("agent-crash-loop")
     let previous = (try? String(contentsOf: historyFile, encoding: .utf8)).map(StartHistory.parse) ?? []
@@ -365,7 +496,7 @@ CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, create
 CGEvent.tapEnable(tap: created, enable: true)
 #endif
 // App commands over XPC: only for the launchd job (the Mach service exists only there) embedded in Keyloom.app.
-if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.keyloom.agent",
+if launchedByLaunchd,
    let app = AgentIPC.enclosingApp(ofAgent: Bundle.main.bundleURL),
    let requirement = AgentIPC.designatedRequirement(of: app) {
     let listener = NSXPCListener(machServiceName: AgentIPC.machServiceName)

@@ -22,10 +22,11 @@ USAGE: keyloom <command> [arguments]
 
 COMMANDS
   add --shortcut S (--content TEXT | --content-file PATH | --content -) [--name N]
-      [--description D] [--folder F] [--trigger immediate|delimiter] [--disabled]
+      [--description D] [--folder F] [--trigger immediate|delimiter] [--disabled] [--template]
   list [--folder F]                 List snippets
   show <ref>                        Show one snippet (ref = shortcut, id or id prefix)
   edit <ref> [--shortcut S] [--content… ] [--name N] [--description D] [--folder F] [--trigger T]
+      [--template | --plain]            (templates: docs/TEMPLATE_LANGUAGE.md; --folder "" unfiles)
   delete <ref>                      Delete (the content is erased; not undoable)
   enable <ref>… | disable <ref>…
   search <text>                     Case-insensitive search in all text fields
@@ -34,9 +35,10 @@ COMMANDS
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database
   reload [--wait [seconds]]         Ask the running agent to reload (and wait for it)
-  agent status|enable|disable|start|stop|restart
-                                    Login item and launchd control (enable/disable need the keyloom
-                                    inside Keyloom.app: Keyloom.app/Contents/MacOS/keyloom)
+  agent status|start|stop|restart|enable|disable|uninstall
+                                    Agent control. enable/disable = start at login; uninstall removes
+                                    the background job. Login items need the keyloom inside Keyloom.app
+                                    (Keyloom.app/Contents/MacOS/keyloom)
   help | version
 
   --content - reads the content from standard input (use for multiline text).
@@ -164,13 +166,13 @@ func fileSize(_ url: URL) -> Int64 { (try? FileManager.default.attributesOfItem(
 // MARK: commands
 
 func add(_ raw: ArraySlice<String>) throws {
-    let a = try Args(raw, valued: ["shortcut", "content", "content-file", "name", "description", "folder", "trigger"], flags: ["disabled"])
+    let a = try Args(raw, valued: ["shortcut", "content", "content-file", "name", "description", "folder", "trigger"], flags: ["disabled", "template"])
     guard a.positional.isEmpty else { throw Failure(.usage, "unexpected argument \(a.positional[0])") }
     guard let shortcut = a.options["shortcut"] else { throw Failure(.usage, "--shortcut is required") }
     guard let content = try readContent(a) else { throw Failure(.usage, "--content, --content-file or --content - is required") }
     let s = Snippet(name: a.options["name"] ?? shortcut, shortcut: shortcut, content: content,
                     description: a.options["description"], folder: a.options["folder"],
-                    trigger: try trigger(a) ?? .immediate, enabled: !a.flags.contains("disabled"))
+                    isTemplate: a.flags.contains("template"), trigger: try trigger(a) ?? .immediate, enabled: !a.flags.contains("disabled"))
     let store = try openStore()
     try store.insert(s)
     changed("added \(s.shortcut) (\(shortID(s)))")
@@ -190,6 +192,7 @@ func show(_ raw: ArraySlice<String>) throws {
     shortcut:    \(s.shortcut)
     name:        \(s.name)
     trigger:     \(s.trigger.rawValue)
+    type:        \(s.isTemplate ? "template" : "plain text")
     enabled:     \(s.enabled ? "yes" : "no")
     folder:      \(s.folder ?? "-")
     description: \(s.description ?? "-")
@@ -202,7 +205,9 @@ func show(_ raw: ArraySlice<String>) throws {
 }
 
 func edit(_ raw: ArraySlice<String>) throws {
-    let a = try Args(raw, valued: ["shortcut", "content", "content-file", "name", "description", "folder", "trigger"])
+    let a = try Args(raw, valued: ["shortcut", "content", "content-file", "name", "description", "folder", "trigger"],
+                     flags: ["template", "plain"])
+    guard !(a.flags.contains("template") && a.flags.contains("plain")) else { throw Failure(.usage, "--template and --plain are exclusive") }
     let store = try openStore()
     var s = try resolve(try a.one("snippet reference"), in: store)
     let before = s
@@ -210,8 +215,10 @@ func edit(_ raw: ArraySlice<String>) throws {
     if let v = try readContent(a) { s.content = v }
     if let v = a.options["name"] { s.name = v }
     if let v = emptyToNil(a.options["description"]) { s.description = v }   // --description "" clears it
-    if let v = emptyToNil(a.options["folder"]) { s.folder = v }
+    if let v = a.options["folder"] { s.folderID = nil; s.folder = v.isEmpty ? nil : v } // --folder "" moves it out of its folder
     if let v = try trigger(a) { s.trigger = v }
+    if a.flags.contains("template") { s.isTemplate = true }
+    if a.flags.contains("plain") { s.isTemplate = false }
     guard s != before else { throw Failure(.usage, "nothing to change (pass at least one option)") }
     let saved = try store.update(s)
     changed("updated \(saved.shortcut) (revision \(saved.revision))")
@@ -256,18 +263,19 @@ func importFile(_ raw: ArraySlice<String>) throws {
     do { archive = try SnippetArchive.decode(data) } catch let e as ValidationError { throw Failure(.invalid, e.description) }
     let store = try openStore()
     if a.flags.contains("dry-run") {
-        try store.importSnippets(archive.snippets, dryRun: true)
+        try store.importSnippets(archive.snippets, folders: archive.folders ?? [], dryRun: true)
         print("ok: \(archive.snippets.count) snippet(s) would be imported")
         return
     }
-    try store.importSnippets(archive.snippets)
+    try store.importSnippets(archive.snippets, folders: archive.folders ?? [])
     changed("imported \(archive.snippets.count) snippet(s)")
 }
 
 func exportFile(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: [])
     guard a.positional.count <= 1 else { throw Failure(.usage, "expected at most one file") }
-    let data = try SnippetArchive(snippets: openStore().all()).encode()
+    let store = try openStore()
+    let data = try SnippetArchive(snippets: store.all(), folders: store.folders().map(\.name)).encode()
     guard let path = a.positional.first else { FileHandle.standardOutput.write(data); print(); return }
     // Owner-only, like the database: exports contain every snippet in clear text.
     guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else {
@@ -372,7 +380,7 @@ func reload(_ raw: ArraySlice<String>) throws {
 }
 
 func agent(_ raw: ArraySlice<String>) throws {
-    guard let action = raw.first, raw.count == 1 else { throw Failure(.usage, "usage: keyloom agent status|enable|disable|start|stop|restart") }
+    guard let action = raw.first, raw.count == 1 else { throw Failure(.usage, "usage: keyloom agent status|start|stop|restart|enable|disable|uninstall") }
     func needBundle() throws {
         guard AgentService.isInsideAppBundle else {
             throw Failure(.error, "login items need the app bundle: run Keyloom.app/Contents/MacOS/keyloom agent \(action)")
@@ -384,20 +392,28 @@ func agent(_ raw: ArraySlice<String>) throws {
     }
     switch action {
     case "status":
-        let login = AgentService.isInsideAppBundle ? AgentService.describe(AgentService.status) : "unknown (run the keyloom inside Keyloom.app)"
-        print("login item: \(login)")
+        if AgentService.isInsideAppBundle {
+            print("background: \(AgentService.isInstalled ? "installed" : AgentService.describe(AgentService.status))")
+            print("at login:   \(AgentService.startsAtLogin ? "starts at login" : "doesn't start at login")")
+        } else {
+            print("login item: unknown (run the keyloom inside Keyloom.app)")
+        }
         print("launchd:    \(AgentService.isLoaded ? "job loaded" : "job not loaded")")
         print("process:    \(agentPID().map { "running (pid \($0))" } ?? "not running")")
         if AgentService.stoppedAfterCrashLoop { print("note:       stopped itself after repeated crashes; `keyloom agent start` retries") }
     case "enable":
         try needBundle()
-        try AgentService.enable()
-        print("agent \(AgentService.describe(AgentService.status))")
-        if AgentService.status == .requiresApproval { AgentService.openLoginItemsSettings() }
+        try AgentService.setStartAtLogin(true)
+        print(AgentService.startsAtLogin ? "agent starts at login" : "agent login start: \(AgentService.describe(AgentService.loginStatus))")
+        if AgentService.loginStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
     case "disable":
         try needBundle()
-        try AgentService.disable()
-        print("agent disabled at login and stopped")
+        try AgentService.setStartAtLogin(false)
+        print("agent no longer starts at login (still startable with `keyloom agent start`)")
+    case "uninstall":
+        try needBundle()
+        try AgentService.uninstall()
+        print("background agent removed; open Keyloom.app to set it up again")
     case "start": try run(AgentService.start(), "agent started")
     case "stop": try run(AgentService.stop(), "agent stopped (it starts again at login or with `keyloom agent start`)")
     case "restart": try run(AgentService.restart(), "agent restarted")
@@ -406,6 +422,11 @@ func agent(_ raw: ArraySlice<String>) throws {
 }
 
 // MARK: main
+
+// Launched by com.keyloom.agent.login.plist at login: start the agent job and exit, nothing else.
+if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1" {
+    exit(AgentService.start().status == 0 ? 0 : 1)
+}
 
 let argv = CommandLine.arguments
 let rest = argv.dropFirst(2)
