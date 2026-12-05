@@ -7,10 +7,15 @@ public enum TemplateCompiler {
     public static func compile(_ source: String) throws -> CompiledTemplate {
         let nodes = try TemplateParser.parse(source)
         var info = Info()
-        try validate(nodes, inArgument: false, info: &info)
+        try validate(nodes, Scope(), info: &info)
         if info.cursors > 1 { throw TemplateError("{cursor} can be used only once", at: info.secondCursor) }
+        for (name, position) in info.valueReferences where info.fieldIndex[name] == nil {
+            throw TemplateError("there is no field named “\(name)”; define it with {field:\(name)} or another field function", at: position)
+        }
+        try checkConditionCycles(info)
         return CompiledTemplate(source: source, nodes: nodes, snippetReferences: info.references,
-                                usesClipboard: info.clipboard, usesCounters: info.counters, hasCursor: info.cursors == 1)
+                                usesClipboard: info.clipboard, usesCounters: info.counters, hasCursor: info.cursors == 1,
+                                fields: info.fields)
     }
 
     struct Info {
@@ -18,13 +23,30 @@ public enum TemplateCompiler {
         var clipboard = false, counters = false
         var cursors = 0
         var secondCursor: Int?
+        var fields: [TemplateField] = []
+        var fieldIndex: [String: Int] = [:]
+        var fieldPositions: [String: Int] = [:]
+        var valueReferences: [(String, Int)] = []
+        /// Field → fields its `if=` / `requiredif=` conditions read.
+        var dependencies: [String: Set<String>] = [:]
     }
 
-    private static func validate(_ nodes: [TemplateNode], inArgument: Bool, info: inout Info) throws {
+    struct Scope {
+        var inArgument = false
+        /// Inside the body of `{each}`, where `{item}` is defined.
+        var inEach = false
+        /// Inside the `if=` / `requiredif=` condition of this field.
+        var conditionOf: String?
+    }
+
+    private static func validate(_ nodes: [TemplateNode], _ scope: Scope, info: inout Info) throws {
         for node in nodes {
             guard case .call(let call) = node else { continue }
             guard let spec = TemplateFunctions.registry[call.name] else {
                 throw TemplateError("unknown function “\(call.name)”", at: call.position)
+            }
+            if scope.conditionOf != nil, !TemplateFunctions.conditionFunctions.contains(call.name) {
+                throw TemplateError("field conditions can use only {value}, comparisons, logic, calculations, trim, lower and upper, not {\(call.name)}", at: call.position)
             }
             let n = call.arguments.count
             guard n >= spec.minArguments, n <= spec.maxArguments else {
@@ -33,16 +55,67 @@ public enum TemplateCompiler {
             for index in spec.literalArguments where index < n && call.literal(index) == nil {
                 throw TemplateError("argument \(index + 1) of {\(call.name)} must be plain text, not an expression", at: call.position)
             }
-            if call.name == "cursor" {
-                if inArgument { throw TemplateError("{cursor} can't be inside another function", at: call.position) }
+            switch call.name {
+            case "cursor":
+                if scope.inArgument { throw TemplateError("{cursor} can't be inside another function", at: call.position) }
                 info.cursors += 1
                 if info.cursors == 2 { info.secondCursor = call.position }
+            case "item":
+                if !scope.inEach { throw TemplateError("{item} can be used only inside the body of {each}", at: call.position) }
+            case "value":
+                let name = call.literal(0) ?? ""
+                info.valueReferences.append((name, call.position))
+                if let owner = scope.conditionOf { info.dependencies[owner, default: []].insert(name) }
+            default: break
             }
             do { try spec.check(call, &info) } catch let e as TemplateError where e.position == nil {
                 throw TemplateError(e.message, at: call.position)
             }
-            for argument in call.arguments { try validate(argument, inArgument: true, info: &info) }
+            if let kind = TemplateFields.kinds[call.name] {
+                try defineField(call, kind: kind, info: &info)
+                continue
+            }
+            for (i, argument) in call.arguments.enumerated() {
+                var inner = scope
+                inner.inArgument = true
+                if call.name == "each" && i == 1 { inner.inEach = true }
+                try validate(argument, inner, info: &info)
+            }
         }
+    }
+
+    private static func defineField(_ call: TemplateCall, kind: TemplateField.Kind, info: inout Info) throws {
+        do {
+            let def = try TemplateFields.definition(call, kind: kind)
+            let name = def.field.name
+            for condition in [def.visibleIf, def.requiredIf].compactMap({ $0 }) {
+                try validate(condition, Scope(inArgument: true, inEach: false, conditionOf: name), info: &info)
+            }
+            if let i = info.fieldIndex[name] {
+                info.fields[i] = try TemplateFields.merge(info.fields[i], def.field)
+            } else {
+                info.fieldIndex[name] = info.fields.count
+                info.fieldPositions[name] = call.position
+                info.fields.append(def.field)
+            }
+        } catch let e as TemplateError where e.position == nil {
+            throw TemplateError(e.message, at: call.position)
+        }
+    }
+
+    /// A field whose visibility or requirement depends (directly or indirectly) on itself can't be resolved.
+    private static func checkConditionCycles(_ info: Info) throws {
+        var done: Set<String> = []
+        func visit(_ name: String, _ path: [String]) throws {
+            if done.contains(name) { return }
+            if let start = path.firstIndex(of: name) {
+                throw TemplateError("circular field conditions: \((path[start...] + [name]).joined(separator: " → "))",
+                                    at: info.fieldPositions[path[start]])
+            }
+            for next in (info.dependencies[name] ?? []).sorted() { try visit(next, path + [name]) }
+            done.insert(name)
+        }
+        for field in info.fields { try visit(field.name, []) }
     }
 }
 
@@ -62,6 +135,19 @@ enum TemplateFunctions {
     }
 
     static let none: (TemplateCall, inout TemplateCompiler.Info) throws -> Void = { _, _ in }
+
+    /// Pure functions allowed inside field conditions (`if=`, `requiredif=`).
+    static let conditionFunctions: Set<String> = [
+        "value", "if", "eq", "neq", "gt", "gte", "lt", "lte", "contains", "startswith", "endswith", "empty", "and", "or", "not",
+        "add", "sub", "mul", "div", "round", "min", "max", "num", "trim", "lower", "upper",
+    ]
+
+    private static func spec(_ min: Int, _ max: Int, literal: [Int] = [], check: @escaping (TemplateCall, inout TemplateCompiler.Info) throws -> Void = none) -> Spec {
+        Spec(minArguments: min, maxArguments: max, literalArguments: literal, check: check)
+    }
+
+    private static let many = 100
+    private static let fieldSpec = spec(1, 1 + TemplateLimits.fieldOptions + 20, literal: [0]) // attributes are checked by TemplateFields
 
     static let registry: [String: Spec] = [
         "date": Spec(minArguments: 0, maxArguments: 3, literalArguments: [0, 1, 2], check: checkDate),
@@ -91,6 +177,29 @@ enum TemplateFunctions {
             }
             info.counters = true
         }),
+        "value": spec(1, 1, literal: [0], check: { call, _ in
+            guard TemplateNames.isValid(call.literal(0) ?? "") else { throw TemplateError("“\(call.literal(0) ?? "")” isn't a valid field name") }
+        }),
+        "field": fieldSpec, "textarea": fieldSpec, "number": fieldSpec, "select": fieldSpec, "radio": fieldSpec,
+        "checkbox": fieldSpec, "multiselect": fieldSpec, "datefield": fieldSpec, "timefield": fieldSpec,
+        // Conditionals
+        "if": spec(2, 3),
+        "eq": spec(2, 2), "neq": spec(2, 2), "gt": spec(2, 2), "gte": spec(2, 2), "lt": spec(2, 2), "lte": spec(2, 2),
+        "contains": spec(2, 2), "startswith": spec(2, 2), "endswith": spec(2, 2), "empty": spec(1, 1),
+        "and": spec(1, many), "or": spec(1, many), "not": spec(1, 1),
+        // Calculations
+        "add": spec(1, many), "mul": spec(1, many), "min": spec(1, many), "max": spec(1, many),
+        "sub": spec(2, 2), "div": spec(2, 2), "num": spec(1, 1),
+        "round": spec(1, 2, literal: [1], check: { call, _ in
+            if let raw = call.literal(1), !raw.isEmpty {
+                guard let p = Int(raw), (0...TemplateLimits.roundPlaces).contains(p) else {
+                    throw TemplateError("{round} places must be a number from 0 to \(TemplateLimits.roundPlaces)")
+                }
+            }
+        }),
+        // Iteration
+        "each": spec(2, 3),
+        "item": spec(0, 0),
     ]
 
     static func checkDate(_ call: TemplateCall, _ info: inout TemplateCompiler.Info) throws {

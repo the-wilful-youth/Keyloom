@@ -1,0 +1,75 @@
+import KeyloomAppModel
+import KeyloomCore
+import KeyloomTemplates
+import SwiftUI
+
+/// TemplateExamples as a gallery. "Add" creates a new, disabled snippet with the shortcut the user picks; nothing is
+/// enabled automatically.
+struct ExamplesGallery: View {
+    let library: SnippetLibrary
+    let folderID: UUID?
+    let onAdded: (UUID) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: String?
+    @State private var shortcut = ""
+    @State private var error: String?
+
+    private var example: TemplateExample? { TemplateExamples.all.first { $0.title == selection } }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                ForEach(Dictionary(grouping: TemplateExamples.all, by: \.category).sorted { $0.key < $1.key }, id: \.key) { group in
+                    Section(group.key) {
+                        ForEach(group.value, id: \.title) { Text($0.title).tag($0.title) }
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(200)
+        } detail: {
+            if let example {
+                Form {
+                    Section("Template") {
+                        Text(example.source).font(.callout.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Section {
+                        TextField("Shortcut", text: $shortcut).font(.body.monospaced())
+                        if let message = error ?? problem { Text(message).foregroundStyle(.orange).font(.caption) }
+                    } footer: {
+                        Text("Added disabled: enable it in the editor when you're ready.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .formStyle(.grouped)
+            } else {
+                ContentUnavailableView("Choose an example", systemImage: "square.grid.2x2")
+            }
+        }
+        .frame(width: 760, height: 520)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Add Snippet") { add() }.disabled(example == nil || problem != nil)
+            }
+        }
+        .onChange(of: selection) { _, _ in shortcut = example?.shortcut ?? ""; error = nil }
+    }
+
+    private var problem: String? {
+        let s = shortcut.trimmingCharacters(in: .whitespaces)
+        if s.isEmpty { return "Choose a shortcut." }
+        if let p = SnippetRules.shortcutProblem(s) { return p }
+        return library.snippets.contains { $0.shortcut == s } ? "\(s) is already used." : nil
+    }
+
+    private func add() {
+        guard let example else { return }
+        do {
+            let saved = try library.addExample(example, shortcut: shortcut, folderID: folderID)
+            dismiss()
+            onAdded(saved.id)
+        } catch {
+            self.error = String(describing: error)
+        }
+    }
+}

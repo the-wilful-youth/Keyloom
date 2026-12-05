@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import KeyloomAppModel
+import KeyloomCore
+import KeyloomStorage
+import KeyloomSync
+
+private func tempStore() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-sync-\(UUID().uuidString)")
+    let url = dir.appendingPathComponent("keyloom.sqlite3")
+    _ = try SnippetStore(url: url)
+    return url
+}
+
+@Test func syncSettingsRoundTripIsOwnerOnlyAndReadsTheCLIFormat() throws {
+    let store = try tempStore()
+    #expect(try SyncSettings.load(storeURL: store) == nil)
+    let s = SyncSettings(folder: "/tmp/x", enabled: true, lastAttempt: Date(timeIntervalSince1970: 1_000), lastError: "boom")
+    try s.save(storeURL: store)
+    let file = SyncSettings.url(forStore: store)
+    #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+    #expect(try SyncSettings.load(storeURL: store) == s)
+    // Exactly what `keyloom sync setup` writes (KeyloomCLI SyncConfig: iso8601 dates, sorted keys).
+    try OwnerOnlyFile.write(Data(#"{"enabled":false,"folder":"/Volumes/Share","lastSuccess":"2026-12-01T10:00:00Z"}"#.utf8), to: file)
+    let cli = try #require(try SyncSettings.load(storeURL: store))
+    #expect(cli.folder == "/Volumes/Share" && !cli.enabled && cli.lastSuccess == ISO8601DateFormatter().date(from: "2026-12-01T10:00:00Z"))
+    try Data("not json".utf8).write(to: file)
+    #expect(throws: (any Error).self) { try SyncSettings.load(storeURL: store) }
+}
+
+/// Counts runs; the first run blocks until released, so requests arrive while it is active.
+private final class FakeRunner: SyncRunner, @unchecked Sendable {
+    let lock = NSLock()
+    var runs = 0
+    var moreRuns: Int
+    let gate = DispatchSemaphore(value: 0)
+    var blockFirst: Bool
+    init(blockFirst: Bool, moreRuns: Int = 0) { self.blockFirst = blockFirst; self.moreRuns = moreRuns }
+    func runOnce() throws -> SyncSummary {
+        lock.lock(); runs += 1; let first = runs == 1; let more = moreRuns > 0; moreRuns -= 1; lock.unlock()
+        if first && blockFirst { gate.wait() }
+        return SyncSummary(applied: 0, hasMore: more)
+    }
+    func rotateKey() throws -> String { "code" }
+    func removeDevice(_ deviceID: String) throws -> String { "code" }
+}
+
+@MainActor
+private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
+    let store = try tempStore()
+    try SyncSettings(folder: NSTemporaryDirectory(), enabled: true).save(storeURL: store)
+    let c = SyncCoordinator(storeURL: store, keys: InMemoryKeyStore(), makeRunner: { _, _, _ in runner },
+                            makeWatcher: { _ in nil }, notifies: false)
+    c.refresh()
+    return c
+}
+
+@MainActor @Test func syncRequestsCoalesceIntoOneActiveAndOnePending() async throws {
+    let runner = FakeRunner(blockFirst: true)
+    let c = try coordinator(runner)
+    c.requestSync()
+    #expect(c.isRunning)
+    c.requestSync(); c.requestSync(); c.requestSync()                    // a burst while running: one pending run
+    runner.gate.signal()
+    await c.waitUntilIdle()
+    #expect(runner.runs == 2 && c.runCount == 2 && !c.isRunning)
+    #expect(c.settings?.lastSuccess != nil && c.settings?.lastError == nil)
+}
+
+@MainActor @Test func hasMoreLoopsAreBoundedAndDisabledSyncDoesNothing() async throws {
+    let runner = FakeRunner(blockFirst: false, moreRuns: 1_000)
+    let c = try coordinator(runner)
+    c.requestSync()
+    await c.waitUntilIdle()
+    #expect(runner.runs == SyncCoordinator.maxRunsPerTrigger)
+    try c.disable(forgetKey: false)
+    c.requestSync()
+    #expect(!c.isRunning && runner.runs == SyncCoordinator.maxRunsPerTrigger && c.settings?.enabled == false)
+}
+
+@MainActor @Test func setUpAndJoinWithARealEngine() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-folder-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let storeA = try tempStore(), keysA = InMemoryKeyStore()
+    let a = SyncCoordinator(storeURL: storeA, keys: keysA, makeWatcher: { _ in nil }, notifies: false)
+    let s = try SnippetStore(url: storeA)
+    try s.insert(Snippet(name: "Sig", shortcut: ";sig", content: "Best"))
+    s.close()
+    let code = try a.setUp(folder: folder, deviceName: "A")
+    await a.waitUntilIdle()
+    #expect(a.isEnabled && a.deviceName == "A" && a.settings?.lastError == nil && a.recoveryCode() == code)
+    #expect(throws: (any Error).self) { try a.setUp(folder: folder, deviceName: "again") } // already on
+
+    let storeB = try tempStore()
+    let b = SyncCoordinator(storeURL: storeB, keys: InMemoryKeyStore(), makeWatcher: { _ in nil }, notifies: false)
+    #expect(throws: (any Error).self) { try b.join(folder: folder, recoveryCode: "nonsense", deviceName: "B") }
+    try b.join(folder: folder, recoveryCode: code, deviceName: "B")
+    await b.waitUntilIdle()
+    #expect(try SnippetStore(url: storeB).find(";sig")?.content == "Best")
+    let newCode = try await b.rotateKey()
+    #expect(newCode != code)
+}
+
+@Test func conflictItemsDecodeBothSidesAndMaskSensitiveValues() throws {
+    let e = JSONEncoder(); e.dateEncodingStrategy = .millisecondsSince1970
+    let snippet = Snippet(name: "Sig", shortcut: ";sig", content: "Mine")
+    var theirs = snippet; theirs.content = "Theirs"
+    let local = SyncRecord(kind: .snippet, id: snippet.id.uuidString, revision: 2, modifiedAt: Date(), deviceID: "me", deleted: false,
+                           payload: try e.encode(snippet))
+    let remote = SyncRecord(kind: .snippet, id: snippet.id.uuidString, revision: 3, modifiedAt: Date(), deviceID: "peer", deleted: false,
+                            payload: try e.encode(theirs))
+    let item = ConflictItem(SyncConflict(id: UUID(), kind: .snippet, recordID: remote.id, local: local, remote: remote, detectedAt: Date()),
+                            deviceNames: ["peer": "Work Mac"])
+    #expect(item.local?.title == ";sig" && item.local?.lines.contains("Mine") == true)
+    #expect(item.remote.lines.contains("Theirs") && item.remote.device == "Work Mac" && item.canKeepBoth)
+
+    let variable = SyncRecord(kind: .variable, id: "token", revision: 1, modifiedAt: Date(), deviceID: "peer", deleted: false,
+                              payload: Data(#"{"name":"token","value":"s3cret","sensitive":true}"#.utf8))
+    let v = ConflictItem(SyncConflict(id: UUID(), kind: .variable, recordID: "token", local: nil, remote: variable, detectedAt: Date()))
+    #expect(v.remote.title == "token" && !v.remote.lines.joined().contains("s3cret") && !v.canKeepBoth && v.local == nil)
+
+    let tomb = SyncRecord(kind: .snippet, id: snippet.id.uuidString, revision: 4, modifiedAt: Date(), deviceID: "peer", deleted: true, payload: nil)
+    let t = ConflictItem(SyncConflict(id: UUID(), kind: .snippet, recordID: tomb.id, local: local, remote: tomb, detectedAt: Date()))
+    #expect(t.remote.deleted && !t.canKeepBoth)
+}

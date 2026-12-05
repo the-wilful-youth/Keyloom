@@ -1,0 +1,114 @@
+import Testing
+@testable import KeyloomCore
+
+// Phase 4/8 insertion safety: the checks a template result must pass before it is typed, and app exclusions.
+
+private let matched = InsertionContext(typingGeneration: 7, frontPID: 100, body: "{counter:n}")
+
+@Test func unchangedContextIsAccepted() {
+    #expect(matched.rejection(now: matched, paused: false, secureInput: false) == nil)
+}
+
+@Test func eachChangeRejectsInsertion() {
+    func check(_ now: InsertionContext, paused: Bool = false, secure: Bool = false) -> InsertionContext.Rejection? {
+        matched.rejection(now: now, paused: paused, secureInput: secure)
+    }
+    #expect(check(matched, paused: true) == .paused)
+    #expect(check(matched, secure: true) == .secureInput)
+    #expect(check(InsertionContext(typingGeneration: 8, frontPID: 100, body: "{counter:n}")) == .typingContinued)
+    #expect(check(InsertionContext(typingGeneration: 7, frontPID: 200, body: "{counter:n}")) == .focusChanged)
+    #expect(check(InsertionContext(typingGeneration: 7, frontPID: nil, body: "{counter:n}")) == .focusChanged)
+    #expect(check(InsertionContext(typingGeneration: 7, frontPID: 100, body: "edited")) == .snippetChanged)
+    #expect(check(InsertionContext(typingGeneration: 7, frontPID: 100, body: nil)) == .snippetChanged) // removed
+}
+
+@Test func unknownFrontAppAtMatchFallsBackToTypingGeneration() {
+    let unknown = InsertionContext(typingGeneration: 7, frontPID: nil, body: "x")
+    #expect(unknown.rejection(now: InsertionContext(typingGeneration: 7, frontPID: 42, body: "x"), paused: false, secureInput: false) == nil)
+    #expect(unknown.rejection(now: InsertionContext(typingGeneration: 9, frontPID: 42, body: "x"), paused: false, secureInput: false) == .typingContinued)
+}
+
+@Test func indexBodyLookupSeesReloads() {
+    let idx = ShortcutIndex([ShortcutIndex.Entry(shortcut: "/a", expansion: "A"),
+                             ShortcutIndex.Entry(shortcut: "brb", expansion: "be right back", trigger: .delimiter)])
+    #expect(idx.body(for: "/a") == "A")
+    #expect(idx.body(for: "brb") == "be right back")
+    #expect(idx.body(for: "/missing") == nil)
+}
+
+@Test func exclusionsResolveOncePerTargetChangeAndNeverWhenEmpty() {
+    var calls = 0
+    let resolve: (Int64) -> String? = { calls += 1; return $0 == 1 ? "com.example.secret" : "com.example.other" }
+    var ex = AppExclusions()
+    func excluded(_ pid: Int64, _ r: (Int64) -> String? = resolve) -> Bool { ex.isExcluded(pid: pid, resolve: r) }
+    #expect(!excluded(1))
+    #expect(calls == 0) // nothing excluded: no lookup at all
+
+    ex.excludedBundleIDs = ["com.example.secret"]
+    #expect(excluded(1))
+    #expect(excluded(1))
+    #expect(calls == 1) // cached while the target stays the same
+    #expect(!excluded(2))
+    #expect(excluded(1))
+    #expect(calls == 3)
+
+    ex.excludedBundleIDs = ["com.example.other"] // a new list invalidates the cache
+    #expect(!excluded(1))
+    #expect(calls == 4)
+    #expect(!excluded(3, { _ in nil })) // unresolvable process: not excluded
+}
+
+@Test func appBundlePathIsInnermostApp() {
+    #expect(AppExclusions.appBundlePath(forExecutable: "/Applications/Foo.app/Contents/MacOS/Foo") == "/Applications/Foo.app")
+    #expect(AppExclusions.appBundlePath(forExecutable: "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator")
+            == "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app")
+    #expect(AppExclusions.appBundlePath(forExecutable: "/usr/bin/vim") == nil)
+    #expect(AppExclusions.appBundlePath(forExecutable: "/tmp/odd.app") == nil) // a binary named *.app isn't a bundle
+}
+
+@Test func focusCheckArmedOnlyWhenKeyTargetOwnsFrontWindow() {
+    #expect(InsertionContext.focusPID(keyTarget: 100, frontOwner: 100) == 100)
+    #expect(InsertionContext.focusPID(keyTarget: 100, frontOwner: 200) == nil) // floating panel / helper: unknown
+    #expect(InsertionContext.focusPID(keyTarget: 0, frontOwner: 100) == nil)   // no key target: unknown
+    #expect(InsertionContext.focusPID(keyTarget: 100, frontOwner: nil) == nil)
+}
+
+// IPC v2 pending form request lifecycle.
+
+@Test func pendingFormClaimIsSingleUseAndExpires() {
+    var p = PendingForm<String>()
+    func claim(_ id: String, now: UInt64) -> String? { p.claim(id, now: now) }
+    func cancel(_ id: String, now: UInt64) -> Bool { p.cancel(id, now: now) }
+    #expect(p.pending(now: 0) == nil)
+    p.open(id: "a", payload: "job", now: 100, timeoutNs: 50)
+    #expect(p.pending(now: 120) == "job")
+    #expect(claim("b", now: 120) == nil)       // unknown id
+    #expect(claim("a", now: 120) == "job")
+    #expect(claim("a", now: 121) == nil)       // duplicate submission rejected
+    #expect(p.pending(now: 121) == nil)          // being evaluated: not offered again
+    #expect(!cancel("a", now: 121))            // can't cancel during evaluation
+    p.reopen("a")                                // validation failed: waits again
+    #expect(p.pending(now: 122) == "job")
+    #expect(claim("a", now: 150) == nil)       // expired (expiry unchanged by reopen)
+    #expect(p.pending(now: 150) == nil)
+}
+
+@Test func pendingFormReplaceCancelFinish() {
+    var p = PendingForm<Int>()
+    func claim(_ id: String, now: UInt64) -> Int? { p.claim(id, now: now) }
+    func cancel(_ id: String, now: UInt64) -> Bool { p.cancel(id, now: now) }
+    p.open(id: "old", payload: 1, now: 0, timeoutNs: 1_000)
+    p.open(id: "new", payload: 2, now: 10, timeoutNs: 1_000)   // replaces
+    #expect(claim("old", now: 20) == nil)
+    #expect(!cancel("old", now: 20))
+    #expect(cancel("new", now: 20))
+    #expect(p.pending(now: 20) == nil)
+
+    p.open(id: "x", payload: 3, now: 0, timeoutNs: 1_000)
+    _ = p.claim("x", now: 1)
+    p.open(id: "y", payload: 4, now: 2, timeoutNs: 1_000)      // a new match while "x" evaluates
+    p.finish("x")                                              // finishing the old one leaves the new one alone
+    #expect(p.pending(now: 3) == 4)
+    p.finish("y")
+    #expect(p.pending(now: 3) == nil)
+}

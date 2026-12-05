@@ -11,6 +11,6 @@ mkdir -p "$APP/Contents/MacOS"
 cp Configuration/KeyloomAgent-Info.plist "$APP/Contents/Info.plist"
 # Ask SwiftPM where products go: it moved between toolchains (Swift 6.4: .build/out/Products/Release).
 cp "$(swift build -c release --show-bin-path)/KeyloomAgent" "$APP/Contents/MacOS/KeyloomAgent"
-codesign --force --sign "$SIGN_ID" --identifier com.keyloom.agent "$APP"
+codesign --force --options runtime --sign "$SIGN_ID" --identifier com.keyloom.agent "$APP" # hardened runtime: S-01
 codesign --verify --strict "$APP"
 echo "$APP"

@@ -17,6 +17,8 @@ public struct TemplateContext {
     public var uuid: () -> UUID
     /// Monotonic nanoseconds, for the evaluation time limit.
     public var clock: () -> UInt64
+    /// Values entered in the template's form, by field name.
+    public var fieldValues: [String: TemplateFieldValue]
 
     public init(now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current, variables: [String: String] = [:],
                 clipboard: @escaping () -> String? = { nil },
@@ -24,10 +26,11 @@ public struct TemplateContext {
                 counter: @escaping (String) throws -> Int = { _ in throw TemplateError("counters are not available here") },
                 randomIndex: @escaping (Int) -> Int = { Int.random(in: 0..<$0) },
                 uuid: @escaping () -> UUID = UUID.init,
-                clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
+                clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
+                fieldValues: [String: TemplateFieldValue] = [:]) {
         self.now = now; self.locale = locale; self.timeZone = timeZone; self.variables = variables
         self.clipboard = clipboard; self.snippet = snippet; self.counter = counter
-        self.randomIndex = randomIndex; self.uuid = uuid; self.clock = clock
+        self.randomIndex = randomIndex; self.uuid = uuid; self.clock = clock; self.fieldValues = fieldValues
     }
 }
 
@@ -43,38 +46,79 @@ public struct TemplateOutput: Equatable, Sendable {
 }
 
 public enum TemplateEngine {
+    /// What evaluation does with a field that has no value and no default.
+    public enum MissingFieldBehavior: Sendable {
+        /// Validate all fields first (`validateFields`); any problem, such as a missing required value, is an error.
+        /// Optional fields without a value are empty.
+        case fail
+        /// For previews: no validation; fields without a value or default render as `‹label›`.
+        case placeholder
+    }
+
     /// Evaluates a compiled template, all or nothing: either the full output or an error, never a partial result.
-    public static func evaluate(_ template: CompiledTemplate, shortcut: String? = nil, context: TemplateContext) throws -> TemplateOutput {
-        var evaluator = Evaluator(context: context)
+    public static func evaluate(_ template: CompiledTemplate, shortcut: String? = nil, context: TemplateContext,
+                                missingFields: MissingFieldBehavior = .fail) throws -> TemplateOutput {
+        var fields: [String: Value] = [:]
+        if template.isInteractive {
+            if missingFields == .fail {
+                let errors = validateFields(context.fieldValues, for: template.fields)
+                if let field = template.fields.first(where: { errors[$0.name] != nil }) {
+                    throw TemplateError("field “\(field.label ?? field.name)”: \(errors[field.name] ?? "")")
+                }
+            }
+            var resolver = FieldResolver(template.fields, values: context.fieldValues, placeholders: missingFields == .placeholder)
+            fields = resolver.allValues()
+        }
+        var evaluator = Evaluator(context: context, fields: fields, placeholders: missingFields == .placeholder)
         if let shortcut { evaluator.stack = [shortcut] }
         let (text, cursor) = try evaluator.sequence(template.nodes, cursorAllowed: true)
         return TemplateOutput(text: text, cursorFromEnd: cursor.map { evaluator.length(of: text) - $0 })
     }
 }
 
-private struct Evaluator {
+struct Evaluator {
     let context: TemplateContext
+    /// Effective field values (visibility and defaults applied) of the template being evaluated.
+    let fields: [String: Value]
+    let placeholders: Bool
+    /// Field conditions: only pure functions may run (re-checked here because condition sources may come over IPC).
+    let conditionMode: Bool
     var stack: [String] = []
+    var items: [String] = []
     var steps = 0
     var deadline: UInt64
     var clipboardRead = false
     var clipboardValue: String?
 
-    init(context: TemplateContext) {
+    /// For field conditions: no clipboard, counters, snippets or locale-dependent behaviour.
+    static let pureContext = TemplateContext(now: Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US_POSIX"),
+                                             timeZone: TimeZone(identifier: "UTC")!, randomIndex: { _ in 0 },
+                                             uuid: { UUID(uuid: UUID_NULL) }, clock: { 0 })
+
+    init(context: TemplateContext, fields: [String: Value] = [:], placeholders: Bool = false, conditionMode: Bool = false) {
         self.context = context
+        self.fields = fields
+        self.placeholders = placeholders
+        self.conditionMode = conditionMode
         deadline = context.clock() + UInt64(TemplateLimits.evaluationSeconds * 1e9)
     }
 
     func length(of s: String) -> Int { s.count }
 
+    /// Longer than the output limits in characters or UTF-16 units (S-02).
+    static func tooLong(_ s: String) -> Bool {
+        s.utf16.count > TemplateLimits.outputUTF16 || s.count > TemplateLimits.outputLength
+    }
+
     /// Evaluates a node sequence. Returns the text and, if `{cursor}` occurred (only where allowed), its character index.
     mutating func sequence(_ nodes: [TemplateNode], cursorAllowed: Bool) throws -> (String, Int?) {
         var out = ""
-        var count = 0
+        var count = 0, units = 0
         var cursor: Int?
         func append(_ s: String, _ n: Int) throws {
             count += n
-            guard count <= TemplateLimits.outputLength else {
+            units += s.utf16.count
+            guard count <= TemplateLimits.outputLength, units <= TemplateLimits.outputUTF16 else {
                 throw TemplateError("the expansion would be longer than \(TemplateLimits.outputLength) characters")
             }
             out += s
@@ -88,22 +132,35 @@ private struct Evaluator {
                 guard cursor == nil else { throw TemplateError("{cursor} can be used only once", at: call.position) }
                 cursor = count
             case .call(let call):
-                let (text, nestedCursor) = try evaluate(call, cursorAllowed: cursorAllowed && cursor == nil)
+                let (value, nestedCursor) = try evaluate(call, cursorAllowed: cursorAllowed && cursor == nil)
                 if let nestedCursor {
                     guard cursor == nil else { throw TemplateError("{cursor} can be used only once", at: call.position) }
                     cursor = count + nestedCursor
                 }
+                let text = value.text
                 try append(text, text.count)
             }
         }
         return (out, cursor)
     }
 
+    /// A node sequence as a value: exactly one expression keeps its type; anything else is text.
+    mutating func value(_ nodes: [TemplateNode]) throws -> Value {
+        if nodes.count == 1, case .call(let call) = nodes[0], call.name != "cursor" {
+            return try evaluate(call, cursorAllowed: false).0
+        }
+        return .text(try sequence(nodes, cursorAllowed: false).0)
+    }
+
     mutating func argument(_ call: TemplateCall, _ i: Int) throws -> String {
         try sequence(call.arguments[i], cursorAllowed: false).0
     }
 
-    mutating func evaluate(_ call: TemplateCall, cursorAllowed: Bool) throws -> (String, Int?) {
+    mutating func argValue(_ call: TemplateCall, _ i: Int) throws -> Value {
+        try value(call.arguments[i])
+    }
+
+    mutating func evaluate(_ call: TemplateCall, cursorAllowed: Bool) throws -> (Value, Int?) {
         steps += 1
         guard steps <= TemplateLimits.evaluatedExpressions else {
             throw TemplateError("the template evaluates more than \(TemplateLimits.evaluatedExpressions) expressions")
@@ -111,40 +168,179 @@ private struct Evaluator {
         if steps % 32 == 0, context.clock() > deadline {
             throw TemplateError("the template took longer than \(Int(TemplateLimits.evaluationSeconds * 1000)) ms to evaluate")
         }
+        if conditionMode, !TemplateFunctions.conditionFunctions.contains(call.name) {
+            throw TemplateError("{\(call.name)} can't be used in a field condition", at: call.position)
+        }
         let locale = context.locale
+        func text(_ s: String) -> (Value, Int?) { (.text(s), nil) }
         switch call.name {
         case "date", "time":
-            return (try formatDate(call, time: call.name == "time"), nil)
+            return text(try formatDate(call, time: call.name == "time"))
         case "clipboard":
-            if !clipboardRead { clipboardValue = context.clipboard(); clipboardRead = true }
-            if let text = clipboardValue, !text.isEmpty { return (text, nil) }
-            if !call.arguments.isEmpty { return (try argument(call, 0), nil) }
+            if !clipboardRead {
+                clipboardValue = context.clipboard()
+                clipboardRead = true
+                if let v = clipboardValue, Evaluator.tooLong(v) {
+                    throw TemplateError("the clipboard text is longer than the expansion limit", at: call.position)
+                }
+            }
+            if let value = clipboardValue, !value.isEmpty { return text(value) }
+            if !call.arguments.isEmpty { return text(try argument(call, 0)) }
             throw TemplateError("the clipboard has no text", at: call.position)
         case "var":
             let name = call.literal(0) ?? ""
-            if let value = context.variables[name] { return (value, nil) }
-            if call.arguments.count > 1 { return (try argument(call, 1), nil) }
+            if let value = context.variables[name] {
+                if Evaluator.tooLong(value) { throw TemplateError("variable “\(name)” is longer than the expansion limit", at: call.position) }
+                return text(value)
+            }
+            if call.arguments.count > 1 { return text(try argument(call, 1)) }
             throw TemplateError("variable “\(name)” isn't set and has no default", at: call.position)
         case "uuid":
-            return (context.uuid().uuidString, nil)
+            return text(context.uuid().uuidString)
         case "random":
             let index = context.randomIndex(call.arguments.count)
-            return (try argument(call, min(max(index, 0), call.arguments.count - 1)), nil)
-        case "upper": return (try argument(call, 0).uppercased(with: locale), nil)
-        case "lower": return (try argument(call, 0).lowercased(with: locale), nil)
-        case "title": return (try argument(call, 0).capitalized(with: locale), nil)
-        case "trim": return (try argument(call, 0).trimmingCharacters(in: .whitespacesAndNewlines), nil)
+            return (try argValue(call, min(max(index, 0), call.arguments.count - 1)), nil)
+        case "upper": return text(try argument(call, 0).uppercased(with: locale))
+        case "lower": return text(try argument(call, 0).lowercased(with: locale))
+        case "title": return text(try argument(call, 0).capitalized(with: locale))
+        case "trim": return text(try argument(call, 0).trimmingCharacters(in: .whitespacesAndNewlines))
         case "snippet":
-            return try nestedSnippet(call, cursorAllowed: cursorAllowed)
+            let (s, cursor) = try nestedSnippet(call, cursorAllowed: cursorAllowed)
+            return (.text(s), cursor)
         case "counter":
             let value = try context.counter(call.literal(0) ?? "")
             let width = Int(call.literal(1) ?? "") ?? 0
             let digits = String(abs(value))
             let padded = String(repeating: "0", count: max(0, width - digits.count)) + digits
-            return ((value < 0 ? "-" : "") + padded, nil)
+            return text((value < 0 ? "-" : "") + padded)
+        case "value", "field", "textarea", "number", "select", "radio", "checkbox", "multiselect", "datefield", "timefield":
+            return (try fieldValue(call), nil)
+        case "item":
+            guard let item = items.last else { throw TemplateError("{item} can be used only inside {each}", at: call.position) }
+            return text(item)
+        case "each":
+            return text(try each(call))
+        default:
+            if let result = try logic(call) { return (.bool(result), nil) }
+            return (try arithmetic(call), nil)
+        }
+    }
+
+    /// Field functions insert the field's effective value; `{value}` reads it without declaring the field.
+    mutating func fieldValue(_ call: TemplateCall) throws -> Value {
+        let name = call.literal(0) ?? ""
+        if let value = fields[name] { return value }
+        if conditionMode { return .text("") }
+        // Not a field of the template being evaluated: a field used inside a nested snippet.
+        if let value = context.fieldValues[name], !Value(value).isEmpty { return Value(value) }
+        if placeholders { return .missing(name) }
+        throw TemplateError("field “\(name)” has no value; fields used in nested snippets must also be defined in the main template",
+                            at: call.position)
+    }
+
+    /// Conditionals that return a boolean; nil when `call` isn't one. Arguments are evaluated lazily, left to right.
+    mutating func logic(_ call: TemplateCall) throws -> Bool? {
+        switch call.name {
+        case "eq", "neq":
+            let a = try argValue(call, 0), b = try argValue(call, 1)
+            let equal: Bool
+            if let x = a.number, let y = b.number { equal = x == y } else { equal = a.operand == b.operand }
+            return call.name == "eq" ? equal : !equal
+        case "gt", "gte", "lt", "lte":
+            let a = try argValue(call, 0), b = try argValue(call, 1)
+            if a.isMissing || b.isMissing { return false }
+            let x = try number(a, call), y = try number(b, call)
+            switch call.name {
+            case "gt": return x > y
+            case "gte": return x >= y
+            case "lt": return x < y
+            default: return x <= y
+            }
+        case "contains":
+            let a = try argValue(call, 0), b = try argValue(call, 1).operand
+            if case .list(let l) = a { return l.contains(b) }
+            return b.isEmpty || a.operand.contains(b)
+        case "startswith": return try argValue(call, 0).operand.hasPrefix(try argValue(call, 1).operand)
+        case "endswith": return try argValue(call, 0).operand.hasSuffix(try argValue(call, 1).operand)
+        case "empty": return try argValue(call, 0).isEmpty
+        case "not": return !(try argValue(call, 0).isTruthy)
+        case "and":
+            for i in call.arguments.indices where !(try argValue(call, i).isTruthy) { return false }
+            return true
+        case "or":
+            for i in call.arguments.indices where try argValue(call, i).isTruthy { return true }
+            return false
+        default:
+            return nil
+        }
+    }
+
+    mutating func arithmetic(_ call: TemplateCall) throws -> Value {
+        if call.name == "if" { // lazy: only the chosen branch is evaluated
+            if try argValue(call, 0).isTruthy { return try argValue(call, 1) }
+            return call.arguments.count > 2 ? try argValue(call, 2) : .text("")
+        }
+        var values: [Value] = []
+        for i in call.arguments.indices where call.name != "round" || i == 0 { values.append(try argValue(call, i)) }
+        if let missing = values.first(where: \.isMissing) { return missing }
+        var numbers: [Decimal] = []
+        for v in values { numbers.append(try number(v, call)) }
+        let result: Decimal
+        switch call.name {
+        case "add": result = numbers.dropFirst().reduce(numbers[0], +)
+        case "mul": result = numbers.dropFirst().reduce(numbers[0], *)
+        case "sub": result = numbers[0] - numbers[1]
+        case "div":
+            guard !numbers[1].isZero else { throw TemplateError("{div}: division by zero", at: call.position) }
+            result = numbers[0] / numbers[1]
+        case "min": result = numbers.min() ?? 0
+        case "max": result = numbers.max() ?? 0
+        case "num": result = numbers[0]
+        case "round":
+            let places = Int(call.literal(1) ?? "") ?? 0
+            var x = numbers[0], rounded = Decimal()
+            NSDecimalRound(&rounded, &x, places, .plain) // half away from zero
+            return .number(try TemplateNumber.checked(rounded, call), places: places)
         default:
             throw TemplateError("unknown function “\(call.name)”", at: call.position) // compile() rejects these first
         }
+        return .number(try TemplateNumber.checked(result, call), places: nil)
+    }
+
+    func number(_ value: Value, _ call: TemplateCall) throws -> Decimal {
+        guard let d = value.number else {
+            throw TemplateError("{\(call.name)}: “\(value.operand)” isn't a number", at: call.position)
+        }
+        return d
+    }
+
+    /// `{each:LIST|BODY|SEPARATOR}`: BODY once per item (a list, or the non-empty lines of text), `{item}` bound.
+    mutating func each(_ call: TemplateCall) throws -> String {
+        let list: [String]
+        switch try argValue(call, 0) {
+        case .list(let l): list = l
+        case .text(let s): list = s.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.allSatisfy(\.isWhitespace) }
+        case .missing: list = []
+        case .number, .bool: throw TemplateError("{each} needs a list or lines of text", at: call.position)
+        }
+        guard list.count <= TemplateLimits.eachItems else {
+            throw TemplateError("{each}: the list has \(list.count) items; the limit is \(TemplateLimits.eachItems)", at: call.position)
+        }
+        let separator = list.count > 1 && call.arguments.count > 2 ? try argument(call, 2) : ""
+        var out = ""
+        var length = 0, units = 0
+        for (i, item) in list.enumerated() {
+            items.append(item)
+            defer { items.removeLast() }
+            let part = (i > 0 ? separator : "") + (try argument(call, 1))
+            length += part.count
+            units += part.utf16.count
+            guard length <= TemplateLimits.outputLength, units <= TemplateLimits.outputUTF16 else {
+                throw TemplateError("the expansion would be longer than \(TemplateLimits.outputLength) characters")
+            }
+            out += part
+        }
+        return out
     }
 
     mutating func nestedSnippet(_ call: TemplateCall, cursorAllowed: Bool) throws -> (String, Int?) {

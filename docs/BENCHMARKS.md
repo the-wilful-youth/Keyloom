@@ -320,3 +320,33 @@ for b in 100 400 500 4000 5000; do Scripts/bench-expansion.sh $b 40; done
 leaks $(pgrep -x KeyloomAgent); Scripts/measure-idle.sh 1800 30
 pkill -x KeyloomAgent; open -n .build/arm64-apple-macosx/release/KeyloomAgent.app   # back to the real database
 ```
+
+## 12. Phase 10 — automated, permission-free measurements (2026-12-06, branch `feat/complete-keyloom-v1`)
+
+Measured without any macOS permission. Agent footprint, idle CPU, wakeups, expansion latency, template/form latency and
+energy were **not** measured in this pass; they need the coordinated manual session (docs/VALIDATION_PLAN.md).
+
+### 12.1 Matcher (`KEYLOOM_PERF=1 swift test -c release --filter matcherComparison`, ~230,000 simulated keystrokes)
+
+| Snippets | Hash probe per length (shipped) | Reverse trie (test only) | Phase 1 (§11.2) hash |
+|---|---|---|---|
+| 10 | 0.74 µs | 0.14 µs | 0.71 µs |
+| 100 | 0.71 µs | 0.16 µs | 0.69 µs |
+| 1,000 | 0.72 µs | 0.17 µs | 0.71 µs |
+| 10,000 | 0.75 µs | 0.18 µs | 0.73 µs |
+
+Within run-to-run noise of Phase 1: the template flag in the index didn't measurably slow the plain-text matcher.
+
+### 12.2 Binaries and packages (release, arm64, ad-hoc + hardened runtime)
+
+| Artifact | Size | Phase 0 / 4 reference |
+|---|---|---|
+| KeyloomAgent | 1,514,960 B | 98,864 B (Phase 0), ~758 KB (Phase 4) |
+| KeyloomApp | 5,332,232 B | – |
+| keyloom (CLI) | 2,076,728 B | – |
+| Keyloom-0.2.0.zip | 2,870,927 B | – |
+| Keyloom-0.2.0.dmg | 3,185,396 B | – |
+
+The agent links ApplicationServices, IOKit, Security and libsqlite3 (no AppKit, SwiftUI, ServiceManagement, CryptoKit
+or networking symbols). Its larger binary (templates, forms, IPC v2, input-source and power observers) has an
+**unmeasured** effect on resident memory; the < 10 MiB at 1k snippets budget must be re-measured (backlog RC-1).

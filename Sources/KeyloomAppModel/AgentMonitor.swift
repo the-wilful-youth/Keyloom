@@ -3,6 +3,7 @@ import KeyloomCore
 import KeyloomIPC
 import KeyloomService
 import notify
+import Security
 import ServiceManagement
 
 /// What the app knows about the background agent. Updated only by events: the agent's status notification and a
@@ -28,6 +29,8 @@ public final class AgentMonitor {
     public private(set) var loginStatus: SMAppService.Status = .notRegistered
     public private(set) var details: Details?
     public var lastError: String?
+    /// Called when the agent becomes verified-running (e.g. it posted a form while the app was still launching).
+    @ObservationIgnored public var onBecameRunning: (() -> Void)?
 
     @ObservationIgnored private var token: Int32 = 0
     @ObservationIgnored private var exitSource: DispatchSourceProcess?
@@ -73,11 +76,16 @@ public final class AgentMonitor {
         var state: UInt64 = 0
         notify_get_state(token, &state)
         var s = AgentStatus(state: state)
-        if s.running, kill(s.pid, 0) != 0 { s.running = false } // published, then crashed before we looked
+        // The state is spoofable (security review S-06): pid ≤ 0 makes kill() address process groups, so reject it,
+        // and inside the bundle require the pid to be a signed Keyloom agent before calling it running.
+        if s.running, s.pid <= 0 || kill(s.pid, 0) != 0 { s.running = false } // also: published, then crashed
+        if s.running, AgentService.isInsideAppBundle, AgentIdentity.check(pid: s.pid) == .unverified { s.running = false }
         // Pause is persisted by the agent, so it is meaningful even while the agent isn't running.
         if !s.running, state == 0 { s.paused = Self.pausedOnDisk }
+        let wasRunning = status.running
         status = s
         if !s.running { details = nil }
+        if s.running, !wasRunning { onBecameRunning?() }
         watchExit(of: s.running ? s.pid : 0)
     }
 
@@ -134,8 +142,8 @@ public final class AgentMonitor {
     /// by comparing the running agent's code with the embedded one and restart it once; never relax the check.
     private func recoverFromVersionMismatch() async {
         guard status.running, !restartedForMismatch, AgentService.isInsideAppBundle else { return }
-        let embedded = AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL)
-        if AgentIPC.runningAgentMatches(pid: status.pid, bundle: embedded) == false {
+        // Only a verified, different Keyloom agent is restarted, never a pid taken from the spoofable state (S-06).
+        if AgentIdentity.check(pid: status.pid) == .otherKeyloomAgent {
             restartedForMismatch = true
             lastError = "Restarted the expansion agent: it was from an older version of Keyloom."
             AgentService.restart()
@@ -156,6 +164,9 @@ public final class AgentMonitor {
         guard canControl else { return nil }
         return await client.requestPostEventAccess()
     }
+
+    /// The XPC client for interactive forms; nil unless the agent is verified running (a connection would launch it).
+    public var formTransport: FormTransport? { canControl ? client : nil }
 
     /// Manual start. Installs the agent job if needed; does not turn on start at login.
     public func start() {
@@ -204,22 +215,87 @@ final class AgentClient {
     }
 
     private func call<T>(_ body: @escaping (AgentXPC, @escaping (T) -> Void) -> Void) async -> T? {
+        await connect(AgentIPC.interface(), timeout: AgentIPC.requestTimeout) { (proxy: AgentXPC, done) in body(proxy, done) }
+    }
+
+    /// v2 calls; nil from an agent that doesn't speak v2 (its exported interface lacks the method, so the call errors).
+    private func callV2<T>(timeout: TimeInterval = AgentIPC.requestTimeout,
+                           _ body: @escaping (AgentXPCv2, @escaping (T) -> Void) -> Void) async -> T? {
+        await connect(AgentIPC.interfaceV2(), timeout: timeout, body)
+    }
+
+    private func connect<P, T>(_ interface: NSXPCInterface, timeout: TimeInterval,
+                               _ body: @escaping (P, @escaping (T) -> Void) -> Void) async -> T? {
         guard AgentService.isInsideAppBundle, let requirement = agentRequirement else { return nil }
         let connection = NSXPCConnection(machServiceName: AgentIPC.machServiceName, options: [])
-        connection.remoteObjectInterface = AgentIPC.interface()
+        connection.remoteObjectInterface = interface
         connection.setCodeSigningRequirement(requirement)
         connection.resume()
         defer { connection.invalidate() } // no connection outlives its request, so none can go stale
         return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
             let once = ResumeOnce(continuation)
             connection.interruptionHandler = { once.resume(nil) }
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in once.resume(nil) }) as? AgentXPC else {
+            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in once.resume(nil) }) as? P else {
                 once.resume(nil)
                 return
             }
             body(proxy) { once.resume($0) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + AgentIPC.requestTimeout) { once.resume(nil) } // one-shot timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { once.resume(nil) } // one-shot timeout
         }
+    }
+}
+
+extension AgentClient: FormTransport {
+    func pendingForm() async -> Data? {
+        // Version handshake first: a different protocol is refused rather than guessed at.
+        guard await callV2({ proxy, done in proxy.protocolVersion { done($0) } }) == AgentIPC.protocolVersion else { return nil }
+        let data: Data?? = await callV2 { proxy, done in proxy.pendingForm { done($0) } }
+        return data ?? nil
+    }
+
+    func submitForm(_ id: String, values: Data) async -> FormReply? {
+        // The agent waits (bounded) for focus to return to the original app before typing, so allow more than 2 s.
+        await callV2(timeout: FormSession.submitTimeout) { proxy, done in
+            proxy.submitForm(id, values: values) { done(FormReply(outcome: $0, message: $1, text: $2)) }
+        }
+    }
+
+    func cancelForm(_ id: String) async -> Bool? {
+        await callV2 { proxy, done in proxy.cancelForm(id) { done($0) } }
+    }
+}
+
+/// Who a pid from the (spoofable) status notification really is (security review S-06).
+enum AgentIdentity: Equatable {
+    /// Passes the embedded agent's designated requirement (what XPC checks too).
+    case embedded
+    /// Signed as com.keyloom.agent from inside this app bundle, but different code: an old agent after an update.
+    case otherKeyloomAgent
+    /// Anything else, including unreadable signatures. Never shown as running, never acted on.
+    case unverified
+
+    static func check(pid: Int32, app: URL = Bundle.main.bundleURL) -> AgentIdentity {
+        guard pid > 0 else { return .unverified }
+        var code: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess,
+              let code, SecCodeCheckValidity(code, [], nil) == errSecSuccess else { return .unverified }
+        let embedded = AgentIPC.embeddedAgent(inApp: app)
+        var requirement: SecRequirement?
+        if let text = AgentIPC.designatedRequirement(of: embedded),
+           SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
+           SecCodeCheckValidity(code, [], requirement) == errSecSuccess {
+            return .embedded
+        }
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        var path: CFURL?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String == "com.keyloom.agent",
+              SecCodeCopyPath(staticCode, [], &path) == errSecSuccess,
+              let p = (path as URL?)?.standardizedFileURL.path,
+              p.hasPrefix(app.standardizedFileURL.path + "/") else { return .unverified }
+        return .otherKeyloomAgent
     }
 }
 

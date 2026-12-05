@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status: **Phase 4** (dynamic templates) implemented; Phase 5 next after review. Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
+Status (2026-12-06): Phases 5–9 are **implemented, not runtime validated** (code compiles; 220 unit tests and 160 CLI checks pass as of 2026-12-06; the app and CLI are feature-complete, including forms, the examples gallery, sync and the update check). Phase 10, the validation campaign, is in progress (planning: docs/VALIDATION_PLAN.md); Phase 11, release, is pending. Phase 0 is tagged `phase0-validated`; Phases 1–9 have not run with permissions on a release candidate (docs/VALIDATION_BACKLOG.md). Nothing is release-ready. Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet. Live feature status: docs/IMPLEMENTATION_TRACKER.md.
 
 ---
 
@@ -14,10 +14,10 @@ Status: **Phase 4** (dynamic templates) implemented; Phase 5 next after review. 
 | F2 | When Secure Input is on (password fields, some terminals), macOS doesn't deliver keystrokes to taps. | Expansion can't work there. That's correct behaviour, so we show it in the UI instead of working around it. |
 | F3 | A listen-only tap can't swallow or delay events. An active tap can, but macOS disables it if the callback is slow. | Use listen-only (ADR-2). After a match, delete the typed shortcut with synthetic backspaces. |
 | F4 | `SMAppService.agent(plistName:)` (macOS 13+) needs the plist inside the app bundle at `Contents/Library/LaunchAgents`, and the app must be signed. | Phase 2 builds the final bundle layout: `Keyloom.app` with the agent embedded and its plist in `Contents/Library/LaunchAgents`, assembled by SwiftPM + scripts. Xcode 27.2 is installed; dev builds will use an Apple Development certificate (none created yet), so TCC grants survive rebuilds. |
-| F5 | CloudKit needs the iCloud entitlement, a container and a provisioning profile, which means a **paid Apple Developer Program membership (US$99/yr)**. Developer ID notarisation needs the same membership. | Unsigned or ad-hoc builds run locally with sync off. Sync is a signed-build-only feature. |
-| F6 | CloudKit push (`aps-environment`) belongs to an app bundle. A bare launchd executable doesn't get CloudKit pushes in a clean way. | Sync runs in the app process, not the agent (ADR-7). This also keeps the process that sees keystrokes off the network. |
-| F7 | CloudKit private DB data is encrypted at rest by Apple. Fields in `encryptedValues` are end-to-end encrypted only when the user has Advanced Data Protection on. | We don't claim app-level E2EE unless the optional Keyloom key layer (§9) is on, and we document what that layer covers. |
-| F8 | IMEs (Chinese/Japanese/Korean input) consume keyDowns. The tap sees raw Latin keys that never reach the document. | Pause matching while the input source is an IME (Phase 3, `TISCopyCurrentKeyboardInputSource`). Phase 0 doesn't handle this yet. |
+| F5 | *(Superseded in Phase 6: sync uses a user-chosen folder, §8.)* CloudKit needs the iCloud entitlement, a container and a provisioning profile, which means a **paid Apple Developer Program membership (US$99/yr)**. Developer ID notarisation needs the same membership. | Originally: sync only in signed builds. Now: folder sync works in every build, and Keyloom needs no paid service (docs/DISTRIBUTION.md). Developer ID notarisation remains optional. |
+| F6 | *(Historical, CloudKit not used.)* CloudKit push (`aps-environment`) belongs to an app bundle. A bare launchd executable doesn't get CloudKit pushes in a clean way. | Sync runs in the app process, not the agent (ADR-7). This also keeps the process that sees keystrokes off the network. |
+| F7 | *(Historical, CloudKit not used.)* CloudKit private DB data is encrypted at rest by Apple. Fields in `encryptedValues` are end-to-end encrypted only when the user has Advanced Data Protection on. | We don't claim app-level E2EE unless the optional Keyloom key layer (§9) is on, and we document what that layer covers. |
+| F8 | IMEs (Chinese/Japanese/Korean input) consume keyDowns. The tap sees raw Latin keys that never reach the document. | Matching is paused while the input source is an input method (`TISCopyCurrentKeyboardInputSource`, refreshed on `kTISNotifySelectedKeyboardInputSourceChanged`). Implemented in Phase 8; not validated (backlog P8-1). |
 | F9 | XCTest isn't available with Command Line Tools. Swift Testing is. | Tests use Swift Testing (`Scripts/test.sh` adds the framework path). We switch to XCTest only where we need `measure {}` or UI tests, which require Xcode anyway. |
 
 ## 2. Recommended architecture
@@ -30,33 +30,40 @@ Status: **Phase 4** (dynamic templates) implemented; Phase 5 next after review. 
 │  ├─ TypingBuffer (≤64 chars, RAM only)       ├─ SwiftUI 3-col  │
 │  ├─ ShortcutIndex (immutable snapshot)       ├─ search NSPanel │
 │  ├─ Template eval (cached ASTs)              ├─ input forms    │
-│  ├─ Inserter (keys / AX / clipboard)         ├─ onboarding     │
-│  ├─ SQLite read-only connection              ├─ SQLite writer  │
-│  └─ XPC listener (code-sign checked) ◄──XPC──┤ CKSyncEngine    │
-│        no network, no AppKit                 └─ menu bar*      │
+│  ├─ Inserter (CGEvent keys only)             ├─ onboarding     │
+│  ├─ SQLite (reads; counters only write)      ├─ SQLite writer  │
+│  └─ XPC listener (code-sign checked) ◄──XPC──┤ folder sync,    │
+│        no network, no AppKit                 │ update check    │
+│                                              └─ menu bar*      │
 │                                                               │
 │  keyloom CLI ──XPC──► agent (status/pause/expand)              │
 │              └─ SQLite writer for import/export                │
 └───────────────────────────────────────────────────────────────┘
         ~/Library/Application Support/Keyloom/keyloom.sqlite (WAL)
 ```
-\*menu bar placement is decided by measurement, see ADR-6.
+\*menu bar: ADR-6. The diagram shows the target; the search panel and AX/clipboard insertion are not built (§4, PHASE8.md).
 
 ### Module responsibilities
 
-| Module | Responsibility | Depends on |
-|---|---|---|
-| `KeyloomCore` | Pure logic: `ShortcutIndex`, `TypingBuffer`, chunking, models. Foundation only. | — |
-| `KeyloomTemplates` | Parser, AST, semantic validation, evaluator with injected context and limits, highlighting (docs/TEMPLATE_LANGUAGE.md). *Built in Phase 4.* | Core |
-| `KeyloomAppModel` | Non-UI app state: agent monitor + XPC client, library, editor, template preview, archive service. *Built in Phase 4.* | Core, Storage, Templates, IPC, Service |
-| `KeyloomStorage` | SQLite (system `libsqlite3`), migrations, DAOs, change journal. | Core |
-| `KeyloomKeyboard` | Event tap lifecycle, key → buffer pipeline, secure-input/IME guards. | Core, CoreGraphics, Carbon.HIToolbox |
-| `KeyloomExpansion` | Insertion strategies, clipboard save/restore, focus validation. | Core, ApplicationServices |
-| `KeyloomIPC` | `NSXPCConnection` protocol + peer code-signing checks. | Core |
-| `KeyloomSync` | `SyncProvider` protocol, CloudKit (`CKSyncEngine`) provider. | Storage |
-| `KeyloomSecurity` | Keychain wrapper, CryptoKit AES-GCM envelope, key versioning. | Core |
+As built (`Package.swift`). Zero third-party dependencies.
 
-Modules get split out of `KeyloomCore` only when a second target needs them. Phase 0 has just Core and the agent.
+| Module | Responsibility | Depends on | Linked by the agent |
+|---|---|---|---|
+| `KeyloomCore` | Pure logic: `ShortcutIndex`, `TypingBuffer`, `KeystrokeEngine`, `InsertionContext`, `AppExclusions`, `PendingForm`, snippet model and rules, instance lock, start history. Foundation only. | — | yes |
+| `KeyloomTemplates` | Template language: parser, compiler/validation, evaluator with injected context and limits, form fields, conditionals, Decimal calculations, `each`, bundled workflow examples (docs/TEMPLATE_LANGUAGE.md, docs/WORKFLOWS.md). | Core | yes |
+| `KeyloomStorage` | SQLite (system `libsqlite3`), schema migrations (v3), snippets, folders, variables, counters, exclusions, backup/restore, selective export, sync journal and conflict rules, `OwnerOnlyFile`. | Core, Templates | yes |
+| `KeyloomIPC` | `NSXPCConnection` protocols (v1 commands, v2 interactive forms) and code-signing helpers. Foundation + Security. | — | yes |
+| `KeyloomSync` | Encrypted folder sync: `SyncEngine`, `FolderTransport` (vnode watchers), AES-GCM bundles, HKDF key epochs, recovery code, `SyncKeyStore` (Keychain) (docs/SYNC.md). | Core, Storage | **no** |
+| `KeyloomMigration` | Import adapters: Keyloom JSON, CSV/TSV, Espanso YAML subset, macOS Text Replacements plist; Text Blaze refuses (docs/MIGRATION.md). Parsing only, nothing executed. | Core, Templates | **no** |
+| `KeyloomUpdate` | Signed update manifests: Ed25519 verification, artifact hash/size checks, SemVer comparison. No networking. | — | **no** |
+| `KeyloomService` | `SMAppService` and launchd control for the app and CLI. | ServiceManagement | **no** |
+| `KeyloomAppModel` | Non-UI app state: agent monitor + XPC client, library, editor, template preview, form sessions, import/export/backup services, exclusions, update checker. Unit-tested. | Core, Storage, Templates, IPC, Service, Sync, Migration, Update | **no** |
+| `KeyloomApp` | SwiftUI views and AppKit glue only (main window, menu bar, settings, onboarding, form window). | AppModel and the above | **no** |
+| `KeyloomAgent` | The background agent: event tap, matching, insertion, template and form expansion, context guards. No AppKit, SwiftUI, ServiceManagement or networking. | Core, Templates, Storage, IPC | — |
+| `keyloom` (CLI) | Snippet, folder, variable, counter, exclusion, import/export, backup/restore and agent commands. | Core, Storage, Service, Templates, Migration, Sync | **no** |
+| `KeyloomBench` | Black-box benchmark harness (not shipped). | — | — |
+
+The planned `KeyloomKeyboard`, `KeyloomExpansion` and `KeyloomSecurity` modules were never split out: the code lives in the agent and Core, and the sync crypto lives in `KeyloomSync`.
 
 ## 3. Architectural decision records
 
@@ -84,25 +91,37 @@ It keeps the project at zero third-party dependencies. `KeyloomStorage/SnippetSt
 Option A (an `NSStatusItem` in the agent) was rejected without measuring: it would pull AppKit into the process that sees keystrokes and break the GUI/agent separation. Chosen: a variant of C. Keyloom.app shows a `MenuBarExtra` and, by default, stays as a menu-bar-only app (no Dock icon) after its window closes. "Open Keyloom at login" (`SMAppService.mainApp`, off by default) puts it in the menu bar at login. With the app closed, there's no menu bar item and expansion keeps working; `keyloom agent status` remains the CLI fallback. The app's footprint is measured in Phase 10, not assumed.
 
 **ADR-7: Sync only in the app process, never in the agent.**
-The agent has no network code and, in signed builds, no network entitlement. That's a strong privacy property: the only process that sees keystrokes can't send them anywhere. *Cost:* remote changes arrive when the app next runs. Pushes from CloudKit can relaunch the app headlessly (*verify* in Phase 6). If that doesn't work, a sync helper is a separate small process, still not the agent.
+The agent has no network code and doesn't link `KeyloomSync`. That's a strong privacy property: the only process that sees keystrokes can't send them anywhere. *Cost:* remote changes arrive only while the app runs (folder watchers, sync at launch, Sync Now). *Phase 6 update:* the CloudKit plan was replaced by encrypted folder sync (§8, ADR-13), so there are no pushes and no paid entitlement.
 
 **ADR-8: Interactive forms and the search panel live in the app, launched on demand.**
 They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold start is under 1 s (budget), and after that the app quits or idles out. Risk: the global hotkey (⌘⇧Space) needs to be registered by a resident process. Plan: Carbon `RegisterEventHotKey` in the agent (*verify* it fires without an `NSApplication` run loop). If it doesn't, the hotkey stays a listen-tap chord that the agent detects; the key still reaches the front app, so the default should be a chord that apps ignore.
 
 **ADR-9: Swift Testing instead of XCTest for unit tests** (see F9).
 
+**ADR-9b: Two launchd jobs: the agent on demand, login start optional.** *(Phase 4.)* `com.keyloom.agent` has `RunAtLoad false`, the XPC Mach service and crash-only KeepAlive. It is registered once, so manual start, stop, pause and XPC work whether or not the user wants login start. `com.keyloom.agent.login` runs the bundled CLI once at login to `kickstart` the agent, and is registered only while "start at login" is on. Both use documented plist keys only (`EnvironmentVariables` markers instead of the undocumented `XPC_SERVICE_NAME`).
+
+**ADR-10: Templates are an explicit per-snippet mode, compiled once, evaluated off the tap.** *(Phase 4.)* Plain snippets never touch the engine. Storage rejects invalid templates on write, and the agent compiles them at reload. A template match evaluates on a background queue and types only a complete result, only if no input happened meanwhile. The agent's single write path is counter reservation, inside a transaction that commits only on success. Details: docs/PHASE4.md, docs/TEMPLATE_LANGUAGE.md.
+
+**ADR-11: Interactive forms over IPC v2, hosted by the app.** *(Phase 5.)* The agent never shows UI. On a match of a template with fields it keeps the shortcut typed, stores **one** pending `FormRequest` (a newer match replaces it; expiry 120 s; payload ≤ 256 KB), posts `com.keyloom.agent.form` and always calls `LSOpenCFURLRef` on the enclosing Keyloom.app (LaunchServices launches or activates it; no AppKit in the agent). The app fetches the request with `pendingForm`, shows a native form and calls `submitForm` or `cancelForm` over the same code-signature-checked XPC connection. On submit the agent claims the request (duplicates and late replies get `unknownRequest`), validates the values (invalid → the request reopens), evaluates with any counter transaction open, then waits for focus to return to the original app with one-shot checks at 0, 0.05, 0.15, 0.3, 0.6, 1.0 and 1.5 s (no repeating timer). It verifies the context with `formGeneration`, a counter bumped only by input aimed at the original app (or at an unknown target) and by context resets, so typing into the form doesn't count. If verification fails it replies `contextLost` with the expanded text and the app offers an explicit **Copy** button; the agent never writes the clipboard. The app's submit timeout is 5 s (`AgentIPC.formSubmitTimeout`). *Rejected:* forms in the agent (AppKit in the keystroke process), queues of several pending forms (focus ambiguity). *Open question, top validation priority (P5-1):* whether keystrokes and clicks carry a target pid at the session tap; if not, this design always ends in `contextLost`. Requests live in memory only, so an agent restart answers `unknownRequest`.
+
+**ADR-12: Counters commit before the text is posted.** *(Phase 5, accepted by the lead.)* Order: evaluate (counter reserved inside an open `BEGIN IMMEDIATE` transaction) → check context → commit → check again → post. Every number that can reach the screen is durable first, so **duplicates are impossible**, even if the agent is killed mid-expansion. The cost is **gaps**: a failed second check, a failed commit or an app that ignores the posted events consumes a number. A failed first check rolls back. Templates without counters skip the commit hop.
+
+**ADR-13: Sync conflicts decided by `baseRevision`, in storage.** *(Phase 6.)* Each synced record carries the sender's last-synced revision (`baseRevision`). The receiver applies a remote edit only when its author had seen the receiver's current revision; anything else on a record changed on both sides becomes a stored conflict, and the local copy stays. A higher revision count never wins silently. This replaced a revision-only comparison that could drop a concurrent edit (data-loss defect, fixed before release; unit and two-store integration tests). Pull runs before push. Rules: docs/SYNC.md "Conflict rules".
+
+**ADR-14: Hardened runtime for every build, ad-hoc included.** *(Phase 9, security finding S-01.)* Without it, dyld would honour `DYLD_INSERT_LIBRARIES` in the agent that holds Input Monitoring and PostEvent. All bundle scripts sign with `--options runtime` (plus `--timestamp` for Developer ID) and `bundle-app.sh` refuses to finish if the flag is missing. No DYLD or library-validation exceptions. Cost: the CDHash changed, so grants are given **once** more at validation (docs/PERMISSIONS.md).
+
+**ADR-15: Manual, signed updates.** *(Phase 9.)* No background checks, no auto-install, no network in the agent. Only on **Check for Updates** does the app fetch `manifest.json` and its detached Ed25519 signature, verify the signature over the exact bytes before decoding (`KeyloomUpdate`), require HTTPS, compare SemVer and the minimum macOS, download on confirmation, verify size and SHA-256, and reveal the ZIP in Finder. The user replaces the app. While `Packaging/update-public-key.txt` holds `PLACEHOLDER` the app treats updates as unverifiable and only offers the releases page. Details: docs/DISTRIBUTION.md.
+
+**ADR-16: Context resets are event-driven.** *(Phase 8.)* The typing buffer resets on system sleep and wake (IOKit `IORegisterForSystemPower`, never delaying sleep), on screen lock and unlock (distributed notifications `com.apple.screenIsLocked` / `com.apple.screenIsUnlocked`, **undocumented** names; if they stop being posted the next key or click resets), and on input-source changes. All arrive on the main run loop; there is no polling and no timer. Any process can post the distributed notifications, which costs at most a buffer reset.
+
 ## 4. Data flow (one expansion)
 
 1. HID → WindowServer → session tap → `handleKeyDown` (main run loop, no I/O, no allocation besides `Character` appends).
-2. Skip it if it's our own event (`eventSourceUserData` marker), Secure Input is on, a Cmd/Ctrl chord is held, or it's a dead key or control character. Caret-moving keys and mouse clicks reset the buffer.
+2. Skip it if it's our own event (`eventSourceUserData` marker), an input method is active, the target app is excluded, Secure Input is on, a Cmd/Ctrl chord is held, or it's a dead key or control character. Caret-moving keys and mouse clicks reset the buffer.
 3. `ShortcutIndex.match(buffer)`. On a hit, reset the buffer and `DispatchQueue.main.async` the expansion.
-4. *(Phase 2+)* Load the body by ID, evaluate the cached AST. If the snippet has form fields, ask the app over XPC and wait.
-5. *(Phase 3+)* Check the focused app's PID hasn't changed since the match. Pick a strategy: keys for ≤ 200 chars of plain text, clipboard for long or rich text, AX `kAXSelectedTextAttribute` where it's reliable.
-6. Post backspaces × `shortcut.count` (counted in grapheme clusters), then the text in ≤ 20-UTF-16-unit chunks. Everything we post carries the marker.
-
-**ADR-9: Two launchd jobs: the agent on demand, login start optional.** *(Phase 4.)* `com.keyloom.agent` has `RunAtLoad false`, the XPC Mach service and crash-only KeepAlive. It is registered once, so manual start, stop, pause and XPC work whether or not the user wants login start. `com.keyloom.agent.login` runs the bundled CLI once at login to `kickstart` the agent, and is registered only while "start at login" is on. Both use documented plist keys only (`EnvironmentVariables` markers instead of the undocumented `XPC_SERVICE_NAME`).
-
-**ADR-10: Templates are an explicit per-snippet mode, compiled once, evaluated off the tap.** *(Phase 4.)* Plain snippets never touch the engine. Storage rejects invalid templates on write, and the agent compiles them at reload. A template match evaluates on a background queue and types only a complete result, only if no input happened meanwhile. The agent's single write path is counter reservation, inside a transaction that commits only on success. Details: docs/PHASE4.md, docs/TEMPLATE_LANGUAGE.md.
+4. Plain snippet: on the next main-loop turn, insert only if no key, click or context reset arrived and Secure Input and pause are off. Template: evaluate on a background queue, then check the insertion context (typing generation, front window owner) before and after any counter commit (ADR-10, ADR-12). Template with form fields: hand off to the app (ADR-11).
+5. Insertion uses one strategy as built: synthetic CGEvent keystrokes (`InsertionStrategy` / `CGEventInsertion`). AX and clipboard strategies are deliberately not implemented yet (docs/PHASE8.md).
+6. Post backspaces × `shortcut.count` (counted in grapheme clusters), then the text in ≤ 20-UTF-16-unit chunks, then ← presses for `{cursor}`. Everything we post carries the marker.
 
 ## 5. Process lifecycle
 
@@ -114,14 +133,16 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | Second instance | `flock` on `~/Library/Application Support/Keyloom/agent.lock` fails → exit 0 (not restarted). |
 | Permission missing | No Input Monitoring: exit 77, **not restarted** (KeepAlive restarts crashes only), so no restart loop. Opening Keyloom.app or `keyloom agent start` starts it after the grant. No PostEvent: **degraded mode**: keep matching, skip insertion, re-check PostEvent on each match. `--diagnose` reports both without prompting. |
 | Tap disabled by system | Re-enable inside the callback, reset the buffer. |
-| Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event (*verify*, backlog P0-5). |
+| Sleep / wake, screen lock | Event-driven buffer reset (ADR-16): IOKit system-power messages (will sleep, has powered on) and the screen-lock distributed notifications (undocumented names). Sleep is never delayed. Fast user switching relies on the tap and the next key/click (*verify*, backlog P0-5, P8-2, P8-3). |
+| Input source changes | `kTISNotifySelectedKeyboardInputSourceChanged` re-checks whether an input method is active; matching pauses while it is (P8-1). |
+| Form pending | One request in memory, expires after 120 s; lost on agent restart (ADR-11). |
 | Snippets edited | Darwin notification → `lstat` (skip if unchanged) → rebuild the index and compile templates off the main thread → swap index + templates (typed characters kept). |
 | Login | Only if the user turned on login start: the login job runs `keyloom` once, which kickstarts the agent job. Otherwise the agent starts on demand (Start in the app or CLI). |
 | Paused | Persisted (`agent-paused`); a restarted agent stays paused. |
 | Crash | launchd restarts it after a crash signal, throttled to one start per 10 s. No state to recover. After 5 launchd starts within 120 s the agent exits 0 and stays stopped (crash-loop guard) until the user starts it. |
 | Stop (`keyloom agent stop`, logout, launchd) | SIGTERM → dispatch signal source → tap off, exit 0. Not restarted until login / start. |
 | Disable at login | `SMAppService.unregister()` from Keyloom.app or the bundled CLI. |
-| Uninstall | *(Phase 9)* App: "Remove Keyloom completely" → unregister + delete Application Support + Keychain items. Documented manual steps for drag-to-trash. |
+| Uninstall | `keyloom agent uninstall` removes the jobs; Settings → Privacy → Delete All Local Data removes the support folder after stopping the agent; the sync Keychain item is removed by hand. Steps: docs/INSTALL.md. |
 
 ## 6. Permissions & entitlements
 
@@ -129,15 +150,17 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 |---|---|---|
 | Input Monitoring (TCC ListenEvent) | agent | `CGRequestListenEventAccess()` |
 | Accessibility (TCC PostEvent / AX) | agent | `CGRequestPostEventAccess()`, `AXIsProcessTrustedWithOptions` |
-| Hardened Runtime | all | required for notarisation |
+| Hardened Runtime | all | Every build, ad-hoc included (ADR-14, S-01) |
+| Window list (owner pid, layer) | agent | `CGWindowListCopyWindowInfo` reads owner and layer only; no Screen Recording expected (*verify*, P8-6) |
 | App Sandbox | app: yes (*verify* SMAppService + sandbox). Agent: **attempt** sandbox with no network (*verify* that event taps and posting work sandboxed; Apple allows listen taps in sandbox since 10.15). |
-| `com.apple.developer.icloud-container-identifiers`, `icloud-services=CloudKit`, `aps-environment` | app | needs the paid program + provisioning profile |
-| `keychain-access-groups` | app, agent, CLI | shared group so all three read the sync key |
+| Keychain (sync keyring) | app (sync), CLI if sync commands land | default login keychain, no access group (needs a signed build); the agent never reads it |
 | Developer ID signing + notarisation | distribution | Paid program, **not used for now**: free identities (Apple Development, project self-signed, ad-hoc) per docs/DISTRIBUTION.md. Developer ID later needs no architectural change. |
 
 ## 7. Database schema
 
-**As built (v1):** see `docs/PHASE1.md`. It has a single `snippets` table with a text `folder` column, UUID ids, revision, device id and tombstones, plus a `meta` table. The fuller schema below is the target for later phases (nested folders, tags, versions, sync tables), and migrations will move v1 toward it.
+**As built (v3, Phases 4–7):** v2 added the `folders` table, counters and variables (docs/PHASE4.md); v3 added `excluded_apps`, `variables.synced`/`sensitive`, `sync_log`, `sync_peers`, `sync_conflicts` and the device name (docs/PHASE6.md, docs/PHASE7.md). The rollback journal is still used, not WAL. The schema below is the original target and is kept for reference only; tags, versions and usage stats are not built.
+
+**v1:** see `docs/PHASE1.md`. It has a single `snippets` table with a text `folder` column, UUID ids, revision, device id and tombstones, plus a `meta` table. The fuller schema below is the target for later phases (nested folders, tags, versions, sync tables), and migrations will move v1 toward it.
 
 
 ```sql
@@ -189,36 +212,40 @@ CREATE TABLE usage_stats (snippet_id TEXT NOT NULL REFERENCES snippets(id) ON DE
 ```
 Triggers keep `snippets_fts` up to date and append to `sync_outbox` when sync is enabled. Usage counts accumulate in agent RAM and get sent to the app over XPC (the agent is read-only), at most once every 10 minutes and only while the app is running. Otherwise they're dropped. Usage stats are off by default.
 
-## 8. CloudKit sync strategy
+## 8. Sync strategy (as built: encrypted folder sync)
 
-- `CKSyncEngine` (macOS 14+) on a custom zone `Keyloom` in the private database, with one record type per synced entity. `CKSyncEngine` handles push subscriptions, batching, retries, account changes and change tokens. Its serialised state goes in `sync_state`.
-- **Outbox:** local writes enqueue `(entity, id, op)` in the same transaction as the write. The engine's `nextRecordZoneChangeBatch` reads the outbox.
-- **Conflicts:** last-writer-wins on `(revision, modified_at, origin_device)` *for metadata*. For `body`: if both sides changed since the common revision, keep the server copy and save the local copy as a `snippet_versions` row flagged `conflict`, and show it in the UI. Nothing gets lost silently.
-- **Deletes:** tombstones are kept for 90 days, then compacted.
-- **Energy:** no polling. We rely on pushes plus a fetch at app launch, and "Sync Now". Low Power Mode or constrained networks defer sends that aren't user-initiated.
-- **`SyncProvider` protocol:** `start()`, `stop()`, `syncNow()`, `status`, `onRemoteChanges`. v1 ships CloudKit only.
-- **No CloudKit** (unsigned build, no account, restricted): the provider reports `unavailable`, and everything works locally.
+Implemented in Phase 6; not runtime validated. Full specification: [docs/SYNC.md](docs/SYNC.md).
+
+- **Transport:** a folder the user chooses, moved between Macs by any file-sync tool (iCloud Drive, Syncthing, Dropbox, a network share). Each device writes only its own subfolder (`keyloom-sync/v1/devices/<id>/`), with temp file + `rename(2)`. No server, no account, no network code in Keyloom, no paid Apple service.
+- **Change detection:** vnode `DispatchSource` watchers in the app, plus sync at launch and Sync Now. No polling.
+- **Encryption:** AES-GCM-256 bundles and manifests with an authenticated header; keys from HKDF over a random 256-bit secret, per purpose and epoch; the secret travels as a 64-character recovery code typed on each Mac; the keyring lives in the Keychain (not synchronised). Rotation on device removal.
+- **Ordering and integrity:** per-device sequence numbers, replay, gap, rollback and misplaced-file detection; bounded work per run.
+- **Conflicts:** `baseRevision` rules in storage (ADR-13); conflicts are kept for the user (keep mine / keep theirs / keep both).
+- **What is synced:** snippets, folders, variables marked synced (never sensitive ones). Counters are device-local and never synced.
+- **Sync encryption is not database encryption.** The local SQLite database is not encrypted at rest.
+- **Status:** engine, crypto and transport implemented and unit-tested; sync UI (Settings → Sync) and `keyloom sync` CLI implemented, sharing `sync.json`; sync runs only while the app is open. Not runtime validated.
+
+*CloudKit:* the original `CKSyncEngine` plan (needs the paid program, §1 F5) is not implemented. It remains only a possible future **optional** transport adapter; nothing depends on it.
 
 ## 9. Security threat model
 
-| Asset | Threat | Mitigation |
-|---|---|---|
-| Keystrokes | Persisted or exfiltrated by Keyloom | Ring buffer ≤ 64 chars in RAM. Never logged or persisted. The agent has no network code (ADR-7). Logs use OSLog `.private`; we log events, never content. |
-| Keystrokes | Another local process asks the agent for its buffer | No IPC method exposes the buffer. XPC peers must match our code-signing requirement. |
-| Snippets | Read by malware running as the user | Same-user malware can read any user file. Out of scope, documented. Optional AES-GCM for bodies marked sensitive, with the key in Keychain. |
-| Snippet database (Phase 1) | Read by other users or apps; deleted content lingering | File 0600 in a 0700 directory, `SQLITE_OPEN_NOFOLLOW`, `secure_delete`; deletes erase name and content from the tombstone. **Not encrypted at rest**: only FileVault and permissions protect it. |
-| Exports (Phase 1) | Clear-text copy left readable | `keyloom export FILE` writes 0600. stdout is the user's responsibility. |
-| Change notification (Phase 1) | Spoofed or stormed by a local process | Carries no data; it only triggers a reload from the trusted file. Reloads are coalesced (one running, one pending). |
-| Imports (Phase 1) | Oversized or malicious archive | ≤ 50 MB, ≤ 100k snippets, every field validated, all-or-nothing transaction. Content is stored as text and never evaluated. |
-| Synced data | Read by the cloud provider | Apple encryption by default. Optional Keyloom key layer: AES-GCM-256, random 96-bit nonce per field, key ID versioned; the key lives in iCloud Keychain (synchronisable). This is **E2EE only to the extent iCloud Keychain is E2EE**. We state that, and rotation re-encrypts. |
-| Agent | Tricked into expanding into the wrong window | Focus PID is checked before insertion (Phase 3). If it changed, abort. |
-| Imports | Embedded commands / malicious templates | The template language has no exec, no file or network access. Depth ≤ 8, output ≤ 1 MB, `calc` is a bounded arithmetic parser. Imports are validated before commit. |
-| Clipboard | Leaks or clobbering | Restore only if `changeCount` is unchanged since our write. Never written to disk. |
-| Binary | Swapped to inherit TCC grants | Hardened runtime, signed. TCC binds grants to the code signature. |
+The maintained threat model is [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) (assets, trust boundaries, threats, invariants, what Keyloom can't protect against). Source-level findings and their status: [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md). Reporting: [SECURITY.md](SECURITY.md).
+
+The invariants that shape the architecture:
+- The agent links no networking code, never opens a socket, and doesn't link Sync, Update or Migration.
+- Keystrokes and the typing buffer (at most 66 characters) stay in agent RAM: never logged, written or sent over IPC.
+- Every XPC method is authenticated by code signature; Darwin notifications carry no trusted data.
+- Templates have no code evaluation, shell, filesystem or network access.
+- Imported, restored, migrated and synced content is validated before it is stored, all or nothing.
+- Nothing is typed unless the insertion context still matches.
+- All bundles run with hardened runtime (ADR-14).
+
+The database is **not encrypted at rest**; FileVault and owner-only permissions protect it. Same-user malware is out of scope.
 
 ## 10. Energy strategy
 
-- The agent wakes **only** on keyDown or a mouse click (tap mask), on XPC, or on Darwin notifications. No timers, polling or file watching.
+- The agent wakes **only** on keyDown or a mouse click (tap mask), on XPC, on Darwin notifications, and on the context events of ADR-16 (sleep/wake, screen lock, input-source change). No timers, polling or file watching. The only scheduled work is the bounded series of one-shot focus checks after a form submit (ADR-11).
+- Sync watchers and update checks run in the app, never in the agent.
 - Logging defaults to `.debug`, which the system doesn't persist, so it costs nothing unless enabled.
 - Index rebuilds and DB reads use `.utility` QoS. The tap stays on the main run loop at the default priority, and we don't raise it.
 - The app quits when its last window closes (unless the menu bar setting says otherwise). The search panel is created on demand and released on dismiss.
@@ -237,7 +264,7 @@ Triggers keep `snippets_fts` up to date and append to `sync_outbox` when sync is
 | Disk writes | `fs_usage -w -f filesys <pid>` | Should be zero while idle |
 | Network | `nettop -p <pid>` | Should be zero for the agent, always |
 
-Idle runs take ≥ 30 min, with no typing, on battery and on AC, with the app closed. Raw files go to `Benchmarks/results/`. Numbers in PERFORMANCE.md come only from those files.
+Idle runs take ≥ 30 min, with no typing, on battery and on AC, with the app closed. Raw files go to `Benchmarks/results/`. Published numbers (docs/BENCHMARKS.md) come only from those files.
 
 ## 12. Roadmap and acceptance criteria
 
@@ -250,13 +277,13 @@ Feature-first since 2026-12-05: each phase ships working code with unit and regr
 | **2** ✅ impl. | Agent lifecycle: `Keyloom.app` bundle with the agent embedded as an `SMAppService` LaunchAgent, enable/disable at login, single instance, graceful shutdown (SIGTERM → clean exit), crash recovery (launchd `KeepAlive` with throttling, no state to lose), `keyloom agent` status/start/stop | Builds and unit tests pass; register/unregister code paths in place | Login-start, kill -9 restart, throttle, grants survive rebuild |
 | **3** ✅ impl. | Native SwiftUI app: menu bar (ADR-6), snippet management (list/detail/editor, folders), search panel, settings, permission onboarding; authenticated XPC app ↔ agent | Feature-complete UI over the existing store | GUI cold start, footprint, accessibility audit |
 | **4** ✅ impl. | Dynamic templates (parser, AST, validation, evaluation, counters, variables, clipboard, cursor, nested snippets), template editor; plus Phase 3 follow-ups: persistent folders (schema v2), two-job lifecycle, persisted pause, testable app models | Done; docs/PHASE4.md | Backlog P3-11…16, P4-* |
-| 5 | Advanced forms (app-hosted), conditional logic, reusable snippet workflows | Forms round-trip through XPC; logic tested | Form latency, multi-app behaviour |
-| 6 | Optional, secure cross-device sync (CloudKit `CKSyncEngine` provider, outbox, conflicts, optional AES-GCM key layer); everything works offline | Provider behind `SyncProvider`; offline unaffected; needs the paid program to run for real | Two-Mac offline/merge test, `nettop` with sync off |
-| 7 | Import/export/migration (CSV, Espanso YAML, TextExpander-style formats, backups), integrations | Round-trip tests; malformed input rolls back | Large real-world imports |
-| 8 | Security, privacy and compatibility: insertion strategies (keys/AX/clipboard), focus validation, clipboard safety, IME guard, Secure Input UX, per-app rules | Strategies and guards implemented with tests | Compatibility matrix, IME/Secure Input, security audit |
-| 9 | Packaging: Universal binary, stable Developer ID signing, hardened runtime, notarisation prep, DMG, uninstall | Reproducible signed build script | Clean-machine install/uninstall |
-| 10 | Comprehensive validation, benchmarking, bug fixing, optimisation | Every backlog row Done; budgets met; release blockers fixed | – |
-| 11 | Public v1.0.0 release | Phase 10 signed off by the maintainer | – |
+| **5** impl. | Interactive forms (app-hosted, IPC v2), field grammar, conditionals, Decimal calculations, bounded `each`, workflow examples; Phase 4 safety follow-ups; CLI for folders, variables, counters, template check | Implemented, not runtime validated; form window, Try Form and examples gallery in the app (docs/PHASE5.md) | Backlog P5-* |
+| **6** impl. | Optional encrypted folder sync (AES-GCM, HKDF epochs, recovery code, folder transport, `baseRevision` conflicts) | Implemented, not runtime validated; sync UI and CLI included (docs/PHASE6.md) | Backlog P6-* |
+| **7** impl. | Import/export/migration: archive v2, CSV/TSV, Espanso, macOS Text Replacements, backups and restore; Text Blaze blocked | Implemented, not runtime validated (docs/PHASE7.md) | Backlog P7-* |
+| **8** impl. | Security, privacy and context safety: threat model and review, IME guard, sleep/wake/lock resets, app exclusions, insertion strategy abstraction (CGEvent only) | Implemented, not runtime validated (docs/PHASE8.md) | Backlog P8-* |
+| **9** impl. | Packaging: icons, ZIP/DMG, checksums, hardened runtime, signed update manifests, Homebrew template; free signing identities (Developer ID optional later) | Implemented, run once on a snapshot; not validated (docs/PHASE9.md) | Backlog P9-* |
+| **10** in progress | Comprehensive validation, benchmarking, bug fixing, optimisation | Every backlog row Done or accepted; budgets met; release blockers fixed (docs/PHASE10.md, docs/VALIDATION_PLAN.md) | – |
+| **11** pending | Public v1.0.0 release | Release checklist passed and the maintainer approves (docs/PHASE11.md, docs/RELEASE_CHECKLIST.md) | – |
 
 Budgets that hold throughout (checked in Phase 10, never relaxed to ship): agent idle CPU < 0.1 % with 0 idle wakeups, agent footprint < 10 MiB at 1k snippets, expansion p95 < 20 ms, no polling, no network in the agent, no persisted keystrokes.
 
@@ -269,5 +296,7 @@ Budgets that hold throughout (checked in Phase 10, never relaxed to ship): agent
 | IME users get false expansions | Medium | Input-source guard (F8). |
 | Multiline bodies: `\n` via key events submits forms in chat apps | High | Bodies with newlines use the clipboard or AX strategy by default. |
 | Carbon hotkey in a non-AppKit agent | Medium | ADR-8 fallback. |
-| CloudKit push can't reach a closed app | Medium | ADR-7 accepts the delay. A sync helper is the fallback. |
+| Sync changes arrive only while the app runs | Medium | ADR-7 accepts the delay; sync at launch and Sync Now. |
+| File-sync providers deliver late, out of order or as conflict copies | Medium | Strict file names, gap detection and retry (docs/SYNC.md); not validated with real providers (P6-2, P6-3). |
+| Session-tap events lack a target pid, breaking form focus checks | Unknown | Top validation priority P5-1; fall back to explicit copy. |
 | Shortcut flash before deletion (listen-only) | Low/cosmetic | Measure. ADR-2 revisit criterion. |

@@ -66,6 +66,10 @@ public struct ShortcutIndex: Sendable {
 
     public var count: Int { immediate.count + delimited.count }
 
+    /// The current body of `shortcut`, nil if it isn't in the index. Lets a pending template result check that a reload
+    /// didn't edit or remove the snippet it was evaluated from.
+    public func body(for shortcut: String) -> String? { (immediate[shortcut] ?? delimited[shortcut])?.text }
+
     /// Buffer capacity that can hold the longest shortcut, its delimiter and the boundary character before it.
     public var bufferCapacity: Int { longestShortcut + 2 }
 

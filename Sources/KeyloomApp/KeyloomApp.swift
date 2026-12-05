@@ -34,8 +34,7 @@ struct KeyloomApp: App {
             MenuBarContent()
                 .environment(model)
         } label: {
-            Image(systemName: model.agent.menuBarSymbol)
-                .accessibilityLabel("Keyloom: \(model.agent.summary)")
+            MenuBarIcon(agent: model.agent)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -73,6 +72,10 @@ struct KeyloomCommands: Commands {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(snippet?.delete == nil)
         }
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
+                .disabled(model.updates.state != .idle)
+        }
         CommandGroup(after: .textEditing) {
             Button("Find Snippets") {
                 if let snippet { snippet.find() } else { model.pendingAction = .search; openWindow(id: WindowID.main) }
@@ -92,7 +95,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
+    @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Interactive forms: shown when the agent posts its notification, and once now (it may have launched us for one).
+        let forms = AppModel.shared.forms
+        forms.onPresent = { FormPanelController.shared.present($0) }
+        Task { await forms.checkPending() }
+        AppModel.shared.sync.activate() // watches the sync folder only while the app runs
         if launchedAsLoginItem {
             DispatchQueue.main.async {
                 for window in NSApp.windows where window.identifier?.rawValue.hasPrefix(WindowID.main) == true { window.close() }
@@ -115,5 +124,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway")
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+}
+
+/// The bundled template icon while expansion is active; an SF Symbol shows paused / not running (and is the fallback
+/// when the icon isn't bundled, e.g. `swift run`).
+struct MenuBarIcon: View {
+    let agent: AgentMonitor
+
+    var body: some View {
+        Group {
+            if agent.isRunning, !agent.isPaused, let icon = NSImage(named: "MenuBarIconTemplate") {
+                Image(nsImage: icon)
+            } else {
+                Image(systemName: agent.menuBarSymbol)
+            }
+        }
+        .accessibilityLabel("Keyloom: \(agent.summary)")
     }
 }

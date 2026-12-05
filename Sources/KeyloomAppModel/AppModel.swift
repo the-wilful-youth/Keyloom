@@ -1,5 +1,6 @@
 import Foundation
 import KeyloomCore
+import KeyloomService
 import ServiceManagement
 
 /// App-wide state that outlives windows: settings, agent status, and actions handed from the menu bar or menu
@@ -18,9 +19,40 @@ public final class AppModel {
     /// An unsaved draft kept in memory when the main window closes, restored when it reopens. Never written to disk.
     public var stashedDraft: EditorModel?
 
-    public init(settings: AppSettings? = nil, agent: AgentMonitor? = nil) {
+    /// Interactive forms requested by the agent (IPC v2).
+    public let forms: FormCoordinator
+    /// "Check for Updates…" (menu and Settings → About share one state). Network only on click.
+    public let updates = UpdateChecker()
+
+    /// Optional end-to-end encrypted folder sync, run by the app only while it is running.
+    public let sync: SyncCoordinator
+
+    public init(settings: AppSettings? = nil, agent: AgentMonitor? = nil, observeForms: Bool = true, sync: SyncCoordinator? = nil) {
         self.settings = settings ?? AppSettings()
-        self.agent = agent ?? AgentMonitor()
+        let agent = agent ?? AgentMonitor()
+        self.agent = agent
+        let forms = FormCoordinator(transport: { [weak agent] in agent?.formTransport }, observe: observeForms)
+        self.forms = forms
+        self.sync = sync ?? SyncCoordinator()
+        agent.onBecameRunning = { [weak forms] in Task { await forms?.checkPending() } }
+    }
+
+    /// "Delete All Local Data" after the user confirmed: stops sync (optionally forgetting its key), unregisters the
+    /// login items (optional) or just stops the agent, then removes the support folder. Returns problems, if any.
+    public func deleteAllLocalData(removeSyncKey: Bool, removeLoginItems: Bool, directory: URL = LocalData.supportDirectory) -> [String] {
+        var problems: [String] = []
+        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(error)") }
+        if removeLoginItems, AgentService.isInsideAppBundle {
+            do { try AgentService.uninstall() } catch { problems.append("Login items: \(error.localizedDescription)") } // launchd stops the agent
+            settings.refreshOpenAtLogin()
+            if settings.openAtLogin {
+                do { try settings.setOpenAtLogin(false) } catch { problems.append("Open at login: \(error.localizedDescription)") }
+            }
+            agent.refreshRegistration()
+        }
+        if agent.isRunning { agent.stop() }
+        do { try LocalData.erase(directory: directory) } catch { problems.append(String(describing: error)) }
+        return problems
     }
 }
 

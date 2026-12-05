@@ -1,0 +1,10 @@
+# Keyloom update-manifest public key (Ed25519, base64 of the raw 32-byte key).
+# The first non-comment line is the key. While it reads PLACEHOLDER, UpdateVerifier(publicKeyFile:) throws
+# .noPublicKey and the app must treat updates as unverifiable: offer only "Open Releases Page", never download.
+#
+# Maintainer, to activate signed updates:
+#   swift Scripts/release-sign-manifest.swift --generate-key ~/keyloom-release-key   (outside the repo)
+#   then replace PLACEHOLDER below with the contents of ~/keyloom-release-key/update-public-key.b64
+# The private key (update-private-key.b64, mode 0600) must never be committed. Back it up offline: losing it
+# means shipping a new public key in a release users must install by hand.
+PLACEHOLDER

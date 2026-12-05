@@ -1,8 +1,10 @@
 // keyloom — short-lived snippet management CLI. Opens the database, runs one command, notifies the agent, exits.
 import Foundation
 import KeyloomCore
+import KeyloomMigration
 import KeyloomService
 import KeyloomStorage
+import KeyloomTemplates
 import notify
 
 let version = "0.2.0"
@@ -30,8 +32,38 @@ COMMANDS
   delete <ref>                      Delete (the content is erased; not undoable)
   enable <ref>… | disable <ref>…
   search <text>                     Case-insensitive search in all text fields
-  import <file.json> [--dry-run]    All-or-nothing import (see docs/PHASE1.md for the format)
-  export [file.json]                Export all snippets (stdout if no file)
+  move <ref> <folder> | move <ref> --unfiled
+  folder list | add NAME | rename NAME NEW | delete NAME
+                                    Deleting a folder keeps its snippets (they become unfiled)
+  var list | set NAME VALUE [--synced|--no-synced] [--sensitive|--no-sensitive] | unset NAME
+                                    Template variables ({var:NAME}). Flags left out keep their value;
+                                    sensitive variables stay out of exports and backups unless named
+  counter list | set NAME VALUE | reset NAME
+                                    Template counters; the next use inserts VALUE + 1
+  template check <ref> | template check --file PATH
+                                    Compile a template; errors show line and column; lists form fields
+  exclude list | add BUNDLE_ID [NAME] | remove BUNDLE_ID
+                                    Apps in which snippets never expand
+  import [--format auto|keyloom|csv|tsv|espanso|macos|textblaze] [--dry-run] [--skip-invalid]
+      [--include-variables] [--include-counters] FILE
+                                    All-or-nothing import with warnings (docs/MIGRATION.md). Records that
+                                    can't be imported fail the import unless --skip-invalid is given.
+                                    Variables/counters in Keyloom archives are imported only when asked
+  export [--format keyloom|csv] [FILE] [--snippets REF…] [--variables NAME…] [--counters]
+                                    Export snippets (all by default; stdout if no file). Put FILE before
+                                    the lists. Variables are exported only when named, counters when asked.
+                                    CSV is exact: spreadsheet apps may run cells starting with = + - @
+                                    as formulas, so don't open CSV from untrusted sources in one
+  backup FILE [--include-sensitive] Consistent copy of the database (0600; FILE must not exist).
+                                    Sensitive variables are left out unless --include-sensitive
+  restore FILE [--yes]              Replace the database with a backup (validated first; the current
+                                    database is kept as .before-restore-<time>). Stop the agent first
+  sync status [--show-recovery-code] | setup FOLDER [--name N] [--show-recovery-code]
+     | join FOLDER --recovery-code CODE|- [--name N] | now | conflicts
+     | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID [--show-recovery-code]
+     | rotate-key [--show-recovery-code] | disable [--forget-key]
+                                    Encrypted folder sync (docs/SYNC.md). The recovery code is printed only
+                                    with --show-recovery-code; `--recovery-code -` reads it from stdin
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database
   reload [--wait [seconds]]         Ask the running agent to reload (and wait for it)
@@ -54,15 +86,22 @@ struct Args {
     var options: [String: String] = [:]
     var flags: Set<String> = []
     var positional: [String] = []
+    /// `--name V1 V2 …`: values up to the next `--option`.
+    var lists: [String: [String]] = [:]
 
-    init(_ raw: ArraySlice<String>, valued: Set<String>, flags allowedFlags: Set<String> = []) throws {
-        var it = raw.makeIterator()
-        while let a = it.next() {
+    init(_ raw: ArraySlice<String>, valued: Set<String>, flags allowedFlags: Set<String> = [], lists multi: Set<String> = []) throws {
+        var rest = raw
+        while let a = rest.popFirst() {
             guard a.hasPrefix("--"), a != "--" else { positional.append(a); continue }
             var name = String(a.dropFirst(2)), value: String?
             if let eq = name.firstIndex(of: "=") { value = String(name[name.index(after: eq)...]); name = String(name[..<eq]) }
-            if valued.contains(name) {
-                guard let v = value ?? it.next() else { throw Failure(.usage, "--\(name) needs a value") }
+            if multi.contains(name), value == nil {
+                let values = rest.prefix { !$0.hasPrefix("--") }
+                guard !values.isEmpty else { throw Failure(.usage, "--\(name) needs at least one value") }
+                lists[name, default: []] += values
+                rest = rest.dropFirst(values.count)
+            } else if valued.contains(name) {
+                guard let v = value ?? rest.popFirst() else { throw Failure(.usage, "--\(name) needs a value") }
                 options[name] = v
             } else if allowedFlags.contains(name), value == nil {
                 flags.insert(name)
@@ -253,35 +292,239 @@ func search(_ raw: ArraySlice<String>) throws {
 }
 
 func importFile(_ raw: ArraySlice<String>) throws {
-    let a = try Args(raw, valued: [], flags: ["dry-run"])
+    let a = try Args(raw, valued: ["format"], flags: ["dry-run", "skip-invalid", "include-variables", "include-counters"])
     let path = try a.one("file")
-    let size = fileSize(URL(fileURLWithPath: path))
-    guard size <= SnippetArchive.maxBytes else { throw Failure(.invalid, "\(path) is larger than 50 MB") }
+    let url = URL(fileURLWithPath: path)
+    guard fileSize(url) <= ImportLimits.maxBytes else { throw Failure(.invalid, "\(path) is larger than 50 MB") }
     let data: Data
-    do { data = try Data(contentsOf: URL(fileURLWithPath: path)) } catch { throw Failure(.error, "cannot read \(path): \(error.localizedDescription)") }
-    let archive: SnippetArchive
-    do { archive = try SnippetArchive.decode(data) } catch let e as ValidationError { throw Failure(.invalid, e.description) }
-    let store = try openStore()
-    if a.flags.contains("dry-run") {
-        try store.importSnippets(archive.snippets, folders: archive.folders ?? [], dryRun: true)
-        print("ok: \(archive.snippets.count) snippet(s) would be imported")
-        return
+    do { data = try Data(contentsOf: url) } catch { throw Failure(.error, "cannot read \(path): \(error.localizedDescription)") }
+    let plan: ImportPlan
+    do {
+        let name = a.options["format"] ?? "auto"
+        let format: ImportFormat
+        if name == "auto" { format = try ImportFormat.detect(data, fileExtension: url.pathExtension) }
+        else if let f = ImportFormat(rawValue: name) { format = f }
+        else { throw Failure(.usage, "--format must be auto, \(ImportFormat.allCases.map(\.rawValue).joined(separator: ", "))") }
+        plan = try Importer.plan(data, format: format)
+    } catch let e as ImportError { throw Failure(.invalid, e.description) }
+    for w in plan.warnings {
+        fputs("warning: \(w)\n", stderr)
+        if w.rejected, let src = w.source { fputs(src.split(separator: "\n", omittingEmptySubsequences: false).map { "  | \($0)" }.joined(separator: "\n") + "\n", stderr) }
     }
-    try store.importSnippets(archive.snippets, folders: archive.folders ?? [])
-    changed("imported \(archive.snippets.count) snippet(s)")
+    // S-14: say which imported templates read the clipboard, change counters or pull in other snippets.
+    for s in plan.snippets where s.isTemplate {
+        guard let t = try? TemplateCompiler.compile(s.content) else { continue }
+        let uses = [t.usesClipboard ? "reads the clipboard" : nil, t.usesCounters ? "changes counters" : nil,
+                    t.snippetReferences.isEmpty ? nil : "inserts other snippets (\(t.snippetReferences.sorted().joined(separator: ", ")))"].compactMap { $0 }
+        if !uses.isEmpty { print("note: template \(s.shortcut) \(uses.joined(separator: ", "))") }
+    }
+    let withVars = a.flags.contains("include-variables"), withCounters = a.flags.contains("include-counters")
+    if !withVars && !plan.variables.isEmpty { print("note: the archive has \(plan.variables.count) variable(s), not imported (pass --include-variables)") }
+    if !withCounters && !plan.counters.isEmpty { print("note: the archive has \(plan.counters.count) counter(s), not imported (pass --include-counters)") }
+    if withVars { for name in plan.variables.keys.sorted() { print("note: variable \(name) will be set (replacing any existing value)") } }
+    var summary = "\(plan.snippets.count) snippet(s), \(plan.folders.count) folder(s)"
+    if withVars { summary += ", \(plan.variables.count) variable(s)" }
+    if withCounters { summary += ", \(plan.counters.count) counter(s)" }
+    summary += ", \(plan.warnings.count) warning(s), \(plan.rejectedCount) skipped"
+    if plan.rejectedCount > 0 && !a.flags.contains("skip-invalid") {
+        throw Failure(.invalid, "\(plan.rejectedCount) record(s) can't be imported; nothing was imported (\(summary)). Fix them, or pass --skip-invalid")
+    }
+    let archive = SnippetArchive(snippets: plan.snippets, folders: plan.folders, variables: plan.variables, counters: plan.counters)
+    let store = try openStore()
+    let dry = a.flags.contains("dry-run")
+    try store.importArchive(archive, includeVariables: withVars, includeCounters: withCounters, dryRun: dry)
+    if dry { print("ok: would import \(summary)") } else { changed("imported \(summary)") }
 }
 
 func exportFile(_ raw: ArraySlice<String>) throws {
-    let a = try Args(raw, valued: [])
-    guard a.positional.count <= 1 else { throw Failure(.usage, "expected at most one file") }
+    let a = try Args(raw, valued: ["format"], flags: ["counters"], lists: ["snippets", "variables"])
+    guard a.positional.count <= 1 else { throw Failure(.usage, "expected at most one file (put FILE before --snippets/--variables)") }
     let store = try openStore()
-    let data = try SnippetArchive(snippets: store.all(), folders: store.folders().map(\.name)).encode()
-    guard let path = a.positional.first else { FileHandle.standardOutput.write(data); print(); return }
-    // Owner-only, like the database: exports contain every snippet in clear text.
-    guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-        throw Failure(.error, "cannot write \(path)")
+    let ids = try a.lists["snippets"].map { refs in Set(try refs.map { try resolve($0, in: store).id }) }
+    let names = Set(a.lists["variables"] ?? [])
+    let known = Set(try store.variables().keys)
+    if let missing = names.subtracting(known).sorted().first { throw Failure(.notFound, "no variable \(missing)") }
+    let data: Data
+    switch a.options["format"] ?? "keyloom" {
+    case "keyloom":
+        data = try store.exportArchive(snippetIDs: ids, includeEmptyFolders: ids == nil, variableNames: names,
+                                       includeCounters: a.flags.contains("counters")).encode()
+    case "csv":
+        guard names.isEmpty, !a.flags.contains("counters") else { throw Failure(.usage, "CSV holds snippets only (no --variables/--counters)") }
+        data = Data(DelimitedText.encode(try store.all().filter { ids?.contains($0.id) ?? true }).utf8)
+    default: throw Failure(.usage, "--format must be keyloom or csv")
     }
+    guard let path = a.positional.first else { FileHandle.standardOutput.write(data); print(); return }
+    try writeOwnerOnly(data, to: path)
     print("exported to \(path)")
+}
+
+func backup(_ raw: ArraySlice<String>) throws {
+    let a = try Args(raw, valued: [], flags: ["include-sensitive"])
+    let path = try a.one("backup file")
+    try openStore().backup(to: URL(fileURLWithPath: path), includeSensitiveVariables: a.flags.contains("include-sensitive"))
+    print("backed up to \(path)\(a.flags.contains("include-sensitive") ? " (sensitive variables included)" : "")")
+}
+
+func restore(_ raw: ArraySlice<String>) throws {
+    let a = try Args(raw, valued: [], flags: ["yes"])
+    let url = URL(fileURLWithPath: try a.one("backup file"))
+    let info: (snippets: Int, folders: Int, schema: Int)
+    do { info = try SnippetStore.validateBackup(at: url) } catch StoreError.corrupt(let m) {
+        throw Failure(.invalid, "\(url.path) is not a usable backup: \(m)")
+    }
+    print("backup: \(info.snippets) snippet(s), \(info.folders) folder(s), schema v\(info.schema)")
+    if agentPID() != nil { fputs("warning: the agent is running; stop it first (`keyloom agent stop`), then start it again after restoring\n", stderr) }
+    if !a.flags.contains("yes") {
+        guard isatty(STDIN_FILENO) == 1 else { throw Failure(.usage, "restore replaces the database; pass --yes to confirm") }
+        print("Replace the current database with this backup? [y/N] ", terminator: "")
+        guard let answer = readLine()?.lowercased(), answer == "y" || answer == "yes" else { throw Failure(.error, "cancelled") }
+    }
+    let kept = try SnippetStore.restore(from: url, to: SnippetStore.defaultURL())
+    changed("restored \(info.snippets) snippet(s); the previous database is kept at \(kept.path)")
+}
+
+func exclude(_ raw: ArraySlice<String>) throws {
+    let p = try Args(raw.dropFirst(), valued: []).positional
+    let store = try openStore()
+    switch (raw.first, p.count) {
+    case ("list"?, 0):
+        let apps = try store.excludedApps()
+        if apps.isEmpty { print("(no excluded apps)") }
+        for app in apps { print("\(pad(app.bundleID, 40))  \(app.name)") }
+    case ("add"?, 1), ("add"?, 2):
+        try store.setExcluded(bundleID: p[0], name: p.count == 2 ? p[1] : p[0], excluded: true)
+        changed("excluded \(p[0])")
+    case ("remove"?, 1), ("rm"?, 1):
+        guard try store.excludedApps().contains(where: { $0.bundleID == p[0] }) else { throw Failure(.notFound, "\(p[0]) is not excluded") }
+        try store.setExcluded(bundleID: p[0], name: "", excluded: false)
+        changed("removed exclusion for \(p[0])")
+    default: throw Failure(.usage, "usage: keyloom exclude list | add BUNDLE_ID [NAME] | remove BUNDLE_ID")
+    }
+}
+
+/// Exports hold every snippet in clear text (S-07): created 0600 from the first byte, then renamed into place.
+func writeOwnerOnly(_ data: Data, to path: String) throws {
+    do { try OwnerOnlyFile.write(data, to: URL(fileURLWithPath: path)) } catch { throw Failure(.error, "cannot write \(path): \(error)") }
+}
+
+func folderNamed(_ name: String, in store: SnippetStore) throws -> Folder {
+    let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let f = try store.folders().first(where: { $0.name.caseInsensitiveCompare(t) == .orderedSame }) else {
+        throw Failure(.notFound, "no folder \(name) (create it with `keyloom folder add`)")
+    }
+    return f
+}
+
+func folder(_ raw: ArraySlice<String>) throws {
+    let p = try Args(raw.dropFirst(), valued: []).positional
+    let store = try openStore()
+    switch (raw.first, p.count) {
+    case ("list"?, 0):
+        let counts = Dictionary(grouping: try store.all().compactMap { $0.folder?.lowercased() }, by: { $0 }).mapValues(\.count)
+        let folders = try store.folders()
+        if folders.isEmpty { print("(no folders)") }
+        for f in folders { print("\(pad(f.name, 24))  \(counts[f.name.lowercased()] ?? 0) snippet(s)") }
+    case ("add"?, 1):
+        let f = try store.createFolder(p[0])
+        changed("added folder \(f.name)")
+    case ("rename"?, 2):
+        try store.renameFolder(id: try folderNamed(p[0], in: store).id, to: p[1])
+        changed("renamed folder \(p[0]) to \(p[1].trimmingCharacters(in: .whitespacesAndNewlines))")
+    case ("delete"?, 1), ("rm"?, 1):
+        let f = try folderNamed(p[0], in: store)
+        try store.deleteFolder(id: f.id)
+        changed("deleted folder \(f.name) (its snippets are now unfiled)")
+    default: throw Failure(.usage, "usage: keyloom folder list | add NAME | rename NAME NEW | delete NAME")
+    }
+}
+
+func move(_ raw: ArraySlice<String>) throws {
+    let a = try Args(raw, valued: [], flags: ["unfiled"])
+    let unfiled = a.flags.contains("unfiled")
+    guard a.positional.count == (unfiled ? 1 : 2) else { throw Failure(.usage, "usage: keyloom move <ref> <folder> | move <ref> --unfiled") }
+    let store = try openStore()
+    let s = try resolve(a.positional[0], in: store)
+    let target = unfiled ? nil : try folderNamed(a.positional[1], in: store)
+    try store.moveSnippets([s.id], toFolder: target?.id)
+    changed("moved \(s.shortcut) to \(target?.name ?? "unfiled")")
+}
+
+func variable(_ raw: ArraySlice<String>) throws {
+    let a = try Args(raw.dropFirst(), valued: [], flags: ["synced", "no-synced", "sensitive", "no-sensitive"])
+    let p = a.positional
+    guard raw.first == "set" || a.flags.isEmpty else { throw Failure(.usage, "flags apply to `var set` only") }
+    let store = try openStore()
+    switch (raw.first, p.count) {
+    case ("list"?, 0):
+        let vars = try store.variableEntries()
+        if vars.isEmpty { print("(no variables)") }
+        for v in vars {
+            let flags = [v.synced ? "synced" : nil, v.sensitive ? "sensitive" : nil].compactMap { $0 }.joined(separator: ",")
+            print("\(pad(v.name, 24))  \(pad(flags, 16))  \(v.sensitive ? "••••" : preview(v.value, 60))")
+        }
+    case ("set"?, 2):
+        for f in ["synced", "sensitive"] where a.flags.contains(f) && a.flags.contains("no-" + f) {
+            throw Failure(.usage, "--\(f) and --no-\(f) are exclusive")
+        }
+        try store.setVariable(p[0], to: p[1])
+        let current = try store.variableEntries().first { $0.name == p[0] }
+        let synced = a.flags.contains("synced") || (!a.flags.contains("no-synced") && current?.synced == true)
+        let sensitive = a.flags.contains("sensitive") || (!a.flags.contains("no-sensitive") && current?.sensitive == true)
+        try store.setVariableFlags(name: p[0], synced: synced, sensitive: sensitive)
+        changed("set \(p[0])\(synced ? " (synced)" : "")\(sensitive ? " (sensitive)" : "")")
+    case ("unset"?, 1):
+        guard try store.variables()[p[0]] != nil else { throw Failure(.notFound, "no variable \(p[0])") }
+        try store.setVariable(p[0], to: nil)
+        changed("unset \(p[0])")
+    default: throw Failure(.usage, "usage: keyloom var list | set NAME VALUE [--synced|--no-synced] [--sensitive|--no-sensitive] | unset NAME")
+    }
+}
+
+func counter(_ raw: ArraySlice<String>) throws {
+    let p = try Args(raw.dropFirst(), valued: []).positional
+    let store = try openStore()
+    switch (raw.first, p.count) {
+    case ("list"?, 0):
+        let all = try store.counters()
+        if all.isEmpty { print("(no counters)") }
+        for c in all { print("\(pad(c.name, 24))  \(c.value)") }
+    case ("set"?, 2):
+        guard let v = Int(p[1]), v >= 0 else { throw Failure(.usage, "counter value must be a whole number ≥ 0") }
+        try store.setCounter(p[0], to: v)
+        changed("set \(p[0]) to \(v) (next use inserts \(v + 1))")
+    case ("reset"?, 1):
+        guard try store.counters().contains(where: { $0.name == p[0] }) else { throw Failure(.notFound, "no counter \(p[0])") }
+        try store.setCounter(p[0], to: nil)
+        changed("reset \(p[0]) (next use inserts 1)")
+    default: throw Failure(.usage, "usage: keyloom counter list | set NAME VALUE | reset NAME")
+    }
+}
+
+func template(_ raw: ArraySlice<String>) throws {
+    guard raw.first == "check" else { throw Failure(.usage, "usage: keyloom template check <ref> | template check --file PATH") }
+    let a = try Args(raw.dropFirst(), valued: ["file"])
+    let source: String
+    if let path = a.options["file"] {
+        guard a.positional.isEmpty else { throw Failure(.usage, "use either <ref> or --file") }
+        do { source = try String(contentsOfFile: path, encoding: .utf8) } catch { throw Failure(.error, "cannot read \(path): \(error.localizedDescription)") }
+    } else {
+        source = try resolve(try a.one("snippet reference"), in: openStore()).content
+    }
+    let t: CompiledTemplate
+    do { t = try TemplateCompiler.compile(source) } catch let e as TemplateError { throw Failure(.invalid, "template error: \(e.located(in: source))") }
+    print("ok: template compiles")
+    if !t.snippetReferences.isEmpty { print("snippets:  \(t.snippetReferences.sorted().joined(separator: ", "))") }
+    let uses = [t.usesClipboard ? "clipboard" : nil, t.usesCounters ? "counters" : nil, t.hasCursor ? "cursor" : nil].compactMap { $0 }
+    if !uses.isEmpty { print("uses:      \(uses.joined(separator: ", "))") }
+    for f in t.fields {
+        var details = [f.kind.rawValue]
+        if f.required { details.append("required") }
+        if let c = f.requiredIf { details.append("required if \(c)") }
+        if let c = f.visibleIf { details.append("shown if \(c)") }
+        if !f.options.isEmpty { details.append("options: \(f.options.joined(separator: " | "))") }
+        print("field:     \(f.name) (\(details.joined(separator: "; ")))\(f.label.map { " — \($0)" } ?? "")")
+    }
 }
 
 func status(_ raw: ArraySlice<String>) throws {
@@ -355,7 +598,11 @@ func reload(_ raw: ArraySlice<String>) throws {
     var wait: Double?
     if let i = parts.firstIndex(of: "--wait") {
         wait = 5
-        if i + 1 < parts.count, let v = Double(parts[i + 1]) { wait = v; parts.remove(at: i + 1) }
+        if i + 1 < parts.count, let v = Double(parts[i + 1]) {
+            // S-16: NaN/inf/negative would trap or time out at once in Dispatch.
+            guard v.isFinite, v > 0, v <= 600 else { throw Failure(.usage, "--wait takes seconds between 0 and 600") }
+            wait = v; parts.remove(at: i + 1)
+        }
         parts.remove(at: i)
     }
     _ = try Args(parts[...], valued: [])
@@ -424,13 +671,15 @@ func agent(_ raw: ArraySlice<String>) throws {
 // MARK: main
 
 // Launched by com.keyloom.agent.login.plist at login: start the agent job and exit, nothing else.
-if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1" {
+// The variable is only a marker anyone can set (S-11), so also require being started by launchd (parent pid 1).
+if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1" && getppid() == 1 {
     exit(AgentService.start().status == 0 ? 0 : 1)
 }
 
 let argv = CommandLine.arguments
 let rest = argv.dropFirst(2)
 do {
+    if rest.contains("--help") || rest.contains("-h") { print(help); exit(ExitCode.ok.rawValue) }
     switch argv.count > 1 ? argv[1] : "help" {
     case "add": try add(rest)
     case "list", "ls": try list(rest)
@@ -446,6 +695,15 @@ do {
     case "doctor": try doctor(rest)
     case "reload": try reload(rest)
     case "agent": try agent(rest)
+    case "folder", "folders": try folder(rest)
+    case "move", "mv": try move(rest)
+    case "var", "vars": try variable(rest)
+    case "counter", "counters": try counter(rest)
+    case "template": try template(rest)
+    case "exclude", "exclusions": try exclude(rest)
+    case "backup": try backup(rest)
+    case "restore": try restore(rest)
+    case "sync": try sync(rest)
     case "help", "--help", "-h": print(help)
     case "version", "--version": print("keyloom \(version)")
     case let other: throw Failure(.usage, "unknown command \(other); see `keyloom help`")

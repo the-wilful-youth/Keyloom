@@ -7,7 +7,7 @@
 | See keystrokes | Input Monitoring (`ListenEvent`) | listen-only `CGEvent.tapCreate` key delivery | Exit 77 (nothing useful to do) |
 | Insert text | Post events (`PostEvent`) | `CGEvent.post` | **Degraded mode**: shortcuts are matched, expansion is skipped, and PostEvent is re-checked on each match |
 
-The agent calls no Accessibility (AX) API, so it doesn't check `AXIsProcessTrusted()`. That check comes back in Phase 3 together with AX-based insertion.
+The agent calls no Accessibility (AX) API, so it doesn't check `AXIsProcessTrusted()`. This is still true after Phase 9: AX-based insertion is deliberately not implemented (docs/PHASE8.md). If it is added, it must check `AXIsProcessTrusted()` and never prompt on its own.
 
 ## Who gets the permission
 
@@ -79,3 +79,37 @@ If "System & App Protection Override" grants more than PostEvent (its scope on 2
 - **Inside Keyloom.app** the agent keeps its own bundle (`Contents/Library/LoginItems/KeyloomAgent.app`, `com.keyloom.agent`). The grant belongs to the agent, not to Keyloom.app or the CLI. `bundle-app.sh` copies the signed agent without re-signing it, so the copy inside the app and the standalone build have the same identity.
 - Launched by launchd as a login item, the agent is its own responsible process, the same as when launched with `open`.
 - Rollback copies of the granted builds: `artifacts/phase0-validated-b67b415a`, `artifacts/phase1-integration-4ee7a9d2` and `artifacts/phase1-fix-f28b6437` (local, git-ignored).
+
+## Hardened runtime and the one-time re-grant (S-01, Phase 9)
+
+All bundle scripts now sign with hardened runtime for every identity, ad-hoc included (ARCHITECTURE.md ADR-14, docs/SECURITY_REVIEW.md S-01). Without it, a same-user process could inject a library into the agent and inherit its grants.
+
+- Turning hardened runtime on **changes the CDHash**, so builds made before this change lose their grants. Grant Input Monitoring and PostEvent to KeyloomAgent **once** for the validation build (backlog P8-7), and to KeyloomBench if you benchmark.
+- With an Apple Development or self-signed certificate, later rebuilds are expected to keep the grant (*verify*, P2-7). With ad-hoc signing, every rebuild still needs a re-grant.
+- Check: `codesign -dv --verbose=4 <bundle> 2>&1 | grep flags` shows `runtime`. `bundle-app.sh` refuses to finish if a bundle lacks it.
+- No entitlement weakens it: no `allow-dyld-environment-variables`, no `disable-library-validation`.
+
+## Front window owner (window list) — no Screen Recording expected
+
+Before typing a template result, and while waiting for focus after a form, the agent asks which process owns the frontmost normal window: `CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements])`, reading only `kCGWindowOwnerPID` and `kCGWindowLayer` (`Sources/KeyloomAgent/SystemEvents.swift`).
+
+- Apple restricts window **titles** and screen contents to apps with Screen Recording. Owner pid and layer are expected to be readable without it, so Keyloom doesn't ask for Screen Recording. *Verify* in Phase 10 (backlog P8-6): no prompt appears and the owner field is present. If macOS ever withholds it, the check sees "unknown" and falls back to the typing-generation check; forms then end in "copy".
+- It is called only on template matches and form checks, never per keystroke.
+
+## Interactive forms (Phase 5): no extra permissions
+
+- The agent opens Keyloom.app with LaunchServices (`LSOpenCFURLRef`) when a form is needed. This needs no permission.
+- Form values travel over the existing code-signature-checked XPC connection.
+- The form window belongs to Keyloom.app, which needs **no** Input Monitoring or PostEvent: the agent does the typing after the form closes.
+- **Copy to Clipboard** in the form is an explicit button in the app. The agent never writes the clipboard.
+- Reading the clipboard for `{clipboard}` uses the pasteboard API from the agent. Recent macOS versions may restrict or prompt for programmatic pasteboard reads (*verify*, backlog P4-6).
+
+## What to grant for the Phase 10 campaign
+
+| App | Input Monitoring | PostEvent | Accessibility | Login Items |
+|---|---|---|---|---|
+| KeyloomAgent (inside Keyloom.app) | yes | yes | no | approve "Keyloom" |
+| KeyloomBench (only on a benchmarking Mac) | yes | yes | no | – |
+| Keyloom.app, `keyloom` CLI, Terminal | no | no | no | – |
+
+Details and order: docs/VALIDATION_PLAN.md.

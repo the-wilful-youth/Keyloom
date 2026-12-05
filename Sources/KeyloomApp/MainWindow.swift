@@ -16,6 +16,7 @@ struct MainWindow: View {
     @State private var folderToDelete: Folder?
     @State private var restoredNotice = false
     @State private var actionError: String?
+    @State private var showExamples = false
 
     /// A navigation that would discard unsaved edits waits here for the user's answer.
     enum PendingChange: Equatable { case select(UUID?), newSnippet(folder: UUID?), duplicate(UUID) }
@@ -37,7 +38,14 @@ struct MainWindow: View {
                 Button { request(.newSnippet(folder: currentFolder)) } label: { Label("New Snippet", systemImage: "plus") }
                     .help("New snippet (⌘N)")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button { showExamples = true } label: { Label("Examples", systemImage: "square.grid.2x2") }
+                    .help("Add a ready-made workflow template")
+            }
             ToolbarItem(placement: .status) { AgentStatusPill() }
+        }
+        .sheet(isPresented: $showExamples) {
+            ExamplesGallery(library: library, folderID: currentFolder) { id in request(.select(id)) }
         }
         .focusedSceneValue(\.snippetCommands, commands)
         .onAppear(perform: appeared)

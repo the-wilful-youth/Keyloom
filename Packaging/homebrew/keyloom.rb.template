@@ -1,0 +1,40 @@
+# Homebrew cask template for a personal tap (github.com/the-wilful-youth/homebrew-keyloom, Casks/keyloom.rb).
+# Fill @VERSION@ and @SHA256@ from the release's SHA256SUMS.txt (Keyloom-<version>.zip), then `brew audit --cask keyloom`.
+# Not intended for the official homebrew/cask repo: its policy on apps that aren't notarised has been tightening;
+# check the current rules there before submitting anything.
+cask "keyloom" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/the-wilful-youth/Keyloom/releases/download/v#{version}/Keyloom-#{version}.zip"
+  name "Keyloom"
+  desc "Local-first text expander"
+  homepage "https://github.com/the-wilful-youth/Keyloom"
+
+  depends_on macos: ">= :sonoma"
+
+  app "Keyloom.app"
+  binary "#{appdir}/Keyloom.app/Contents/MacOS/keyloom"
+
+  uninstall_preflight do
+    system_command "#{appdir}/Keyloom.app/Contents/MacOS/keyloom",
+                   args: ["agent", "uninstall"], must_succeed: false
+  end
+  uninstall quit: ["com.keyloom.app", "com.keyloom.agent"]
+
+  # Only with `brew uninstall --zap`; back up first (Settings -> Import & Export).
+  zap trash: [
+    "~/Library/Application Support/Keyloom",
+    "~/Library/Preferences/com.keyloom.app.plist",
+  ]
+
+  caveats <<~EOS
+    Keyloom is not notarised by Apple (open source, no paid Developer ID). On first launch macOS will block it:
+      System Settings -> Privacy & Security -> "Open Anyway" for Keyloom.
+    Do not disable Gatekeeper globally; the per-app "Open Anyway" is all that is needed.
+
+    Keyloom's agent needs Input Monitoring and permission to post keyboard events. Grant them to
+    "KeyloomAgent" when prompted. Builds are ad-hoc signed, so after each upgrade these permissions
+    may have to be granted again. See docs/INSTALL.md in the repository.
+  EOS
+end

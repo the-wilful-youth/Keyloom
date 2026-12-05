@@ -21,5 +21,5 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 cp "$(swift build -c release --show-bin-path)/KeyloomBench" "$APP/Contents/MacOS/KeyloomBench"
-codesign --force --sign "$SIGN_ID" --identifier com.keyloom.bench "$APP"
+codesign --force --options runtime --sign "$SIGN_ID" --identifier com.keyloom.bench "$APP"
 echo "$APP"
