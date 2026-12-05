@@ -11,8 +11,10 @@ public struct ShortcutIndex: Sendable {
         public let shortcut: String
         public let expansion: String
         public let trigger: Trigger
-        public init(shortcut: String, expansion: String, trigger: Trigger = .immediate) {
-            self.shortcut = shortcut; self.expansion = expansion; self.trigger = trigger
+        /// `expansion` is template source; the agent evaluates it off the keystroke path. Plain entries are typed as is.
+        public let isTemplate: Bool
+        public init(shortcut: String, expansion: String, trigger: Trigger = .immediate, isTemplate: Bool = false) {
+            self.shortcut = shortcut; self.expansion = expansion; self.trigger = trigger; self.isTemplate = isTemplate
         }
     }
 
@@ -23,10 +25,17 @@ public struct ShortcutIndex: Sendable {
         public let deleteCount: Int
         /// Re-typed after the expansion (the delimiter that triggered it), empty for immediate snippets.
         public let trailing: String
+        /// The expansion is template source and must be evaluated before anything is erased.
+        public var isTemplate = false
     }
 
-    private let immediate: [String: String]
-    private let delimited: [String: String]
+    private struct Body: Sendable {
+        let text: String
+        let isTemplate: Bool
+    }
+
+    private let immediate: [String: Body]
+    private let delimited: [String: Body]
     private let immediateLengths: [Int]
     private let delimitedLengths: [Int]
     public let longestShortcut: Int
@@ -34,14 +43,14 @@ public struct ShortcutIndex: Sendable {
     public let rejected: [String]
 
     public init(_ entries: [Entry]) {
-        var imm: [String: String] = [:], del: [String: String] = [:], rejected: [String] = []
+        var imm: [String: Body] = [:], del: [String: Body] = [:], rejected: [String] = []
         for e in entries {
             if SnippetRules.shortcutProblem(e.shortcut) != nil || imm[e.shortcut] != nil || del[e.shortcut] != nil {
                 rejected.append(e.shortcut)
             } else if e.trigger == .immediate {
-                imm[e.shortcut] = e.expansion
+                imm[e.shortcut] = Body(text: e.expansion, isTemplate: e.isTemplate)
             } else {
-                del[e.shortcut] = e.expansion
+                del[e.shortcut] = Body(text: e.expansion, isTemplate: e.isTemplate)
             }
         }
         immediate = imm; delimited = del; self.rejected = rejected
@@ -65,7 +74,9 @@ public struct ShortcutIndex: Sendable {
         let n = buffer.count
         for length in immediateLengths where length <= n {
             let key = buffer.string(from: n - length, to: n)
-            if let body = immediate[key] { return Match(shortcut: key, expansion: body, deleteCount: length, trailing: "") }
+            if let body = immediate[key] {
+                return Match(shortcut: key, expansion: body.text, deleteCount: length, trailing: "", isTemplate: body.isTemplate)
+            }
         }
         guard !delimitedLengths.isEmpty, n >= 2, let last = buffer.last, SnippetRules.isDelimiter(last) else { return nil }
         for length in delimitedLengths where length + 1 <= n {
@@ -73,7 +84,7 @@ public struct ShortcutIndex: Sendable {
             if start > 0, let before = buffer.character(at: start - 1), before.isLetter || before.isNumber { continue }
             let key = buffer.string(from: start, to: n - 1)
             if let body = delimited[key] {
-                return Match(shortcut: key, expansion: body, deleteCount: length + 1, trailing: String(last))
+                return Match(shortcut: key, expansion: body.text, deleteCount: length + 1, trailing: String(last), isTemplate: body.isTemplate)
             }
         }
         return nil

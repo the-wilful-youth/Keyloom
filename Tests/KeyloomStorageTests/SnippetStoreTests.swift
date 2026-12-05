@@ -176,7 +176,7 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     sqlite3_open(url.path, &db)
     sqlite3_exec(db, "PRAGMA user_version = 99", nil, nil, nil)
     sqlite3_close(db)
-    #expect(throws: StoreError.newerSchema(found: 99, supported: 1)) { try SnippetStore(url: url) }
+    #expect(throws: StoreError.newerSchema(found: 99, supported: SnippetStore.schemaVersion)) { try SnippetStore(url: url) }
 }
 
 @Test func persistsAcrossReopen() throws {
@@ -220,16 +220,130 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     #expect(SnippetStore.fileStamp(url.deletingLastPathComponent().appendingPathComponent("missing.sqlite3")) == nil)
 }
 
-@Test func renamingAndRemovingAFolderMovesOnlyItsSnippets() throws {
+@Test func foldersAreEntitiesThatCanBeEmptyRenamedAndDeleted() throws {
     let store = try SnippetStore(url: tempDB())
-    var a = snip("/a"); a.folder = "Work"
-    var b = snip("/b"); b.folder = "Work"
-    var c = snip("/c"); c.folder = "Home"
-    for s in [a, b, c] { try store.insert(s) }
-    #expect(try store.renameFolder("Work", to: "  Office ") == 2)
-    #expect(try store.all(folder: "Office").map(\.shortcut) == ["/a", "/b"])
-    #expect(try store.find("/a")?.revision == 2)                      // counts as an edit (sync, optimistic concurrency)
-    #expect(try store.renameFolder("Office", to: "") == 2)            // "delete folder": snippets kept, unfiled
-    #expect(try store.find("/a")?.folder == nil && store.find("/c")?.folder == "Home")
-    #expect(throws: StoreError.self) { try store.renameFolder("Home", to: String(repeating: "x", count: 201)) }
+    let work = try store.createFolder("  Work ")
+    let empty = try store.createFolder("Empty")
+    #expect(throws: StoreError.self) { try store.createFolder("work") }        // case-insensitive uniqueness
+    #expect(throws: StoreError.self) { try store.createFolder("   ") }
+    var a = snip("/a"); a.folderID = work.id
+    var b = snip("/b"); b.folder = "WORK"                                       // by name: resolves to the same folder
+    try store.insert(a); try store.insert(b)
+    #expect(try store.find("/b")?.folderID == work.id && store.find("/b")?.folder == "Work")
+    #expect(try store.folders().map(\.name) == ["Empty", "Work"])             // empty folders exist
+
+    try store.renameFolder(id: work.id, to: "Office")                          // one row; snippets untouched
+    #expect(try store.find("/a")?.folder == "Office" && store.find("/a")?.revision == 1)
+    #expect(throws: StoreError.self) { try store.renameFolder(id: empty.id, to: "office") }
+
+    try store.moveSnippets([store.find("/a")!.id], toFolder: empty.id)
+    #expect(try store.find("/a")?.folderID == empty.id && store.find("/a")?.revision == 2)
+    try store.deleteFolder(id: empty.id)                                       // snippets kept, unfiled
+    #expect(try store.find("/a")?.folderID == nil && store.find("/a")?.content == "body")
+    #expect(try store.folders().map(\.name) == ["Office"])
+    var stale = try store.find("/b")!; stale.folderID = empty.id                // writing into a deleted folder fails
+    #expect(throws: StoreError.self) { try store.update(stale) }
+}
+
+@Test func migrationFromV1KeepsSnippetsAndTurnsFolderNamesIntoFolders() throws {
+    let url = tempDB()
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    var db: OpaquePointer?
+    #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+    let v1 = """
+        CREATE TABLE snippets (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, shortcut TEXT NOT NULL, content TEXT NOT NULL,
+          description TEXT, folder TEXT, trigger TEXT NOT NULL DEFAULT 'immediate' CHECK (trigger IN ('immediate','delimiter')),
+          enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), created_at INTEGER NOT NULL, modified_at INTEGER NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1, device_id TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1))) STRICT;
+        CREATE UNIQUE INDEX snippets_live_shortcut ON snippets(shortcut) WHERE deleted = 0;
+        CREATE INDEX snippets_live_folder ON snippets(folder) WHERE deleted = 0;
+        CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
+        INSERT INTO meta VALUES ('device_id', 'dev');
+        INSERT INTO snippets (id, name, shortcut, content, folder, created_at, modified_at, device_id) VALUES
+          ('11111111-1111-1111-1111-111111111111', 'A', '/a', 'alpha', 'Work', 1, 1, 'dev'),
+          ('22222222-2222-2222-2222-222222222222', 'B', '/b', 'beta {x}', ' work ', 1, 1, 'dev'),
+          ('33333333-3333-3333-3333-333333333333', 'C', '/c', 'gamma', NULL, 1, 1, 'dev');
+        PRAGMA user_version = 1;
+        """
+    #expect(sqlite3_exec(db, v1, nil, nil, nil) == SQLITE_OK)
+    sqlite3_close(db)
+
+    let store = try SnippetStore(url: url)
+    #expect(try store.currentSchemaVersion() == SnippetStore.schemaVersion)
+    let folders = try store.folders()
+    #expect(folders.count == 1)                                                // "Work" and " work " merged
+    let all = try store.all()
+    #expect(all.map(\.content) == ["alpha", "beta {x}", "gamma"])             // data untouched, plain text stays plain
+    #expect(all[0].folderID == folders[0].id && all[1].folderID == folders[0].id && all[2].folderID == nil)
+    #expect(all.allSatisfy { !$0.isTemplate && $0.revision == 1 })
+}
+
+@Test func templatesAreValidatedWhenSaved() throws {
+    let store = try SnippetStore(url: tempDB())
+    var t = snip("/t", "Hi {var:name|there}"); t.isTemplate = true
+    try store.insert(t)
+    #expect(try store.indexEntries().first?.isTemplate == true)
+    var bad = snip("/bad", "Hi {nope}"); bad.isTemplate = true
+    #expect(throws: StoreError.self) { try store.insert(bad) }
+    var plain = snip("/p", "Hi {nope}")                                        // plain text: braces are just text
+    try store.insert(plain)
+    plain = try store.find("/p")!; plain.isTemplate = true
+    #expect(throws: StoreError.self) { try store.update(plain) }
+    #expect(try store.snippetBodies(["/t", "/p", "/missing"]).keys.sorted() == ["/p", "/t"])
+}
+
+@Test func counterReservationsCommitOrRollBack() throws {
+    let url = tempDB()
+    let store = try SnippetStore(url: url)
+    try store.beginTransaction()
+    #expect(try store.reserveCounter("invoice") == 1)
+    #expect(try store.reserveCounter("invoice") == 2)
+    store.rollback()                                                           // failed expansion: nothing consumed
+    #expect(try store.counterValue("invoice") == 0)
+    try store.beginTransaction()
+    #expect(try store.reserveCounter("invoice") == 1)
+    try store.commit()
+    #expect(try SnippetStore(url: url).counterValue("invoice") == 1)           // persists across connections/restarts
+    try store.setCounter("invoice", to: 41)
+    try store.beginTransaction(); #expect(try store.reserveCounter("invoice") == 42); try store.commit()
+    try store.setCounter("invoice", to: nil)
+    #expect(try store.counters().isEmpty)
+}
+
+@Test func concurrentCounterReservationsNeverRepeat() async throws {
+    let url = tempDB()
+    _ = try SnippetStore(url: url)
+    let values = try await withThrowingTaskGroup(of: [Int].self) { group in
+        for _ in 0..<4 {
+            group.addTask {
+                let store = try SnippetStore(url: url, checkIntegrity: false)
+                var got: [Int] = []
+                for _ in 0..<25 {
+                    try store.beginTransaction()
+                    got.append(try store.reserveCounter("n"))
+                    try store.commit()
+                }
+                return got
+            }
+        }
+        return try await group.reduce(into: [Int]()) { $0 += $1 }
+    }
+    #expect(values.sorted() == Array(1...100))
+}
+
+@Test func variablesAreStoredAndValidated() throws {
+    let store = try SnippetStore(url: tempDB())
+    try store.setVariable("first_name", to: "Anu")
+    #expect(try store.variables() == ["first_name": "Anu"])
+    #expect(throws: StoreError.self) { try store.setVariable("1bad", to: "x") }
+    try store.setVariable("first_name", to: nil)
+    #expect(try store.variables().isEmpty)
+}
+
+@Test func archiveImportRecreatesFoldersIncludingEmptyOnes() throws {
+    let store = try SnippetStore(url: tempDB())
+    var s = snip("/x"); s.folder = "Clients"; s.folderID = UUID()               // a foreign id from another database is ignored
+    try store.importSnippets([s], folders: ["Clients", "Empty"])
+    #expect(try store.folders().map(\.name) == ["Clients", "Empty"])
+    #expect(try store.find("/x")?.folder == "Clients")
 }

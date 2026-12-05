@@ -1,5 +1,6 @@
 import Foundation
 import KeyloomCore
+import KeyloomTemplates
 import SQLite3
 
 public enum StoreError: Error, Equatable, CustomStringConvertible {
@@ -25,7 +26,7 @@ public enum StoreError: Error, Equatable, CustomStringConvertible {
 /// One SQLite connection. Not thread-safe: use from one thread, open per task, close when done
 /// (the agent opens one per reload; the CLI one per command).
 public final class SnippetStore {
-    public static let schemaVersion = 1
+    public static var schemaVersion: Int { migrations.count }
     public let url: URL
     private var db: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
@@ -38,8 +39,9 @@ public final class SnippetStore {
             .appendingPathComponent("Library/Application Support/Keyloom/keyloom.sqlite3")
     }
 
-    /// Opens (creating if needed), checks integrity and migrates.
-    public init(url: URL = SnippetStore.defaultURL(), checkIntegrity: Bool = true) throws {
+    /// Opens (creating if needed), checks integrity and migrates. `busyTimeoutMs` bounds waits for another writer
+    /// (the agent uses a short one for counter reservations so an expansion never waits long).
+    public init(url: URL = SnippetStore.defaultURL(), checkIntegrity: Bool = true, busyTimeoutMs: Int = 5000) throws {
         let requestedDir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: requestedDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let url = Self.resolved(url) else { throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot resolve \(requestedDir.path)") }
@@ -54,7 +56,7 @@ public final class SnippetStore {
         do {
             // Owner-only. SQLite creates its journal with the database file's permissions.
             chmod(url.path, 0o600)
-            try exec("PRAGMA busy_timeout = 5000")
+            try exec("PRAGMA busy_timeout = \(max(0, busyTimeoutMs))")
             // Overwrite deleted content on disk, so deleted snippets don't linger in free pages.
             try exec("PRAGMA secure_delete = ON")
             try exec("PRAGMA journal_mode = DELETE") // see docs/PHASE1.md: WAL brings no benefit for this access pattern
@@ -124,6 +126,36 @@ public final class SnippetStore {
         CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
         INSERT INTO meta (key, value) VALUES ('device_id', lower(hex(randomblob(16))));
         """,
+        // v2: folder entities (empty folders, stable ids, one-row renames), templates, counters, variables.
+        // Existing folder names become folders (case-insensitively merged); snippet data is otherwise untouched.
+        """
+        CREATE TABLE folders (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          modified_at INTEGER NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1,
+          device_id TEXT NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1))
+        ) STRICT;
+        CREATE UNIQUE INDEX folders_live_name ON folders(name COLLATE NOCASE) WHERE deleted = 0;
+        INSERT INTO folders (id, name, created_at, modified_at, revision, device_id)
+          SELECT upper(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-' || hex(randomblob(2)) || '-' ||
+                       hex(randomblob(2)) || '-' || hex(randomblob(6))),
+                 min(trim(folder)), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), 1,
+                 (SELECT value FROM meta WHERE key = 'device_id')
+          FROM snippets WHERE deleted = 0 AND folder IS NOT NULL AND trim(folder) != ''
+          GROUP BY trim(folder) COLLATE NOCASE;
+        ALTER TABLE snippets ADD COLUMN folder_id TEXT;
+        ALTER TABLE snippets ADD COLUMN is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0,1));
+        UPDATE snippets SET folder_id = (SELECT f.id FROM folders f WHERE f.name = trim(snippets.folder) COLLATE NOCASE)
+          WHERE deleted = 0 AND folder IS NOT NULL AND trim(folder) != '';
+        UPDATE snippets SET folder = NULL;
+        DROP INDEX snippets_live_folder;
+        CREATE INDEX snippets_live_folder_id ON snippets(folder_id) WHERE deleted = 0;
+        CREATE TABLE counters (name TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL, modified_at INTEGER NOT NULL) STRICT;
+        CREATE TABLE variables (name TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, modified_at INTEGER NOT NULL) STRICT;
+        """,
     ]
 
     public func currentSchemaVersion() throws -> Int { Int(try scalarInt("PRAGMA user_version") ?? 0) }
@@ -151,22 +183,28 @@ public final class SnippetStore {
 
     // MARK: reads
 
-    private static let columns = "id, name, shortcut, content, description, folder, trigger, enabled, created_at, modified_at, revision"
+    /// Snippet columns with the folder name joined in (live folders only). Use with `FROM \(Self.source)`.
+    private static let columns = """
+        s.id, s.name, s.shortcut, s.content, s.description, f.name, s.trigger, s.enabled, s.created_at, s.modified_at, s.revision,
+        s.folder_id, s.is_template
+        """
+    private static let source = "snippets s LEFT JOIN folders f ON f.id = s.folder_id AND f.deleted = 0"
 
-    /// Live snippets ordered by shortcut.
+    /// Live snippets ordered by shortcut, optionally only those in the folder with this name (case-insensitive).
     public func all(folder: String? = nil) throws -> [Snippet] {
         if let folder {
-            return try query("SELECT \(Self.columns) FROM snippets WHERE deleted = 0 AND folder = ? ORDER BY shortcut", [.text(folder)], row: Self.snippet)
+            return try query("SELECT \(Self.columns) FROM \(Self.source) WHERE s.deleted = 0 AND f.name = ? COLLATE NOCASE ORDER BY s.shortcut",
+                             [.text(folder)], row: Self.snippet)
         }
-        return try query("SELECT \(Self.columns) FROM snippets WHERE deleted = 0 ORDER BY shortcut", [], row: Self.snippet)
+        return try query("SELECT \(Self.columns) FROM \(Self.source) WHERE s.deleted = 0 ORDER BY s.shortcut", [], row: Self.snippet)
     }
 
     /// By full UUID or by exact shortcut.
     public func find(_ ref: String) throws -> Snippet? {
         if let id = UUID(uuidString: ref) {
-            return try query("SELECT \(Self.columns) FROM snippets WHERE deleted = 0 AND id = ?", [.text(id.uuidString)], row: Self.snippet).first
+            return try query("SELECT \(Self.columns) FROM \(Self.source) WHERE s.deleted = 0 AND s.id = ?", [.text(id.uuidString)], row: Self.snippet).first
         }
-        return try query("SELECT \(Self.columns) FROM snippets WHERE deleted = 0 AND shortcut = ?", [.text(ref)], row: Self.snippet).first
+        return try query("SELECT \(Self.columns) FROM \(Self.source) WHERE s.deleted = 0 AND s.shortcut = ?", [.text(ref)], row: Self.snippet).first
     }
 
     /// Case-insensitive substring search over name, shortcut, content, description and folder.
@@ -175,18 +213,31 @@ public final class SnippetStore {
             .replacingOccurrences(of: "_", with: "\\_")
         let p = Value.text("%\(escaped)%")
         return try query("""
-            SELECT \(Self.columns) FROM snippets WHERE deleted = 0 AND (
-              name LIKE ?1 ESCAPE '\\' OR shortcut LIKE ?1 ESCAPE '\\' OR content LIKE ?1 ESCAPE '\\'
-              OR description LIKE ?1 ESCAPE '\\' OR folder LIKE ?1 ESCAPE '\\')
-            ORDER BY shortcut
+            SELECT \(Self.columns) FROM \(Self.source) WHERE s.deleted = 0 AND (
+              s.name LIKE ?1 ESCAPE '\\' OR s.shortcut LIKE ?1 ESCAPE '\\' OR s.content LIKE ?1 ESCAPE '\\'
+              OR s.description LIKE ?1 ESCAPE '\\' OR f.name LIKE ?1 ESCAPE '\\')
+            ORDER BY s.shortcut
             """, [p], row: Self.snippet)
     }
 
     /// What the agent needs: enabled live snippets, minimal columns.
     public func indexEntries() throws -> [ShortcutIndex.Entry] {
-        try query("SELECT shortcut, content, trigger FROM snippets WHERE deleted = 0 AND enabled = 1", []) { s in
-            ShortcutIndex.Entry(shortcut: Self.text(s, 0), expansion: Self.text(s, 1), trigger: Trigger(rawValue: Self.text(s, 2)) ?? .immediate)
+        try query("SELECT shortcut, content, trigger, is_template FROM snippets WHERE deleted = 0 AND enabled = 1", []) { s in
+            ShortcutIndex.Entry(shortcut: Self.text(s, 0), expansion: Self.text(s, 1), trigger: Trigger(rawValue: Self.text(s, 2)) ?? .immediate,
+                                isTemplate: sqlite3_column_int64(s, 3) != 0)
         }
+    }
+
+    /// Bodies of live snippets (enabled or not) by shortcut, for `{snippet:…}` references in templates.
+    public func snippetBodies(_ shortcuts: Set<String>) throws -> [String: (content: String, isTemplate: Bool)] {
+        var out: [String: (content: String, isTemplate: Bool)] = [:]
+        for shortcut in shortcuts {
+            let rows = try query("SELECT content, is_template FROM snippets WHERE deleted = 0 AND shortcut = ?", [.text(shortcut)]) {
+                (content: Self.text($0, 0), isTemplate: sqlite3_column_int64($0, 1) != 0)
+            }
+            if let row = rows.first { out[shortcut] = row }
+        }
+        return out
     }
 
     public func counts() throws -> (live: Int, enabled: Int, tombstones: Int) {
@@ -212,12 +263,15 @@ public final class SnippetStore {
             var out = s
             out.revision = s.revision + 1
             out.modifiedAt = Date()
+            let folder = try resolveFolder(for: s)
+            out.folderID = folder?.id
+            out.folder = folder?.name
             try run("""
-                UPDATE snippets SET name = ?, shortcut = ?, content = ?, description = ?, folder = ?, trigger = ?, enabled = ?,
-                  modified_at = ?, revision = ?, device_id = ? WHERE id = ? AND revision = ? AND deleted = 0
-                """, [.text(out.name), .text(out.shortcut), .text(out.content), .optText(out.description), .optText(out.folder),
-                      .text(out.trigger.rawValue), .int(out.enabled ? 1 : 0), .int(Self.ms(out.modifiedAt)), .int(Int64(out.revision)),
-                      .text(deviceID), .text(s.id.uuidString), .int(Int64(s.revision))])
+                UPDATE snippets SET name = ?, shortcut = ?, content = ?, description = ?, folder_id = ?, is_template = ?, trigger = ?,
+                  enabled = ?, modified_at = ?, revision = ?, device_id = ? WHERE id = ? AND revision = ? AND deleted = 0
+                """, [.text(out.name), .text(out.shortcut), .text(out.content), .optText(out.description), .optText(folder?.id.uuidString),
+                      .int(out.isTemplate ? 1 : 0), .text(out.trigger.rawValue), .int(out.enabled ? 1 : 0), .int(Self.ms(out.modifiedAt)),
+                      .int(Int64(out.revision)), .text(deviceID), .text(s.id.uuidString), .int(Int64(s.revision))])
             if sqlite3_changes(db) == 0 {
                 let exists = try scalarInt("SELECT revision FROM snippets WHERE id = ? AND deleted = 0", [.text(s.id.uuidString)])
                 if let current = exists { throw StoreError.conflict("snippet changed elsewhere (revision \(current), expected \(s.revision))") }
@@ -231,41 +285,187 @@ public final class SnippetStore {
     public func delete(id: UUID) throws {
         try transaction {
             try run("""
-                UPDATE snippets SET deleted = 1, name = '', content = '', description = NULL, folder = NULL,
+                UPDATE snippets SET deleted = 1, name = '', content = '', description = NULL, folder = NULL, folder_id = NULL,
                   revision = revision + 1, modified_at = ?, device_id = ? WHERE id = ? AND deleted = 0
                 """, [.int(Self.ms(Date())), .text(deviceID), .text(id.uuidString)])
             if sqlite3_changes(db) == 0 { throw StoreError.notFound(id.uuidString) }
         }
     }
 
-    /// Moves every live snippet in `folder` to `newName` (nil or blank: no folder), in one transaction. Each moved row's
-    /// revision is bumped, as for any edit. Returns the number of snippets moved.
+    // MARK: folders
+
+    public func folders() throws -> [Folder] {
+        try query("SELECT id, name, created_at, modified_at, revision FROM folders WHERE deleted = 0 ORDER BY name COLLATE NOCASE", []) {
+            Folder(id: UUID(uuidString: Self.text($0, 0)) ?? UUID(), name: Self.text($0, 1), createdAt: Self.date(sqlite3_column_int64($0, 2)),
+                   modifiedAt: Self.date(sqlite3_column_int64($0, 3)), revision: Int(sqlite3_column_int64($0, 4)))
+        }
+    }
+
+    /// Creates a folder; a live folder with the same name (case-insensitive) is a conflict.
     @discardableResult
-    public func renameFolder(_ folder: String, to newName: String?) throws -> Int {
-        let trimmed = newName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = (trimmed?.isEmpty ?? true) ? nil : trimmed
-        if let t = target, t.count > SnippetRules.maxFolderLength {
-            throw StoreError.invalid("folder is longer than \(SnippetRules.maxFolderLength) characters")
+    public func createFolder(_ name: String) throws -> Folder {
+        try transaction { try createFolderLocked(name) }
+    }
+
+    public func renameFolder(id: UUID, to name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = SnippetRules.folderNameProblem(trimmed) { throw StoreError.invalid(p) }
+        try transaction {
+            if let other = try scalarText("SELECT id FROM folders WHERE deleted = 0 AND name = ? COLLATE NOCASE AND id != ?",
+                                          [.text(trimmed), .text(id.uuidString)]), !other.isEmpty {
+                throw StoreError.conflict("a folder named “\(trimmed)” already exists")
+            }
+            try run("UPDATE folders SET name = ?, modified_at = ?, revision = revision + 1, device_id = ? WHERE id = ? AND deleted = 0",
+                    [.text(trimmed), .int(Self.ms(Date())), .text(deviceID), .text(id.uuidString)])
+            if sqlite3_changes(db) == 0 { throw StoreError.notFound("folder \(id.uuidString)") }
         }
-        return try transaction {
+    }
+
+    /// Deletes the folder (tombstone). Its snippets are kept and become unfiled (each counts as an edit).
+    public func deleteFolder(id: UUID) throws {
+        try transaction {
             try run("""
-                UPDATE snippets SET folder = ?, revision = revision + 1, modified_at = ?, device_id = ?
-                WHERE deleted = 0 AND folder = ?
-                """, [.optText(target), .int(Self.ms(Date())), .text(deviceID), .text(folder)])
-            return Int(sqlite3_changes(db))
+                UPDATE snippets SET folder_id = NULL, revision = revision + 1, modified_at = ?, device_id = ?
+                WHERE deleted = 0 AND folder_id = ?
+                """, [.int(Self.ms(Date())), .text(deviceID), .text(id.uuidString)])
+            try run("UPDATE folders SET deleted = 1, modified_at = ?, revision = revision + 1, device_id = ? WHERE id = ? AND deleted = 0",
+                    [.int(Self.ms(Date())), .text(deviceID), .text(id.uuidString)])
+            if sqlite3_changes(db) == 0 { throw StoreError.notFound("folder \(id.uuidString)") }
         }
+    }
+
+    /// Moves snippets into a folder (nil: unfiled), in one transaction.
+    public func moveSnippets(_ ids: [UUID], toFolder folderID: UUID?) throws {
+        try transaction {
+            if let folderID, try scalarInt("SELECT 1 FROM folders WHERE deleted = 0 AND id = ?", [.text(folderID.uuidString)]) == nil {
+                throw StoreError.notFound("folder \(folderID.uuidString)")
+            }
+            for id in ids {
+                try run("""
+                    UPDATE snippets SET folder_id = ?, revision = revision + 1, modified_at = ?, device_id = ?
+                    WHERE deleted = 0 AND id = ? AND folder_id IS NOT ?
+                    """, [.optText(folderID?.uuidString), .int(Self.ms(Date())), .text(deviceID), .text(id.uuidString),
+                          .optText(folderID?.uuidString)])
+            }
+        }
+    }
+
+    private func createFolderLocked(_ name: String) throws -> Folder {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = SnippetRules.folderNameProblem(trimmed) { throw StoreError.invalid(p) }
+        if try scalarInt("SELECT 1 FROM folders WHERE deleted = 0 AND name = ? COLLATE NOCASE", [.text(trimmed)]) != nil {
+            throw StoreError.conflict("a folder named “\(trimmed)” already exists")
+        }
+        let folder = Folder(name: trimmed)
+        try run("INSERT INTO folders (id, name, created_at, modified_at, revision, device_id) VALUES (?, ?, ?, ?, 1, ?)",
+                [.text(folder.id.uuidString), .text(trimmed), .int(Self.ms(folder.createdAt)), .int(Self.ms(folder.modifiedAt)), .text(deviceID)])
+        return folder
+    }
+
+    /// The folder a write should use: `folderID` if set (must exist), else find-or-create by `folder` name, else none.
+    private func resolveFolder(for s: Snippet) throws -> (id: UUID, name: String)? {
+        if let id = s.folderID {
+            guard let name = try scalarText("SELECT name FROM folders WHERE deleted = 0 AND id = ?", [.text(id.uuidString)]) else {
+                throw StoreError.conflict("the snippet's folder no longer exists")
+            }
+            return (id, name)
+        }
+        guard let name = s.folder?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        if let row = try query("SELECT id, name FROM folders WHERE deleted = 0 AND name = ? COLLATE NOCASE", [.text(name)], row: {
+            (UUID(uuidString: Self.text($0, 0)) ?? UUID(), Self.text($0, 1))
+        }).first { return row }
+        let created = try createFolderLocked(name)
+        return (created.id, created.name)
+    }
+
+    // MARK: template counters and variables
+
+    /// Increments a counter and returns its new value (first use: 1). Must run inside `beginTransaction()`…`commit()`,
+    /// so the reservation is undone if the expansion fails before committing.
+    public func reserveCounter(_ name: String) throws -> Int {
+        precondition(inTransaction, "reserveCounter needs an open transaction")
+        guard TemplateNames.isValid(name) else { throw StoreError.invalid("invalid counter name “\(name)”") }
+        let value = try scalarInt("""
+            INSERT INTO counters (name, value, modified_at) VALUES (?, 1, ?)
+            ON CONFLICT(name) DO UPDATE SET value = value + 1, modified_at = excluded.modified_at
+            RETURNING value
+            """, [.text(name), .int(Self.ms(Date()))])
+        return Int(value ?? 1)
+    }
+
+    /// Current value (0 if never used), for previews: reading never changes a counter.
+    public func counterValue(_ name: String) throws -> Int {
+        Int(try scalarInt("SELECT value FROM counters WHERE name = ?", [.text(name)]) ?? 0)
+    }
+
+    public func counters() throws -> [(name: String, value: Int)] {
+        try query("SELECT name, value FROM counters ORDER BY name", []) { (Self.text($0, 0), Int(sqlite3_column_int64($0, 1))) }
+    }
+
+    /// Sets the value the next use continues from (the next expansion inserts value + 1). Deleting = never used.
+    public func setCounter(_ name: String, to value: Int?) throws {
+        guard TemplateNames.isValid(name) else { throw StoreError.invalid("invalid counter name “\(name)”") }
+        try transaction {
+            if let value {
+                try run("INSERT INTO counters (name, value, modified_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, modified_at = excluded.modified_at",
+                        [.text(name), .int(Int64(value)), .int(Self.ms(Date()))])
+            } else {
+                try run("DELETE FROM counters WHERE name = ?", [.text(name)])
+            }
+        }
+    }
+
+    public func variables() throws -> [String: String] {
+        Dictionary(try query("SELECT name, value FROM variables", []) { (Self.text($0, 0), Self.text($0, 1)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Sets (or with nil, removes) a template variable.
+    public func setVariable(_ name: String, to value: String?) throws {
+        guard TemplateNames.isValid(name) else { throw StoreError.invalid("invalid variable name “\(name)”") }
+        if let value, value.count > SnippetRules.maxContentLength { throw StoreError.invalid("variable value is too long") }
+        try transaction {
+            if let value {
+                try run("INSERT INTO variables (name, value, modified_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, modified_at = excluded.modified_at",
+                        [.text(name), .text(value), .int(Self.ms(Date()))])
+            } else {
+                try run("DELETE FROM variables WHERE name = ?", [.text(name)])
+            }
+        }
+    }
+
+    // MARK: explicit transactions (agent counter reservations)
+
+    public func beginTransaction() throws {
+        precondition(!inTransaction, "nested transaction")
+        try exec("BEGIN IMMEDIATE")
+        inTransaction = true
+    }
+
+    public func commit() throws {
+        defer { inTransaction = false }
+        try exec("COMMIT")
+    }
+
+    public func rollback() {
+        try? exec("ROLLBACK")
+        inTransaction = false
     }
 
     private struct DryRunRollback: Error {}
 
     /// All-or-nothing: every snippet is validated and conflict-checked (against the database and each other) before commit.
     /// `dryRun` runs the identical checks and inserts, then rolls back.
-    public func importSnippets(_ snippets: [Snippet], dryRun: Bool = false) throws {
-        do { try importLocked(snippets, dryRun: dryRun) } catch is DryRunRollback {}
+    public func importSnippets(_ snippets: [Snippet], folders: [String] = [], dryRun: Bool = false) throws {
+        do { try importLocked(snippets, folders: folders, dryRun: dryRun) } catch is DryRunRollback {}
     }
 
-    private func importLocked(_ snippets: [Snippet], dryRun: Bool) throws {
+    private func importLocked(_ snippets: [Snippet], folders: [String], dryRun: Bool) throws {
         try transaction {
+            // Empty folders from the archive; existing names (case-insensitive) are reused, not duplicated.
+            for name in folders where try scalarInt("SELECT 1 FROM folders WHERE deleted = 0 AND name = ? COLLATE NOCASE",
+                                                    [.text(name.trimmingCharacters(in: .whitespacesAndNewlines))]) == nil {
+                _ = try createFolderLocked(name)
+            }
             for s in snippets { try validate(s) }
             let ids = Set(snippets.map(\.id))
             if ids.count != snippets.count { throw StoreError.conflict("archive contains duplicate ids") }
@@ -281,7 +481,7 @@ public final class SnippetStore {
             if !found.isEmpty {
                 throw StoreError.conflict(found.prefix(10).map(\.description).joined(separator: "; ") + (found.count > 10 ? " (+\(found.count - 10) more)" : ""))
             }
-            for s in snippets { try insertRow(s) }
+            for var s in snippets { s.folderID = nil; try insertRow(s) } // archives refer to folders by name
             if dryRun { throw DryRunRollback() }
         }
     }
@@ -297,18 +497,38 @@ public final class SnippetStore {
             sqlite3_close(db); return []
         }
         defer { sqlite3_close(db) }
+        // v2 keeps folder names in `folders`; recovered snippets carry the name (not the id) so `doctor --repair`
+        // recreates folders in the new database. v1 databases have the name in `snippets.folder`.
+        var folderNames: [String: String] = [:]
+        var names: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT id, name FROM folders WHERE deleted = 0", -1, &names, nil) == SQLITE_OK {
+            while sqlite3_step(names) == SQLITE_ROW { folderNames[text(names!, 0)] = text(names!, 1) }
+        }
+        sqlite3_finalize(names)
+        let base = "id, name, shortcut, content, description, folder, trigger, enabled, created_at, modified_at, revision, deleted"
+        var test: OpaquePointer?
+        let v2 = sqlite3_prepare_v2(db, "SELECT folder_id, is_template FROM snippets LIMIT 0", -1, &test, nil) == SQLITE_OK
+        sqlite3_finalize(test)
+        let columns = base + (v2 ? ", folder_id, is_template" : ", NULL, 0")
+
         var found: [UUID: Snippet] = [:]
-        func collect(_ stmt: OpaquePointer) {
-            let s = snippet(stmt)
-            if sqlite3_column_int64(stmt, 11) == 0, (try? SnippetRules.validate(s)) != nil { found[s.id] = s }
+        func collect(_ st: OpaquePointer) {
+            guard sqlite3_column_int64(st, 11) == 0 else { return }
+            let folderName = optText(st, 12).flatMap { folderNames[$0] } ?? optText(st, 5)
+            let s = Snippet(id: UUID(uuidString: text(st, 0)) ?? UUID(), name: text(st, 1), shortcut: text(st, 2), content: text(st, 3),
+                            description: optText(st, 4), folder: folderName, isTemplate: sqlite3_column_int64(st, 13) != 0,
+                            trigger: Trigger(rawValue: text(st, 6)) ?? .immediate, enabled: sqlite3_column_int64(st, 7) != 0,
+                            createdAt: date(sqlite3_column_int64(st, 8)), modifiedAt: date(sqlite3_column_int64(st, 9)),
+                            revision: Int(sqlite3_column_int64(st, 10)))
+            if (try? SnippetRules.validate(s)) != nil { found[s.id] = s }
         }
         var scan: OpaquePointer?, probe: OpaquePointer?
         defer { sqlite3_finalize(scan); sqlite3_finalize(probe) }
         var maxRowid: Int64 = 0
-        if sqlite3_prepare_v2(db, "SELECT \(columns), deleted, rowid FROM snippets NOT INDEXED", -1, &scan, nil) == SQLITE_OK {
-            while sqlite3_step(scan) == SQLITE_ROW { collect(scan!); maxRowid = max(maxRowid, sqlite3_column_int64(scan, 12)) }
+        if sqlite3_prepare_v2(db, "SELECT \(columns), rowid FROM snippets NOT INDEXED", -1, &scan, nil) == SQLITE_OK {
+            while sqlite3_step(scan) == SQLITE_ROW { collect(scan!); maxRowid = max(maxRowid, sqlite3_column_int64(scan, 14)) }
         }
-        if sqlite3_prepare_v2(db, "SELECT \(columns), deleted FROM snippets WHERE rowid = ?", -1, &probe, nil) == SQLITE_OK {
+        if sqlite3_prepare_v2(db, "SELECT \(columns) FROM snippets WHERE rowid = ?", -1, &probe, nil) == SQLITE_OK {
             // Rowids are dense here (no explicit rowids, rare deletes): probe past the last hit, give up after 1,000 misses.
             var rowid: Int64 = 1, misses = 0
             while misses < 1_000 && rowid < 10_000_000 {
@@ -325,6 +545,11 @@ public final class SnippetStore {
 
     private func validate(_ s: Snippet) throws {
         do { try SnippetRules.validate(s) } catch let e as ValidationError { throw StoreError.invalid("\(s.shortcut): \(e.description)") }
+        if s.isTemplate {
+            do { _ = try TemplateCompiler.compile(s.content) } catch let e as TemplateError {
+                throw StoreError.invalid("\(s.shortcut): template \(e.located(in: s.content))")
+            }
+        }
     }
 
     private func checkConflicts(for s: Snippet, excluding id: UUID?) throws {
@@ -343,12 +568,14 @@ public final class SnippetStore {
     }
 
     private func insertRow(_ s: Snippet) throws {
+        let folder = try resolveFolder(for: s)
         try run("""
-            INSERT INTO snippets (id, name, shortcut, content, description, folder, trigger, enabled, created_at, modified_at, revision, device_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [.text(s.id.uuidString), .text(s.name), .text(s.shortcut), .text(s.content), .optText(s.description), .optText(s.folder),
-                  .text(s.trigger.rawValue), .int(s.enabled ? 1 : 0), .int(Self.ms(s.createdAt)), .int(Self.ms(s.modifiedAt)),
-                  .int(Int64(s.revision)), .text(deviceID)])
+            INSERT INTO snippets (id, name, shortcut, content, description, folder_id, is_template, trigger, enabled, created_at, modified_at,
+              revision, device_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [.text(s.id.uuidString), .text(s.name), .text(s.shortcut), .text(s.content), .optText(s.description),
+                  .optText(folder?.id.uuidString), .int(s.isTemplate ? 1 : 0), .text(s.trigger.rawValue), .int(s.enabled ? 1 : 0),
+                  .int(Self.ms(s.createdAt)), .int(Self.ms(s.modifiedAt)), .int(Int64(s.revision)), .text(deviceID)])
     }
 
     private var inTransaction = false
@@ -431,8 +658,8 @@ public final class SnippetStore {
         try query(sql, values) { sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : sqlite3_column_int64($0, 0) }.first ?? nil
     }
 
-    private func scalarText(_ sql: String) throws -> String? {
-        try query(sql, []) { sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : Self.text($0, 0) }.first ?? nil
+    private func scalarText(_ sql: String, _ values: [Value] = []) throws -> String? {
+        try query(sql, values) { sqlite3_column_type($0, 0) == SQLITE_NULL ? nil : Self.text($0, 0) }.first ?? nil
     }
 
     private static func text(_ s: OpaquePointer, _ i: Int32) -> String {
@@ -448,7 +675,8 @@ public final class SnippetStore {
 
     private static func snippet(_ s: OpaquePointer) -> Snippet {
         Snippet(id: UUID(uuidString: text(s, 0)) ?? UUID(), name: text(s, 1), shortcut: text(s, 2), content: text(s, 3),
-                description: optText(s, 4), folder: optText(s, 5), trigger: Trigger(rawValue: text(s, 6)) ?? .immediate,
+                description: optText(s, 4), folder: optText(s, 5), folderID: optText(s, 11).flatMap(UUID.init(uuidString:)),
+                isTemplate: sqlite3_column_int64(s, 12) != 0, trigger: Trigger(rawValue: text(s, 6)) ?? .immediate,
                 enabled: sqlite3_column_int64(s, 7) != 0, createdAt: date(sqlite3_column_int64(s, 8)),
                 modifiedAt: date(sqlite3_column_int64(s, 9)), revision: Int(sqlite3_column_int64(s, 10)))
     }

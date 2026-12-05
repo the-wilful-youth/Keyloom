@@ -13,7 +13,13 @@ public struct Snippet: Codable, Equatable, Sendable {
     public var shortcut: String
     public var content: String
     public var description: String?
+    /// Folder name. Read: filled from the folder entity. Write: used to find or create a folder when `folderID` is nil
+    /// (CLI `--folder`, archives); `folderID` wins when both are set.
     public var folder: String?
+    /// Stable folder identity (schema v2). Local to one database, so archives carry `folder` (the name) instead.
+    public var folderID: UUID?
+    /// Template (docs/TEMPLATE_LANGUAGE.md) rather than plain text. Plain text never touches the template engine.
+    public var isTemplate: Bool
     public var trigger: Trigger
     public var enabled: Bool
     public var createdAt: Date
@@ -22,15 +28,16 @@ public struct Snippet: Codable, Equatable, Sendable {
     public var revision: Int
 
     public init(id: UUID = UUID(), name: String, shortcut: String, content: String, description: String? = nil,
-                folder: String? = nil, trigger: Trigger = .immediate, enabled: Bool = true,
-                createdAt: Date = Date(), modifiedAt: Date? = nil, revision: Int = 1) {
+                folder: String? = nil, folderID: UUID? = nil, isTemplate: Bool = false, trigger: Trigger = .immediate,
+                enabled: Bool = true, createdAt: Date = Date(), modifiedAt: Date? = nil, revision: Int = 1) {
         self.id = id; self.name = name; self.shortcut = shortcut; self.content = content
-        self.description = description; self.folder = folder; self.trigger = trigger; self.enabled = enabled
+        self.description = description; self.folder = folder; self.folderID = folderID; self.isTemplate = isTemplate
+        self.trigger = trigger; self.enabled = enabled
         self.createdAt = createdAt; self.modifiedAt = modifiedAt ?? createdAt; self.revision = revision
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, shortcut, content, description, folder, trigger, enabled, createdAt, modifiedAt, revision
+        case id, name, shortcut, content, description, folder, isTemplate, trigger, enabled, createdAt, modifiedAt, revision
     }
 
     /// Lenient for hand-written imports: only `shortcut` and `content` are required.
@@ -44,11 +51,25 @@ public struct Snippet: Codable, Equatable, Sendable {
                   content: try c.decode(String.self, forKey: .content),
                   description: try c.decodeIfPresent(String.self, forKey: .description),
                   folder: try c.decodeIfPresent(String.self, forKey: .folder),
+                  isTemplate: try c.decodeIfPresent(Bool.self, forKey: .isTemplate) ?? false,
                   trigger: try c.decodeIfPresent(Trigger.self, forKey: .trigger) ?? .immediate,
                   enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true,
                   createdAt: created,
                   modifiedAt: try c.decodeIfPresent(Date.self, forKey: .modifiedAt),
                   revision: try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1)
+    }
+}
+
+/// A folder (schema v2): a stable identity, so folders can be empty and renaming touches one row.
+public struct Folder: Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var createdAt: Date
+    public var modifiedAt: Date
+    public var revision: Int
+
+    public init(id: UUID = UUID(), name: String, createdAt: Date = Date(), modifiedAt: Date? = nil, revision: Int = 1) {
+        self.id = id; self.name = name; self.createdAt = createdAt; self.modifiedAt = modifiedAt ?? createdAt; self.revision = revision
     }
 }
 
@@ -71,6 +92,15 @@ public enum SnippetRules {
         if s.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control }) {
             return "shortcut contains whitespace or control characters"
         }
+        return nil
+    }
+
+    /// nil if the folder name is usable (after trimming). Uniqueness (case-insensitive) is enforced by the store.
+    public static func folderNameProblem(_ name: String) -> String? {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return "folder name is empty" }
+        if t.count > maxFolderLength { return "folder name is longer than \(maxFolderLength) characters" }
+        if t.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { return "folder name contains control characters" }
         return nil
     }
 
@@ -138,9 +168,11 @@ public struct SnippetArchive: Codable {
     public var format: String
     public var version: Int
     public var snippets: [Snippet]
+    /// All folder names, so empty folders survive a round trip. Optional: older archives don't have it.
+    public var folders: [String]?
 
-    public init(snippets: [Snippet]) {
-        format = Self.formatName; version = Self.currentVersion; self.snippets = snippets
+    public init(snippets: [Snippet], folders: [String]? = nil) {
+        format = Self.formatName; version = Self.currentVersion; self.snippets = snippets; self.folders = folders
     }
 
     public static func decode(_ data: Data) throws -> SnippetArchive {
