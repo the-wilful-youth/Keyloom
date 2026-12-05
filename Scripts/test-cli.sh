@@ -2,8 +2,10 @@
 # End-to-end CLI check against a throwaway database (never touches the real one).
 set -u
 cd "$(dirname "$0")/.."
-swift build --product keyloom >/dev/null || exit 1
-K="$(swift build --show-bin-path)/keyloom"
+# KEYLOOM_SCRATCH=/path builds in a separate scratch directory (parallel builds); default: .build.
+set -- ${KEYLOOM_SCRATCH:+--scratch-path "$KEYLOOM_SCRATCH"}
+swift build "$@" --product keyloom >/dev/null || exit 1
+K="$(swift build "$@" --show-bin-path)/keyloom"
 TMP=$(mktemp -d); export KEYLOOM_DB="$TMP/db/keyloom.sqlite3"
 trap 'rm -rf "$TMP"' EXIT
 FAIL=0
@@ -44,10 +46,179 @@ echo 'nope' > "$TMP/bad.json"
 expect 4 "import invalid json"        "$K" import "$TMP/bad.json"
 expect 0 "status"                     "$K" status
 expect 0 "reload (no wait)"           "$K" reload
+expect 2 "reload --wait nan"          "$K" reload --wait nan
+expect 2 "reload --wait negative"     "$K" reload --wait -5
 expect 0 "help"                       "$K" help
 expect 0 "add template"               "$K" add --shortcut /tpl --content 'Hi {var:name|there}' --template
 expect 4 "invalid template rejected"  "$K" add --shortcut /badt --content 'Hi {nope}' --template
 expect 0 "move to folder via edit"    "$K" edit /tpl --folder Templates
+# folders, move
+expect 0 "folder add"                 "$K" folder add Archive
+expect 4 "folder add duplicate"       "$K" folder add archive
+expect 0 "folder list"                "$K" folder list
+expect 0 "move to folder"             "$K" move /tpl Archive
+"$K" show /tpl | grep -q '^folder: *Archive$' && echo "ok   move applied" || { echo "FAIL move"; FAIL=1; }
+expect 3 "move to missing folder"     "$K" move /tpl Nowhere
+expect 0 "move --unfiled"             "$K" move /tpl --unfiled
+expect 2 "move usage"                 "$K" move /tpl
+expect 0 "folder rename"              "$K" folder rename Archive Old
+expect 3 "folder rename missing"      "$K" folder rename Archive X
+expect 0 "folder delete"              "$K" folder delete Old
+expect 2 "folder usage"               "$K" folder bogus
+# variables, counters
+expect 0 "var set"                    "$K" var set name 'Ann Lee'
+"$K" var list | grep -q 'Ann Lee' && echo "ok   var list" || { echo "FAIL var list"; FAIL=1; }
+expect 4 "var invalid name"           "$K" var set '1bad' x
+expect 0 "var unset"                  "$K" var unset name
+expect 3 "var unset missing"          "$K" var unset name
+expect 0 "counter set"                "$K" counter set invoice 41
+"$K" counter list | grep -q 'invoice *41' && echo "ok   counter list" || { echo "FAIL counter list"; FAIL=1; }
+expect 2 "counter set non-number"     "$K" counter set invoice x
+expect 0 "counter reset"              "$K" counter reset invoice
+expect 3 "counter reset missing"      "$K" counter reset invoice
+# template check
+expect 0 "template check ref"         "$K" template check /tpl
+printf 'Hi\n{nope}' > "$TMP/t.txt"
+"$K" template check --file "$TMP/t.txt" 2>&1 | grep -q 'line 2, column 1' && echo "ok   template error has line/column" || { echo "FAIL template location"; FAIL=1; }
+expect 4 "template check invalid"     "$K" template check --file "$TMP/t.txt"
+expect 3 "template check missing ref" "$K" template check /nope
+expect 2 "template usage"             "$K" template bogus
+# adapters
+printf 'shortcut,content,folder\n/c1,"a, ""b""",Imported\n/c2,"two\nlines",\n' > "$TMP/in.csv"
+expect 0 "import csv dry-run"         "$K" import --dry-run "$TMP/in.csv"
+expect 0 "import csv"                 "$K" import "$TMP/in.csv"
+"$K" show /c1 | grep -q '^a, "b"$' && echo "ok   csv quoting preserved" || { echo "FAIL csv content"; FAIL=1; }
+printf 'shortcut,content\n/ok1,x\na b,x\n' > "$TMP/bad.csv"
+expect 4 "import csv invalid record"  "$K" import "$TMP/bad.csv"
+"$K" show /ok1 >/dev/null 2>&1 && { echo "FAIL partial csv import"; FAIL=1; } || echo "ok   invalid record imports nothing"
+expect 0 "import --skip-invalid"      "$K" import --skip-invalid "$TMP/bad.csv"
+printf 'shortcut,content\n/x,"open\n' > "$TMP/broken.csv"
+expect 4 "import malformed csv"       "$K" import "$TMP/broken.csv"
+printf 'shortcut\tcontent\n/t1\ttab\n' > "$TMP/in.tsv"
+expect 0 "import tsv"                 "$K" import "$TMP/in.tsv"
+cat > "$TMP/base.yml" <<'YAML'
+matches:
+  - trigger: ":esp"
+    replace: "Today is {{d}}$|$"
+    vars:
+      - name: d
+        type: date
+        params:
+          format: "%Y-%m-%d"
+  - trigger: ":sh"
+    replace: "{{out}}"
+    vars:
+      - name: out
+        type: shell
+        params:
+          cmd: "echo hi"
+YAML
+"$K" import "$TMP/base.yml" 2>&1 | grep -q 'plain text' && echo "ok   espanso unmappable warned" || { echo "FAIL espanso warning"; FAIL=1; }
+"$K" show :esp | grep -q '{date:yyyy-MM-dd}{cursor}' && echo "ok   espanso date mapped" || { echo "FAIL espanso mapping"; FAIL=1; }
+"$K" show :sh | grep -q '^{{out}}$' && echo "ok   espanso original kept" || { echo "FAIL espanso plain"; FAIL=1; }
+cat > "$TMP/repl.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array><dict><key>phrase</key><string>On my way!</string><key>shortcut</key><string>omw</string></dict></array></plist>
+PLIST
+expect 0 "import macos plist"         "$K" import "$TMP/repl.plist"
+expect 4 "import textblaze refused"   "$K" import --format textblaze "$TMP/min.json"
+expect 2 "import bad format"          "$K" import --format bogus "$TMP/min.json"
+echo 'hello' > "$TMP/what.txt"
+expect 4 "import undetectable"        "$K" import "$TMP/what.txt"
+expect 0 "export csv"                 "$K" export --format csv "$TMP/out.csv"
+[ "$(stat -f %Lp "$TMP/out.csv")" = 600 ] && echo "ok   csv export is 0600" || { echo "FAIL csv export mode"; FAIL=1; }
+expect 0 "export overwrites"          "$K" export --format csv "$TMP/out.csv"
+printf 'shortcut,content,template\n/clip,"{clipboard}",true\n' > "$TMP/clip.csv"
+"$K" import --dry-run "$TMP/clip.csv" | grep -q 'reads the clipboard' && echo "ok   import flags clipboard templates" || { echo "FAIL clipboard note"; FAIL=1; }
+head -1 "$TMP/out.csv" | grep -q '^shortcut,content,name,folder,description,trigger,template,enabled' && echo "ok   csv header" || { echo "FAIL csv header"; FAIL=1; }
+expect 2 "export bad format"          "$K" export --format xml
+# variable flags, archive v2 export/import
+expect 0 "var set --sensitive"        "$K" var set apikey s3cret --sensitive
+"$K" var list | grep 'apikey' | grep -q 'sensitive' && echo "ok   var flags listed" || { echo "FAIL var flags"; FAIL=1; }
+"$K" var list | grep -q 's3cret' && { echo "FAIL sensitive value shown"; FAIL=1; } || echo "ok   sensitive value masked"
+expect 0 "var set keeps flags"        "$K" var set apikey s3cret2 --synced
+"$K" var list | grep apikey | grep -q 'synced,sensitive' && echo "ok   flags kept and added" || { echo "FAIL flag merge"; FAIL=1; }
+expect 2 "var set exclusive flags"    "$K" var set apikey x --synced --no-synced
+expect 0 "var set plain"              "$K" var set city Pune
+expect 0 "counter for export"         "$K" counter set inv 7
+expect 0 "export selective"           "$K" export "$TMP/sel.json" --snippets /c1 :esp --variables city --counters
+grep -q '"city"' "$TMP/sel.json" && grep -q '"inv"' "$TMP/sel.json" && ! grep -q 'apikey' "$TMP/sel.json" && ! grep -q '"/c2"' "$TMP/sel.json" \
+  && echo "ok   selective export contents" || { echo "FAIL selective export"; FAIL=1; }
+expect 3 "export unknown variable"    "$K" export "$TMP/x.json" --variables nope
+expect 3 "export unknown snippet"     "$K" export "$TMP/x.json" --snippets /nope
+expect 2 "export csv with variables"  "$K" export --format csv --variables city
+expect 0 "export everything"          "$K" export "$TMP/all.json" --variables city apikey --counters
+# backup and restore
+expect 0 "backup"                     "$K" backup "$TMP/b.sqlite3"
+[ "$(stat -f %Lp "$TMP/b.sqlite3")" = 600 ] && echo "ok   backup is 0600" || { echo "FAIL backup mode"; FAIL=1; }
+expect 4 "backup refuses existing"    "$K" backup "$TMP/b.sqlite3"
+expect 0 "backup --include-sensitive" "$K" backup "$TMP/b2.sqlite3" --include-sensitive
+expect 0 "delete after backup"        "$K" delete /c1
+expect 2 "restore needs --yes"        "$K" restore "$TMP/b.sqlite3" </dev/null
+expect 3 "restore missing file"       "$K" restore "$TMP/none.sqlite3" --yes
+expect 4 "restore non-database"       "$K" restore "$TMP/what.txt" --yes
+expect 0 "restore --yes"              "$K" restore "$TMP/b.sqlite3" --yes
+"$K" show /c1 >/dev/null 2>&1 && echo "ok   restore brought snippet back" || { echo "FAIL restore"; FAIL=1; }
+"$K" var list | grep -q apikey && { echo "FAIL sensitive var in default backup"; FAIL=1; } || echo "ok   default backup omits sensitive"
+ls "$TMP/db" | grep -q before-restore- && echo "ok   previous database kept" || { echo "FAIL before-restore copy"; FAIL=1; }
+# import archive v2 opt-ins (fresh database)
+SAVED_DB=$KEYLOOM_DB; export KEYLOOM_DB="$TMP/db2/keyloom.sqlite3"
+"$K" import "$TMP/all.json" | grep -q 'not imported (pass --include-variables)' && echo "ok   variables not imported by default" || { echo "FAIL variables note"; FAIL=1; }
+"$K" var list | grep -q city && { echo "FAIL variables imported without opt-in"; FAIL=1; } || echo "ok   no variables without opt-in"
+export KEYLOOM_DB="$TMP/db3/keyloom.sqlite3"
+expect 0 "import --include-variables --include-counters" "$K" import --include-variables --include-counters "$TMP/all.json"
+"$K" var list | grep -q 'city' && "$K" counter list | grep -q 'inv *7' && echo "ok   variables and counters imported" || { echo "FAIL opt-in import"; FAIL=1; }
+export KEYLOOM_DB=$SAVED_DB
+# exclusions
+expect 0 "exclude add"                "$K" exclude add com.apple.Terminal Terminal
+"$K" exclude list | grep -q 'com.apple.Terminal' && echo "ok   exclude list" || { echo "FAIL exclude list"; FAIL=1; }
+expect 4 "exclude invalid id"         "$K" exclude add 'bad id'
+expect 0 "exclude remove"             "$K" exclude remove com.apple.Terminal
+expect 3 "exclude remove missing"     "$K" exclude remove com.apple.Terminal
+expect 2 "exclude usage"              "$K" exclude bogus
+# forms in template check
+printf '{field:who|label=Customer|required} {select:p|Low|High}' > "$TMP/form.txt"
+"$K" template check --file "$TMP/form.txt" | grep -q 'field: *who (text; required) — Customer' && echo "ok   template check lists fields" || { echo "FAIL fields"; FAIL=1; }
+expect 0 "export --help"              "$K" export --help
+"$K" export --help | grep -q 'formulas' && echo "ok   export help warns about formulas" || { echo "FAIL export help"; FAIL=1; }
+KEYLOOM_LOGIN_START=1 "$K" version | grep -q keyloom && echo "ok   login-start marker ignored outside launchd" || { echo "FAIL S-11"; FAIL=1; }
+# sync: two databases through a temp folder; KEYLOOM_SYNC_KEYSTORE (debug builds only) keeps keys out of the Keychain
+SAVED_DB=$KEYLOOM_DB; mkdir -p "$TMP/syncdir"
+export KEYLOOM_DB="$TMP/sa/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-a.json"
+expect 0 "sync status (not set up)"   "$K" sync status
+expect 1 "sync now before setup"      "$K" sync now
+expect 3 "sync setup missing folder"  "$K" sync setup "$TMP/nowhere"
+"$K" sync setup "$TMP/syncdir" --name "Mac A" | grep -q 'Recovery code:' && { echo "FAIL code printed without flag"; FAIL=1; } || echo "ok   setup hides the recovery code"
+expect 4 "sync setup twice"           "$K" sync setup "$TMP/syncdir"
+CODE=$("$K" sync status --show-recovery-code | sed -n 's/^Recovery code: //p')
+[ -n "$CODE" ] && echo "ok   status --show-recovery-code" || { echo "FAIL no recovery code"; FAIL=1; }
+[ "$(stat -f %Lp "$TMP/sa/sync.json")" = 600 ] && echo "ok   sync.json is 0600" || { echo "FAIL sync.json mode"; FAIL=1; }
+expect 0 "add on A"                   "$K" add --shortcut /sync1 --content 'from A'
+expect 0 "sync now on A"              "$K" sync now
+export KEYLOOM_DB="$TMP/sb/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-b.json"
+expect 4 "join with bad code"         "$K" sync join "$TMP/syncdir" --recovery-code AAAA-BBBB
+echo "$CODE" | expect 0 "join with code on stdin" "$K" sync join "$TMP/syncdir" --recovery-code - --name "Mac B"
+expect 0 "sync now on B"              "$K" sync now
+"$K" show /sync1 | grep -q '^from A$' && echo "ok   snippet synced A → B" || { echo "FAIL sync A→B"; FAIL=1; }
+expect 0 "edit on B"                  "$K" edit /sync1 --content 'from B'
+expect 0 "sync now on B (push)"       "$K" sync now
+"$K" sync devices | grep -q 'Mac A' && echo "ok   devices lists peer" || { echo "FAIL devices"; FAIL=1; }
+export KEYLOOM_DB="$TMP/sa/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-a.json"
+expect 0 "sync now on A (pull)"       "$K" sync now
+"$K" show /sync1 | grep -q '^from B$' && echo "ok   edit synced B → A" || { echo "FAIL sync B→A"; FAIL=1; }
+expect 0 "sync conflicts"             "$K" sync conflicts
+expect 3 "resolve missing conflict"   "$K" sync resolve abcd1234 keep-local
+expect 2 "resolve bad resolution"     "$K" sync resolve abcd1234 keep-neither
+expect 3 "remove unknown device"      "$K" sync remove-device nope
+B_ID=$("$K" sync devices | grep 'Mac B' | awk '{print $1}')
+[ -n "$B_ID" ] && echo "ok   peer id found" || { echo "FAIL peer id"; FAIL=1; }
+"$K" sync remove-device "$B_ID" | grep -q 'New recovery code:' && { echo "FAIL code printed"; FAIL=1; } || echo "ok   remove-device hides the code"
+"$K" sync rotate-key --show-recovery-code | grep -q 'New recovery code:' && echo "ok   rotate-key shows code with flag" || { echo "FAIL rotate-key"; FAIL=1; }
+expect 0 "sync disable --forget-key"  "$K" sync disable --forget-key
+[ -e "$TMP/keys-a.json" ] && { echo "FAIL key not forgotten"; FAIL=1; } || echo "ok   key forgotten"
+expect 1 "sync now after disable"     "$K" sync now
+expect 2 "sync usage"                 "$K" sync bogus
+unset KEYLOOM_SYNC_KEYSTORE; export KEYLOOM_DB=$SAVED_DB
 expect 2 "agent: unknown action"      "$K" agent bogus
 expect 1 "agent enable needs bundle"  "$K" agent enable
 head -c 8192 /dev/urandom > "$KEYLOOM_DB"
