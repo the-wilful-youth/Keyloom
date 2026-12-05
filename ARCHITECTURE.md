@@ -111,7 +111,7 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | Tap disabled by system | Re-enable inside the callback, reset the buffer. |
 | Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event (*verify*, backlog P0-5). |
 | Snippets edited | Darwin notification → `lstat` (skip if unchanged) → rebuild the index off the main thread → swap the index only (typed characters kept). |
-| Crash | launchd restarts it after a crash signal, throttled to one start per 10 s. No state to recover. |
+| Crash | launchd restarts it after a crash signal, throttled to one start per 10 s. No state to recover. After 5 launchd starts within 120 s the agent exits 0 and stays stopped (crash-loop guard) until the user starts it. |
 | Stop (`keyloom agent stop`, logout, launchd) | SIGTERM → dispatch signal source → tap off, exit 0. Not restarted until login / start. |
 | Disable at login | `SMAppService.unregister()` from Keyloom.app or the bundled CLI. |
 | Uninstall | *(Phase 9)* App: "Remove Keyloom completely" → unregister + delete Application Support + Keychain items. Documented manual steps for drag-to-trash. |

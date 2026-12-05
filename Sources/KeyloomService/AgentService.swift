@@ -46,11 +46,35 @@ public enum AgentService {
     /// Whether launchd has the job loaded (registered and enabled), independent of whether it is running.
     public static var isLoaded: Bool { launchctl(["print", target]).status == 0 }
 
-    /// Starts the job if it isn't running (e.g. after a permission grant, since exit 77 isn't restarted).
-    @discardableResult public static func start() -> (status: Int32, output: String) { launchctl(["kickstart", target]) }
+    /// Starts the job if it isn't running (e.g. after a permission grant, since exit 77 isn't restarted). A user start
+    /// clears the crash-loop history, so a stopped-after-crashes agent gets a fresh set of attempts.
+    @discardableResult public static func start() -> (status: Int32, output: String) {
+        clearCrashLoop()
+        return launchctl(["kickstart", target])
+    }
 
     /// Kills and restarts the job.
-    @discardableResult public static func restart() -> (status: Int32, output: String) { launchctl(["kickstart", "-k", target]) }
+    @discardableResult public static func restart() -> (status: Int32, output: String) {
+        clearCrashLoop()
+        return launchctl(["kickstart", "-k", target])
+    }
+
+    // MARK: crash-loop state (written by the agent, see StartHistory)
+
+    static var supportDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Keyloom")
+    }
+
+    /// True if the agent last stopped itself because launchd kept restarting it after crashes.
+    public static var stoppedAfterCrashLoop: Bool {
+        FileManager.default.fileExists(atPath: supportDirectory.appendingPathComponent("agent-crash-loop").path)
+    }
+
+    public static func clearCrashLoop() {
+        for name in ["agent-starts", "agent-crash-loop"] {
+            try? FileManager.default.removeItem(at: supportDirectory.appendingPathComponent(name))
+        }
+    }
 
     /// Graceful stop (SIGTERM → clean exit 0). KeepAlive restarts only crashes, so it stays stopped until the next
     /// login, `start`, or Keyloom.app launch.

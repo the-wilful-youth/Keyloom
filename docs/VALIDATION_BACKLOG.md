@@ -62,6 +62,7 @@ Implementation complete; nothing below has run on hardware. Source: `Configurati
 | P2-7 | Grants survive a rebuild with the Apple Development certificate | After `bundle-app.sh`, the agent still listens/posts without re-granting | IM, PE | needs the certificate (not yet created) | – | `Scripts/sign-id.sh` | Open |
 | P2-8 | Idle cost of the login-item agent (launchd-started, `ProcessType Interactive`) | Same as the Phase 1 budgets: 0.000 % CPU, 0 wakeups, < 10 MiB at 1k | IM | – | – | plist | Open |
 | P2-9 | Disable at login | `unregister` stops the agent; not started at next login | – | – | – | AgentService | Open |
+| P2-10 | Crash-loop guard: make the agent crash at startup (debug build with a forced trap) while registered | 5th launchd start within 120 s exits 0, `agent-crash-loop` exists, no further launches in `log show`; `keyloom agent start` clears it and retries | IM | `XPC_SERVICE_NAME` may not be set for SMAppService jobs (then no guard, only the 10 s throttle) | `StartHistoryTests` | `StartHistory.swift`, agent, `AgentService` | Unit-tested |
 
 ## Phase 3 onward
 
