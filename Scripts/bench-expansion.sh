@@ -1,13 +1,14 @@
 #!/bin/sh
 # Stress/latency/edge-case run against the *running* KeyloomAgent.app using KeyloomBench.app.
-# Usage: Scripts/bench-expansion.sh [iterations=1000] [gap-ms=40]
+# Usage: Scripts/bench-expansion.sh [iterations=1000] [gap-ms=40] [extra KeyloomBench args, e.g. --template-iterations 50]
+# KEYLOOM_AGENT_APP / KEYLOOM_BENCH_APP override the bundle paths (e.g. the RC agent inside Keyloom.app).
 # Requires: KeyloomBench.app granted Input Monitoring + PostEvent, an empty TextEdit document.
 # It brings TextEdit to the front; don't touch the keyboard or mouse until it finishes.
 set -eu
 cd "$(dirname "$0")/.."
-N=${1:-1000}; GAP=${2:-40}
-AGENT=.build/arm64-apple-macosx/release/KeyloomAgent.app
-BENCH=.build/arm64-apple-macosx/release/KeyloomBench.app
+N=${1:-1000}; GAP=${2:-40}; [ $# -ge 2 ] && shift 2 || shift $#
+AGENT=${KEYLOOM_AGENT_APP:-.build/arm64-apple-macosx/release/KeyloomAgent.app}
+BENCH=${KEYLOOM_BENCH_APP:-.build/arm64-apple-macosx/release/KeyloomBench.app}
 PID=$(pgrep -x KeyloomAgent | head -1)
 [ -n "$PID" ] || { echo "KeyloomAgent.app is not running"; exit 1; }
 OUT=Benchmarks/results; mkdir -p "$OUT"; STAMP=$(date +%Y%m%d-%H%M%S)
@@ -20,7 +21,7 @@ mem() {
 BEFORE=$(mem)
 top -c d -l 100000 -s 1 -pid "$PID" -stats pid,cpu,idlew,power > "$CPU" & TOP=$!
 open -a TextEdit
-open -g -W -n --stdout "$LOG" --stderr "$LOG" "$BENCH" --args --iterations "$N" --gap-ms "$GAP" || true
+open -g -W -n --stdout "$LOG" --stderr "$LOG" "$BENCH" --args --iterations "$N" --gap-ms "$GAP" "$@" || true
 kill "$TOP" 2>/dev/null || true
 AFTER=$(mem)
 CPUSUM=$(awk -v pid="$PID" '$1==pid{n++; if(n==1)next; m++; c+=$2; if($2>mx)mx=$2; p+=$4} END{printf "samples=%d(1s) mean_cpu_pct=%.2f max_cpu_pct=%.1f mean_power=%.2f", m, c/m, mx, p/m}' "$CPU")
@@ -36,3 +37,4 @@ CPUSUM=$(awk -v pid="$PID" '$1==pid{n++; if(n==1)next; m++; c+=$2; if($2>mx)mx=$
   echo; echo '```'; cat "$LOG"; echo '```'
 } > "$REPORT"
 cat "$REPORT"
+echo "Report: $REPORT"
