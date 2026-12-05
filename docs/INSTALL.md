@@ -29,7 +29,7 @@ Releases are ad-hoc signed, so macOS sees every new version as a new app. **Afte
 
 ## Upgrade
 
-Keyloom never updates itself. Download the new release manually as in *Install*, or, once the app has a **Check for Updates** command, let it fetch a signed manifest, a signed manifest download the new version, verify its checksum and show it to you in Finder. You do the replacement:
+Keyloom never updates itself. Download the new release manually as in *Install*, or use **Check for Updates**: it fetches a manifest signed with Keyloom's update key, downloads the new version only if you confirm, verifies its checksum and shows it to you in Finder (details and limits: docs/UPDATES.md; this isn't Apple notarisation, so "Open Anyway" still applies). You do the replacement:
 
 1. Back up your snippets: Settings → Import & Export → Export All Snippets… (recommended, especially before a major version).
 2. Quit Keyloom from the menu bar icon.
@@ -53,7 +53,7 @@ A newer version may have upgraded the database format. If the older version repo
 4. Optional: if you used sync, open Keychain Access and delete the item named `com.keyloom.sync`.
 5. Optional: in System Settings → Privacy & Security → Input Monitoring (and the post-events list), remove the KeyloomAgent entry.
 
-Homebrew: `brew uninstall --cask keyloom` runs step 1 for you, and `--zap` also deletes the support folder.
+Homebrew: `brew uninstall --cask keyloom` runs step 1 for you, and `--zap` also deletes the support folder and preferences (steps 4 and 5 stay manual).
 
 ## Build from source
 

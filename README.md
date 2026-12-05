@@ -133,4 +133,4 @@ Changes: [CHANGELOG.md](CHANGELOG.md). Phase history: [docs/PHASE1.md](docs/PHAS
 
 ## License
 
-**License not yet chosen.** Until the maintainer adds a LICENSE file, the code is not legally open source.
+Keyloom is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Keyloom has no third-party source dependencies; it uses Apple system frameworks and the SQLite library that ships with macOS.

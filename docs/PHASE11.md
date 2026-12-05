@@ -15,7 +15,7 @@ Gate list: [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Planned contents: [CHAN
 
 | Blocker | Owner | Notes |
 |---|---|---|
-| **No license chosen** | maintainer | Without a LICENSE file the code isn't legally open source. `package-dist.sh` includes it only if present |
+| ~~No license chosen~~ resolved | maintainer | Apache-2.0 adopted (`LICENSE`, `NOTICE`, copyright "The Keyloom Authors"). Remaining: verify both files are in the ZIP and DMG (P9-9) |
 | **Update signing key is a placeholder** | maintainer | `Packaging/update-public-key.txt` reads `PLACEHOLDER`; the app treats updates as unverifiable. Generate the key outside the repo and back it up offline (docs/DISTRIBUTION.md) |
 | **All runtime validation pending** | maintainer + lead | Phase 10 has not run; every P*-row is Open or Unit-tested (docs/VALIDATION_BACKLOG.md) |
 | **Text Blaze sample export** | maintainer (user) | Adapter blocked; refuse-with-message ships unless a sample arrives |

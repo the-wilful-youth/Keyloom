@@ -6,7 +6,7 @@ Every gate must be checked by the maintainer before a public release. **Agents p
 
 | # | Gate | Evidence | Owner | State |
 |---|---|---|---|---|
-| 1 | **License chosen** and `LICENSE` added | file in the repo; README "License" updated; `package-dist.sh` includes it | maintainer | open |
+| 1 | **License chosen** and `LICENSE` added | Apache-2.0 adopted: `LICENSE` and `NOTICE` in the repo (copyright "The Keyloom Authors"), README "License" updated; **still to verify:** `LICENSE` and `NOTICE` inside the ZIP and DMG built by `package-dist.sh` (backlog P9-9) | maintainer | decided; packaging check open |
 | 2 | **Update signing key generated** outside the repo, public key in `Packaging/update-public-key.txt`, private key backed up offline | file no longer says `PLACEHOLDER`; `UpdateVerifier` loads it (`publicKeyFile` test) | maintainer | open |
 | 3 | **Every backlog row Done or accepted** (P0–P9, RC) | docs/VALIDATION_BACKLOG.md statuses; accepted rows list the limitation and where it's documented | maintainer, lead | open |
 | 4 | **Budgets met on the RC** (idle CPU < 0.1 %, 0 idle wakeups, < 10 MiB at 1k snippets, p95 < 20 ms) | RC section in docs/BENCHMARKS.md with raw files | lead | open |
@@ -21,7 +21,7 @@ Every gate must be checked by the maintainer before a public release. **Agents p
 
 ## Known blockers today
 
-- No license.
+- License adopted (Apache-2.0); its inclusion in the release artifacts isn't verified yet (P9-9).
 - Update key placeholder.
 - All runtime validation pending (Phase 10 not run).
 - Security: S-04 partial, S-12 open; fixed findings not runtime validated.

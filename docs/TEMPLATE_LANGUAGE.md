@@ -210,6 +210,7 @@ Attendees:
 | Template source | 20,000 characters (the snippet content limit) | save |
 | Expression nesting depth | 16 | save |
 | Nested snippet depth | 8 | evaluation |
+| Field condition reference depth (`if=`/`requiredif=` chains) | 32 (deeper = compile error; tampered lists treat deeper links as empty) | save + form |
 | Evaluated expressions (including nested snippets) | 10,000 | evaluation |
 | Template source (UTF-16 units) | 40,000 | save |
 | Output | 20,000 characters and 40,000 UTF-16 units | evaluation |

@@ -11,7 +11,7 @@ The importer reads files and nothing else. Imported content is never executed or
 | `keyloom` | Keyloom JSON archive (`keyloom export`) | Supported (format: docs/PHASE1.md) |
 | `csv`, `tsv` | Spreadsheets, hand-written lists | Supported |
 | `espanso` | Espanso match files (`match/*.yml`) | Supported for the documented basics, see below |
-| `macos` | macOS Text Replacements dragged out of System Settings | Supported. **The structure is an assumption**, see below |
+| `macos` | macOS Text Replacements dragged out of System Settings | Supported. **Verified** against a real XML export (macOS 27.3); binary plists untested with a real export |
 | `textblaze` | Text Blaze | **Not supported**: the export format isn't documented. The importer refuses with a message |
 
 `auto` (the default) detects the format from the extension (`.json`, `.csv`, `.tsv`/`.tab`, `.yml`/`.yaml`, `.plist`), then from the content (binary or XML plist, `{`, `matches:`). If neither works, it fails and asks for `--format`.
@@ -22,6 +22,8 @@ The importer reads files and nothing else. Imported content is never executed or
 - At most 100,000 records.
 - CSV/TSV: at most 200,000 characters per field and 256 columns.
 - YAML: at most 100,000 characters per line, nesting depth 32 and 2,000,000 values.
+- Property lists and JSON: nesting is bounded by the system parsers, which reject deep nesting with an error (checked up to 100,000 levels; Phase 10, `hugeAndDegenerateImportsAreBounded`).
+- Content limits count UTF-16 units as well as characters, so one character carrying thousands of combining marks is rejected, not imported.
 - Every snippet must also pass the normal snippet rules: content ≤ 20,000 characters, name ≤ 200, and so on.
 
 ## Warnings and the rejection policy
@@ -172,14 +174,23 @@ Literal text is quoted for ICU. Anything else (for example `%e` or `%Z`) falls b
 
 ## macOS Text Replacements
 
-Export from System Settings → Keyboard → Text Replacements: select the entries and drag them to the Finder. Apple's guide only says this creates a backup file (named "property list.plist" in current versions, "Text Substitutions.plist" in older ones) and doesn't describe its structure: <https://support.apple.com/guide/mac-help/mchl2a7bd795/mac>.
+**Status: verified** (Phase 10). Source: the maintainer's export of one dummy entry from macOS 27.3, file name "property list.plist", 314 bytes, an XML property list. Its exact bytes are the regression fixture in `Tests/KeyloomMigrationTests/ImporterTests.swift` (`macOSRealExportImportsExactly`) and in `Scripts/test-cli.sh`.
 
-**Assumption (unverified against an Apple specification):** the file is a property list (XML or binary) whose root is an array of dictionaries with string keys `shortcut` and `phrase`. That is the structure reported for these files, for example at <https://developer.apple.com/forums/thread/765688>.
-- Entries without both strings are skipped with a warning.
-- Mapping: `shortcut` → shortcut and name, `phrase` → plain-text content.
+Export steps: System Settings → Keyboard → Text Replacements… → select the entries → drag them to the Finder. macOS writes "property list.plist" (older versions: "Text Substitutions.plist"). Apple's guide mentions the file but not its structure: <https://support.apple.com/guide/mac-help/mchl2a7bd795/mac>. Then `keyloom import --dry-run "property list.plist"`, and without `--dry-run` once the summary looks right.
+
+Structure (as exported): a property list whose root is an array of dictionaries with string keys `phrase` and `shortcut`. The binary form (`bplist00`) goes through the same parser, since a Finder export might produce either; only the XML form has been checked against a real export.
+
+Mapping:
+- `shortcut` → shortcut and name; `phrase` → content, byte for byte.
 - The trigger is **delimiter**, because macOS replaces at a word boundary.
+- Always plain text: braces in a phrase (`{clipboard}`, `{{x}}`) are typed literally, never interpreted as a template.
+- Line breaks are kept as they are, including CRLF (`\r\n`): nothing is normalized.
+- Unicode (emoji, combining marks, right-to-left text, direction marks) is preserved exactly.
 
-To confirm the format, test the adapter with a real export (see the validation backlog).
+Limitations:
+- Shortcuts containing whitespace (macOS allows them) are rejected by Keyloom's snippet rules: the entry is skipped with a warning that quotes it, and the import fails unless `--skip-invalid` is given.
+- Duplicate shortcuts within the file are reported as `conflict:` warnings and neither entry is altered or merged. The store's all-or-nothing check then refuses the whole import, **even with `--skip-invalid`** (that flag only skips invalid records, not conflicts). Remove one entry, or rename it, and import again.
+- Entries without both strings, or with non-string values, are skipped with a warning. A root that isn't an array, or a file that isn't a property list, is an error and nothing is imported.
 
 ## Text Blaze: not supported (blocker)
 
@@ -188,7 +199,7 @@ What could be confirmed from public sources (December 2026):
 - CSV is a Text Blaze **import** format, not an export: <https://community.blaze.today/t/how-to-import-export-backup-text/42>.
 - No public documentation or sample of the JSON schema was found: field names, folder structure, or how dynamic commands (`{formtext}`, `{if}`, calculations) are encoded. The official docs (<https://blaze.today/docs/>) don't describe the export.
 
-So `--format textblaze` refuses with a message asking for a sample export, and suggests CSV as a workaround. Compatibility isn't claimed. To unblock: provide a real export (with private text removed). The adapter and fixtures will be built against it, and Text Blaze dynamic commands will map to the Phase 5 grammar (`field`, `if`, …) only where the mapping compiles and means the same.
+Text Blaze stays unsupported until a genuine, sanitized export exists. So `--format textblaze` refuses with a message asking for a sample export, and suggests CSV as a workaround. Compatibility isn't claimed. To unblock: provide a real export (with private text removed). The adapter and fixtures will be built against it, and Text Blaze dynamic commands will map to the Phase 5 grammar (`field`, `if`, …) only where the mapping compiles and means the same.
 
 ## Not supported
 
