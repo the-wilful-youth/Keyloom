@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status: **Phase 0** (architecture + minimal agent). Things marked *verify* are assumptions that have not been tested on hardware yet.
+Status: **Phase 1** (persistent snippet engine, `docs/PHASE1.md`). Phase 0 is tagged `phase0-validated`. Things marked *verify* are assumptions that have not been tested on hardware yet.
 
 ---
 
@@ -69,10 +69,15 @@ A slow callback can never stall the user's typing, and macOS has less reason to 
 For each keystroke and each distinct length L (longest first), look up `suffix(L)` in `[String: Entry]`. The cost depends on the number of distinct lengths (realistically under 20), not the snippet count. Phase 0 test: mean below 100 µs per match against 100,000 snippets in a debug build. That is only an upper bound; the real p95 comes from the Phase 2 benchmark harness. A reverse trie is the fallback if the benchmarks show a problem. Rebuilding the index produces a new immutable value, swapped on the main thread, so it's atomic.
 
 **ADR-4: SQLite through the system `libsqlite3`, with no third-party wrapper.**
-It keeps the binary at zero dependencies and ~100 KB. We write a ~300-line wrapper (prepared-statement cache, transactions, migrations). The app and CLI are the only writers; the agent opens the database **read-only**. The agent holds `(id, shortcut, flags, app_rule)` in memory and fetches the body by primary key only when a match happens (outside the tap callback). A bounded LRU caches parsed ASTs.
+It keeps the project at zero third-party dependencies. `KeyloomStorage/SnippetStore.swift` is a small wrapper (cached prepared statements, `BEGIN IMMEDIATE` transactions, `user_version` migrations, `quick_check`, salvage). *As built in Phase 1:*
+- Rollback journal, not WAL. The only reader, the agent, reads for milliseconds at startup and on reload. The writer is the short-lived CLI.
+- The agent opens a connection per reload and closes it, so it holds no file descriptor while idle. It opens read-write so SQLite can roll back a hot journal left by a crashed writer, but the agent never writes.
+- Snippet bodies are held in the in-memory index, so a match does no I/O. This is measured: 4.2 MB footprint at 1k snippets, 14 MB at 10k. Fetching the body by id when a match fires is the documented upgrade if large libraries exceed the budget.
+- Templates come later (parsed ASTs, bounded LRU).
 
 **ADR-5: XPC for commands, Darwin notification for "index changed".**
-The agent publishes a Mach service through its launchd plist. Connections are accepted only if the peer passes `NSXPCConnection.setCodeSigningRequirement` (macOS 13+), set to our Team ID and identifier. "Snippets changed" uses `notify_post("com.keyloom.index-changed")`. That carries no data, so spoofing it only causes a harmless reload from the trusted database. No TCP, no sockets on disk.
+*Phase 1 (built):* "Snippets changed" is `notify_post("com.keyloom.snippets.changed")`. It carries no data and isn't authenticated, so a spoofed post only causes a coalesced reload from the owner-only database. The agent publishes `(generation << 32) | count` with `notify_set_state` and posts `com.keyloom.agent.reloaded` after each swap. `keyloom status` and `reload --wait` read it; it's informational and spoofable.
+*Later (app-bundle phase):* commands such as pause or status go over XPC. The agent publishes a Mach service through its launchd plist and accepts only peers that pass `NSXPCConnection.setCodeSigningRequirement` (Team ID + identifier). No TCP, no sockets on disk.
 
 **ADR-6: The menu bar location is decided by measurement.**
 Option A puts an `NSStatusItem` in the agent. That pulls in AppKit, and we expect it to add several MB of footprint (*verify*). Option B is a separate menu-bar helper process. Option C has no menu bar while the app is closed; the app shows the status item when it's open. We'll measure A against the Phase 0 baseline. If it costs ≤ 5 MB footprint and no extra idle wakeups, use A. Otherwise use C, with `keyloom status` and the app as the fallback UI.
@@ -119,7 +124,10 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | `keychain-access-groups` | app, agent, CLI | shared group so all three read the sync key |
 | Developer ID signing + notarisation | distribution | US$99/yr program. Ad-hoc builds work locally, but TCC grants reset on every re-sign. |
 
-## 7. Database schema (v1)
+## 7. Database schema
+
+**As built (v1):** see `docs/PHASE1.md`. It has a single `snippets` table with a text `folder` column, UUID ids, revision, device id and tombstones, plus a `meta` table. The fuller schema below is the target for later phases (nested folders, tags, versions, sync tables), and migrations will move v1 toward it.
+
 
 ```sql
 PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA user_version = 1;
@@ -187,6 +195,10 @@ Triggers keep `snippets_fts` up to date and append to `sync_outbox` when sync is
 | Keystrokes | Persisted or exfiltrated by Keyloom | Ring buffer ≤ 64 chars in RAM. Never logged or persisted. The agent has no network code (ADR-7). Logs use OSLog `.private`; we log events, never content. |
 | Keystrokes | Another local process asks the agent for its buffer | No IPC method exposes the buffer. XPC peers must match our code-signing requirement. |
 | Snippets | Read by malware running as the user | Same-user malware can read any user file. Out of scope, documented. Optional AES-GCM for bodies marked sensitive, with the key in Keychain. |
+| Snippet database (Phase 1) | Read by other users or apps; deleted content lingering | File 0600 in a 0700 directory, `SQLITE_OPEN_NOFOLLOW`, `secure_delete`; deletes erase name and content from the tombstone. **Not encrypted at rest**: only FileVault and permissions protect it. |
+| Exports (Phase 1) | Clear-text copy left readable | `keyloom export FILE` writes 0600. stdout is the user's responsibility. |
+| Change notification (Phase 1) | Spoofed or stormed by a local process | Carries no data; it only triggers a reload from the trusted file. Reloads are coalesced (one running, one pending). |
+| Imports (Phase 1) | Oversized or malicious archive | ≤ 50 MB, ≤ 100k snippets, every field validated, all-or-nothing transaction. Content is stored as text and never evaluated. |
 | Synced data | Read by the cloud provider | Apple encryption by default. Optional Keyloom key layer: AES-GCM-256, random 96-bit nonce per field, key ID versioned; the key lives in iCloud Keychain (synchronisable). This is **E2EE only to the extent iCloud Keychain is E2EE**. We state that, and rotation re-encrypts. |
 | Agent | Tricked into expanding into the wrong window | Focus PID is checked before insertion (Phase 3). If it changed, abort. |
 | Imports | Embedded commands / malicious templates | The template language has no exec, no file or network access. Depth ≤ 8, output ≤ 1 MB, `calc` is a bounded arithmetic parser. Imports are validated before commit. |
@@ -220,14 +232,14 @@ Idle runs take ≥ 30 min, with no typing, on battery and on AC, with the app cl
 
 | Phase | Scope | Done when |
 |---|---|---|
-| **0** | Core matcher, minimal agent, idle baseline | `/kl` expands in TextEdit, Notes and Safari. Tests pass. 30-min idle baseline recorded. |
-| 1 | Xcode project, app bundle, SMAppService agent, onboarding for both permissions, single-instance | Enable/disable at login works. Agent survives app quit and `kill -9`. Grants survive a reinstall of the same signed build. |
-| 2 | SQLite storage + migrations, index from DB, change notification, CLI `list/add/remove/status/doctor` | 100k snippets: agent index load < 300 ms, match p95 < 1 ms, footprint recorded. |
-| 3 | Insertion strategies, focus validation, clipboard safety, IME/secure-input guards, delimiter mode, app rules | Compatibility matrix filled from real runs on the §19 app list. |
+| **0** ✅ | Core matcher, minimal agent, idle baseline | Done: tag `phase0-validated` (TextEdit only; see docs/BENCHMARKS.md) |
+| **1** (current) | SQLite storage + migrations, index from DB, hot reload, delimiter trigger, `keyloom` CLI, JSON import/export | docs/PHASE1.md acceptance criteria A1–A8 |
+| 2 | Xcode project, app bundle, SMAppService agent, onboarding for both permissions, single-instance, authenticated XPC | Enable/disable at login works. Agent survives app quit and `kill -9`. Grants survive a reinstall of the same signed build. |
+| 3 | Insertion strategies, focus validation, clipboard safety, IME guard, app rules | Compatibility matrix filled from real runs on the §19 app list. |
 | 4 | Template engine (parser, AST, limits, forms via app) | Fuzz test: no crash or hang on 10⁵ random templates. All syntax in the spec is covered by tests. |
 | 5 | Management UI (3-column), search panel, menu bar (ADR-6 measured) | GUI cold start < 1 s, idle footprint < 60 MB, measured. |
 | 6 | CloudKit sync, conflict UI, Sync Now | Two-Mac test: offline edits on both, then reconnect, and nothing is lost. Zero network calls with sync off (nettop). |
-| 7 | Import/export (JSON, CSV, backup, Espanso YAML) | Round-trip test. Malformed input rolls back. |
+| 7 | More import formats (CSV, Espanso YAML, backups) | Round-trip test. Malformed input rolls back. |
 | 8 | Encryption layer, key rotation | Tests for nonce uniqueness, wrong-key failure and rotation. |
 | 9 | Packaging (Universal, DMG, notarise), docs, uninstall | Clean-machine install/uninstall leaves no files or launch agents. |
 
