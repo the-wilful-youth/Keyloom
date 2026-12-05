@@ -132,6 +132,8 @@ public struct SnippetArchive: Codable {
     public static let formatName = "keyloom"
     public static let currentVersion = 1
     public static let maxSnippets = 100_000
+    /// Largest archive file accepted for import (checked before reading it).
+    public static let maxBytes: Int64 = 50_000_000
 
     public var format: String
     public var version: Int

@@ -64,6 +64,23 @@ Implementation complete; nothing below has run on hardware. Source: `Configurati
 | P2-9 | Disable at login | `unregister` stops the agent; not started at next login | – | – | – | AgentService | Open |
 | P2-10 | Crash-loop guard: make the agent crash at startup (debug build with a forced trap) while registered | 5th launchd start within 120 s exits 0, `agent-crash-loop` exists, no further launches in `log show`; `keyloom agent start` clears it and retries | IM | `XPC_SERVICE_NAME` may not be set for SMAppService jobs (then no guard, only the 10 s throttle) | `StartHistoryTests` | `StartHistory.swift`, agent, `AgentService` | Unit-tested |
 
-## Phase 3 onward
+## Phase 3 — native app and app ↔ agent IPC
+
+Implementation complete; the app has never been launched. Source: `Sources/KeyloomApp/*`, `Sources/KeyloomIPC/AgentXPC.swift`, agent `main.swift` (XPC, pause, status), `Configuration/com.keyloom.agent.plist` (`MachServices`).
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P3-1 | First launch: onboarding opens over the main window; each step's status reflects reality; the start-at-login choice is respected (on → login item; off → one-off start, Pause disabled with an explanation) | Flow completes, no unexpected prompts, Input Monitoring prompt at most once | IM, PE, Login Items | deep-link pane IDs may differ on macOS 27 | – | `OnboardingView.swift`, `AgentMonitor.swift` | Open |
+| P3-2 | Snippet CRUD in the UI: create, edit, duplicate (asks for a new shortcut), delete, enable/disable, folders (new in folder, rename, remove), multiline, Unicode/emoji; the agent picks up every change without a restart | Correct data in the DB (`keyloom list`); expansion follows | IM, PE | – | storage + core tests | `MainWindow.swift`, `SnippetEditor.swift`, `SnippetLibrary.swift`, `EditorModel.swift` | Open |
+| P3-3 | Validation and conflict messages match what the store enforces (save never fails with a message the editor didn't show), including the immediate-suffix rule | 0 mismatches | – | – | `conflictDetection`, `validationLimits` | `EditorModel.swift` | Open |
+| P3-4 | Unsaved-change protection: selection change, new, duplicate, quit, window close (draft restored on reopen); concurrent CLI edit gives a "changed elsewhere" message, not an overwrite | No silent data loss | – | – | `optimisticConcurrencyDetectsLostUpdates` | `MainWindow.swift`, `EditorModel.swift`, `AppDelegate` | Open |
+| P3-5 | Menu bar: status updates on start/stop/pause/crash (kill -9) without polling; Pause/Resume; Quit leaves the agent running; Stop asks first | Status correct within one event; agent unaffected by Quit | IM | pid reuse edge case | `agentStatusRoundTripsThroughNotifyState` | `MenuBarContent.swift`, `AgentMonitor.swift` | Open |
+| P3-6 | XPC caller validation: a different binary (ad-hoc, any identifier) connecting to `com.keyloom.agent.xpc` is rejected; >4 concurrent connections refused; a stopped agent is never launched by the app's status checks | Rejected / refused / not launched | – | designated requirement of ad-hoc code = CDHash (*verify*) | – | agent `AppCommandService`, `AgentClient` | Open |
+| P3-7 | Import/export from Settings: dry-run validation, confirmation, all-or-nothing, export 0600 | As the CLI | – | – | `importIsAllOrNothing`, CLI checks | `ArchiveTransfer.swift` | Open |
+| P3-8 | Resource use: agent idle CPU/wakeups/footprint with the XPC listener + Security linked (vs Phase 1); app footprint with the window open and menu-bar-only; window close releases the library (heap drops) | Agent budgets unchanged (< 0.1 %, 0 wakeups, < 10 MiB at 1k); app numbers recorded | IM | Security.framework load cost | – | – | Open |
+| P3-9 | Accessibility: VoiceOver labels, full keyboard navigation, contrast in light and dark mode, Dynamic Type where applicable | WCAG-style audit passes or issues filed | – | – | – | all views | Open |
+| P3-10 | Open Keyloom at login (`SMAppService.mainApp`) starts menu-bar-only, without the main window | No window at login | – | `keyAELaunchedAsLogInItem` detection | – | `AppDelegate` | Open |
+
+## Phase 4 onward
 
 Each phase adds its rows here when it lands. Phase 10 runs everything in this file on the release-candidate build, with a stable signing identity so that one grant covers the whole campaign.

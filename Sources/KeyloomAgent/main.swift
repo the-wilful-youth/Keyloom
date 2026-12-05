@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
 import KeyloomCore
+import KeyloomIPC
 import KeyloomStorage
 import notify
 import os
@@ -15,6 +16,10 @@ private let selfMarker: Int64 = 0x4B4C_4F4D // "KLOM"
 
 // Main-thread state: the tap callback, expansion and index swaps all run on the main thread, so no locks.
 private var engine = KeystrokeEngine() // snippet index + typed characters; reloads swap the index only
+/// Set by the app over XPC. Runtime only: a restarted agent starts unpaused.
+private var paused = false
+private var statusToken: Int32 = 0
+private var lastPostGranted = false
 private var tap: CFMachPort?
 private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
 /// One private-state source for the process lifetime, used only on the main thread (expand runs on the main queue).
@@ -30,6 +35,7 @@ private let resetKeys: Set<Int> = [
 
 private func handleKeyDown(_ event: CGEvent) {
     if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
+    if paused { return } // nothing is matched or buffered while paused; resume starts from an empty buffer
     // Secure Input (password fields etc.): never track. macOS normally withholds these events anyway.
     if IsSecureEventInputEnabled() { engine.reset(); return }
     // Cmd/Ctrl chords are commands, not text. Option is kept: many layouts type characters with it.
@@ -60,7 +66,9 @@ private func post(_ event: CGEvent?) {
 /// shortcut: synthetic-keystroke insertion only; Phase 3 adds AX and clipboard strategies and focus validation.
 private func expand(deleting count: Int, insert text: String) {
     // Checked per match (rare), not per keystroke: a later grant takes effect without a relaunch.
-    guard CGPreflightPostEventAccess() else {
+    let postGranted = CGPreflightPostEventAccess()
+    if postGranted != lastPostGranted { lastPostGranted = postGranted; publishStatus() }
+    guard postGranted else {
         log.notice("match detected; PostEvent unavailable, expansion skipped")
         fputs("KeyloomAgent: match detected; PostEvent unavailable, expansion skipped\n", stderr)
         return
@@ -172,6 +180,66 @@ private func requestReload() {
     }
 }
 
+// MARK: status broadcast and app commands
+
+/// Publishes the agent's state for the app (`AgentStatus`, Darwin notify state + post). Called on changes only.
+private func publishStatus(_ status: AgentStatus? = nil) {
+    let s = status ?? AgentStatus(pid: getpid(), running: true, paused: paused, postEventDenied: !lastPostGranted)
+    notify_set_state(statusToken, s.state)
+    notify_post(AgentStatus.notificationName)
+}
+
+private func setPaused(_ value: Bool) {
+    guard value != paused else { return }
+    paused = value
+    engine.reset()
+    log.info("expansion \(value ? "paused" : "resumed")")
+    publishStatus()
+}
+
+/// XPC endpoint for Keyloom.app. Accepts only peers matching the enclosing app's designated requirement, at most
+/// `AgentIPC.maxConnections` at a time. Every method is O(1) and hops to the main thread, where agent state lives.
+private final class AppCommandService: NSObject, NSXPCListenerDelegate, AgentXPC {
+    private let lock = NSLock()
+    private var active = 0
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard active < AgentIPC.maxConnections else { return false }
+        active += 1
+        connection.exportedInterface = AgentIPC.interface()
+        connection.exportedObject = self
+        connection.invalidationHandler = { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); self.active -= 1; self.lock.unlock()
+        }
+        connection.resume()
+        return true
+    }
+
+    func status(reply: @escaping (Int, Int, Bool, Bool, Bool) -> Void) {
+        DispatchQueue.main.async {
+            reply(engine.index.count, Int(generation), CGPreflightListenEventAccess(), CGPreflightPostEventAccess(), paused)
+        }
+    }
+
+    func setPaused(_ value: Bool, reply: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async { KeyloomAgent.setPaused(value); reply(paused) }
+    }
+
+    func requestPostEventAccess(reply: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async {
+            let granted = CGRequestPostEventAccess() // explicit user action in onboarding; registers/prompts once
+            lastPostGranted = CGPreflightPostEventAccess()
+            publishStatus()
+            reply(granted)
+        }
+    }
+}
+
+private var commandListener: NSXPCListener?
+private let commandService = AppCommandService()
+
 /// Process start time, for the cold-start measurement.
 private func processStartNs() -> UInt64? {
     var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
@@ -202,8 +270,40 @@ guard let instanceLock = InstanceLock.acquire(at: lockURL) else {
     say("another KeyloomAgent is already running; exiting.")
     exit(0)
 }
+notify_register_check(AgentStatus.notificationName, &statusToken)
 
-// Bounded crash-loop guard, for launchd starts only (launchd sets XPC_SERVICE_NAME to the job label). launchd restarts
+// KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
+// storage/reload path can be exercised without TCC grants.
+#if !KEYLOOM_NO_TAP
+// Listening is mandatory: without it the agent can do nothing, so exit 77. launchd does not restart it (KeepAlive =
+// crashes only), so there is no restart loop; launching Keyloom.app or `keyloom agent start` after the grant starts it.
+// The system prompt (which also lists the agent in System Settings) is requested once per user, never again: a user
+// who denied it is guided by Keyloom.app's onboarding instead of being prompted on every start.
+if !CGPreflightListenEventAccess() {
+    let asked = lockURL.deletingLastPathComponent().appendingPathComponent("input-monitoring-requested")
+    if !FileManager.default.fileExists(atPath: asked.path) {
+        FileManager.default.createFile(atPath: asked.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+        _ = CGRequestListenEventAccess()
+    }
+}
+guard CGPreflightListenEventAccess() else {
+    log.error("Input Monitoring not granted")
+    say("Input Monitoring not granted. Enable KeyloomAgent in System Settings → Privacy & Security, then relaunch.")
+    publishStatus(AgentStatus(inputMonitoringDenied: true))
+    exit(77) // EX_NOPERM
+}
+// Posting is optional: degraded mode keeps matching but skips insertion until PostEvent is granted. It is never requested
+// automatically; onboarding asks for it on an explicit click (AgentXPC.requestPostEventAccess).
+lastPostGranted = CGPreflightPostEventAccess()
+if !lastPostGranted {
+    log.error("PostEvent not granted; running degraded (no insertion)")
+    say("PostEvent not granted; running degraded: shortcuts are detected but not expanded.")
+}
+
+#endif
+
+// Bounded crash-loop guard, for launchd starts only, after the permission gate (so exit-77 starts, including on-demand
+// XPC launches while ungranted, don't count) (launchd sets XPC_SERVICE_NAME to the job label). launchd restarts
 // this job only after crashes, so StartHistory.limit starts within StartHistory.window mean a crash loop: exit 0 and
 // stay stopped (clean exits aren't restarted) until the user starts it, which clears the history. One small file
 // write per launchd start; nothing runs while idle.
@@ -218,29 +318,11 @@ if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.keyloom.agent
         FileManager.default.createFile(atPath: marker.path, contents: Data(), attributes: [.posixPermissions: 0o600])
         log.error("crash loop: \(StartHistory.limit) launchd starts within \(Int(StartHistory.window)) s; staying stopped")
         say("crash loop detected; staying stopped until started again (Keyloom.app or `keyloom agent start`).")
+        publishStatus(AgentStatus(crashLoop: true))
         exit(0)
     }
     try? FileManager.default.removeItem(at: marker)
 }
-
-// KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
-// storage/reload path can be exercised without TCC grants.
-#if !KEYLOOM_NO_TAP
-// Listening is mandatory: without it the agent can do nothing, so exit 77. launchd does not restart it (KeepAlive =
-// crashes only), so there is no restart loop; launching Keyloom.app or `keyloom agent start` after the grant starts it.
-guard CGPreflightListenEventAccess() || CGRequestListenEventAccess() else {
-    log.error("Input Monitoring not granted")
-    say("Input Monitoring not granted. Enable KeyloomAgent in System Settings → Privacy & Security, then relaunch.")
-    exit(77) // EX_NOPERM
-}
-// Posting is optional at startup: degraded mode keeps matching but skips insertion until PostEvent is granted.
-if !CGPreflightPostEventAccess() {
-    _ = CGRequestPostEventAccess() // registers the app in Settings / shows the prompt once
-    log.error("PostEvent not granted; running degraded (no insertion)")
-    say("PostEvent not granted; running degraded: shortcuts are detected but not expanded.")
-}
-
-#endif
 
 // Initial load is synchronous so the agent expands as soon as the tap is live. A failure leaves an empty index;
 // a later `keyloom reload` (after `keyloom doctor --repair`, say) recovers without a restart.
@@ -262,6 +344,8 @@ for sig in [SIGTERM, SIGINT, SIGHUP] {
     source.setEventHandler {
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         notify_cancel(changeToken)
+        commandListener?.invalidate()
+        publishStatus(AgentStatus()) // not running
         log.info("shutting down on signal \(sig)")
         say("shutting down (signal \(sig))")
         exit(0)
@@ -280,6 +364,17 @@ tap = created
 CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
 CGEvent.tapEnable(tap: created, enable: true)
 #endif
+// App commands over XPC: only for the launchd job (the Mach service exists only there) embedded in Keyloom.app.
+if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.keyloom.agent",
+   let app = AgentIPC.enclosingApp(ofAgent: Bundle.main.bundleURL),
+   let requirement = AgentIPC.designatedRequirement(of: app) {
+    let listener = NSXPCListener(machServiceName: AgentIPC.machServiceName)
+    listener.setConnectionCodeSigningRequirement(requirement)
+    listener.delegate = commandService
+    listener.resume()
+    commandListener = listener
+}
+publishStatus()
 log.info("agent running, \(engine.index.count) snippet(s)")
 if let started = processStartNs() {
     let wall = Date().timeIntervalSince1970 * 1e9

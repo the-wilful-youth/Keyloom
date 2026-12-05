@@ -24,7 +24,7 @@ Keyloom.app                                     com.keyloom.app
 
 | Event | Behaviour | Where |
 |---|---|---|
-| Enable | Launching Keyloom.app (or `Keyloom.app/Contents/MacOS/keyloom agent enable`) calls `SMAppService.agent(plistName:).register()`. launchd starts the agent now (`RunAtLoad`) and at every login. If macOS wants approval, System Settings → Login Items opens | `KeyloomApp/main.swift`, `KeyloomService/AgentService.swift` |
+| Enable | *(Phase 3: from onboarding or Settings → Startup & Agent, the user's choice; launching the app no longer enables it.)* Originally launching Keyloom.app (or `Keyloom.app/Contents/MacOS/keyloom agent enable`) calls `SMAppService.agent(plistName:).register()`. launchd starts the agent now (`RunAtLoad`) and at every login. If macOS wants approval, System Settings → Login Items opens | `KeyloomApp/main.swift`, `KeyloomService/AgentService.swift` |
 | Disable | `KeyloomApp --disable` / `keyloom agent disable` → `unregister()`; launchd stops the agent | same |
 | Login | launchd starts it in the Aqua session (`LimitLoadToSessionType`) | plist |
 | Single instance | The agent takes an exclusive `flock` on `~/Library/Application Support/Keyloom/agent.lock` (0600) before anything else. A second agent (manual `open -n`, a bench run, a stray launch) exits 0. The kernel drops the lock on exit or crash, so a stale lock can't block a restart | `KeyloomCore/InstanceLock.swift`, agent `main.swift` |
