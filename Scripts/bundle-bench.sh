@@ -19,6 +19,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-cp .build/arm64-apple-macosx/release/KeyloomBench "$APP/Contents/MacOS/KeyloomBench"
+cp "$(swift build -c release --show-bin-path)/KeyloomBench" "$APP/Contents/MacOS/KeyloomBench"
 codesign --force --sign - --identifier com.keyloom.bench "$APP"
 echo "$APP"
