@@ -166,7 +166,9 @@ public enum Importer {
 
     /// The file System Settings → Keyboard → Text Replacements writes when entries are dragged out ("Text Substitutions.plist"
     /// or "property list.plist"): a property-list array of dictionaries with `shortcut` and `phrase` strings.
-    /// Assumption (docs/MIGRATION.md): Apple doesn't document the structure; it matches files produced by macOS.
+    /// Verified against a real export (macOS 27.3, XML plist, array of {phrase, shortcut}); docs/MIGRATION.md.
+    /// Binary plists (`bplist00`) take the same path, since Finder may produce either; binary is untested with a real export.
+    /// Phrases are kept byte-for-byte (CRLF included), never compiled as templates.
     static func macOSReplacements(_ data: Data, warnings: inout [ImportWarning]) throws -> [Candidate] {
         let root: Any
         do { root = try PropertyListSerialization.propertyList(from: data, format: nil) } catch {

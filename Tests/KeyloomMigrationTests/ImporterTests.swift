@@ -323,3 +323,83 @@ private func plan(_ text: String, _ format: ImportFormat) throws -> ImportPlan {
     #expect(p.snippets[1].content == "no fields here {x}" && !p.snippets[1].isTemplate)
     #expect(p.warnings.contains { $0.rejected && $0.message.contains("separator") })
 }
+
+// MARK: macOS Text Replacements: real export (Phase 10)
+
+/// Byte-for-byte copy of the maintainer's dummy export (macOS 27.3, Finder file "property list.plist", 314 bytes).
+private let realMacOSExport = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+\t<dict>
+\t\t<key>phrase</key>
+\t\t<string>Keyloom test phrase</string>
+\t\t<key>shortcut</key>
+\t\t<string>kltest</string>
+\t</dict>
+</array>
+</plist>
+
+"""
+
+private func macPlist(_ entries: [[String: Any]], _ format: PropertyListSerialization.PropertyListFormat = .xml) throws -> Data {
+    try PropertyListSerialization.data(fromPropertyList: entries, format: format, options: 0)
+}
+
+@Test func macOSRealExportImportsExactly() throws {
+    let data = Data(realMacOSExport.utf8)
+    #expect(data.count == 314)
+    #expect(try ImportFormat.detect(data, fileExtension: "plist") == .macos)
+    #expect(try ImportFormat.detect(data, fileExtension: nil) == .macos)
+    let p = try Importer.plan(data, format: .macos)
+    #expect(p.warnings.isEmpty && p.snippets.count == 1)
+    let s = try #require(p.snippets.first)
+    #expect(s.shortcut == "kltest" && s.name == "kltest")
+    #expect(Array(s.content.utf8) == Array("Keyloom test phrase".utf8))
+    #expect(s.trigger == .delimiter && !s.isTemplate && s.enabled && s.folder == nil)
+    // The same entry as a binary plist imports identically.
+    let binary = try macPlist([["phrase": "Keyloom test phrase", "shortcut": "kltest"]], .binary)
+    #expect(try ImportFormat.detect(binary, fileExtension: "plist") == .macos)
+    let b = try Importer.plan(binary, format: .macos)
+    #expect(b.warnings.isEmpty && b.snippets.map(\.shortcut) == ["kltest"] && b.snippets[0].content == s.content)
+}
+
+@Test func macOSMalformedFiles() throws {
+    let bad = ["not a plist at all", String(realMacOSExport.prefix(200)),
+               "<plist version=\"1.0\"><dict><key>phrase</key><string>x</string></dict></plist>",
+               "<plist version=\"1.0\"><string>x</string></plist>"]
+    for b in bad { #expect(throws: ImportError.self) { try Importer.plan(Data(b.utf8), format: .macos) } }
+    let empty = try Importer.plan(try macPlist([]), format: .macos)
+    #expect(empty.snippets.isEmpty && empty.warnings.isEmpty)
+    let entries: [[String: Any]] = [["phrase": "no shortcut"], ["shortcut": "nophrase"], ["shortcut": 5, "phrase": "x"],
+                                    ["shortcut": "num", "phrase": 42], ["shortcut": "d", "phrase": Date()], ["shortcut": "ok", "phrase": "fine"]]
+    let p = try Importer.plan(try macPlist(entries), format: .macos)
+    #expect(p.snippets.map(\.shortcut) == ["ok"] && p.rejectedCount == 5)
+}
+
+@Test func macOSDuplicatesAreReportedNotMerged() throws {
+    let p = try Importer.plan(try macPlist([["shortcut": "dup", "phrase": "one"], ["shortcut": "dup", "phrase": "two"]]), format: .macos)
+    // Both kept unchanged in the plan; the conflict is a warning and the store's all-or-nothing import refuses it.
+    #expect(p.snippets.map(\.content) == ["one", "two"])
+    #expect(p.warnings.contains { $0.message.hasPrefix("conflict:") })
+}
+
+@Test func macOSPhrasesArePreservedExactly() throws {
+    let phrases = ["Café ☕️ 👩🏽‍💻", "e\u{0301}\u{0302} combining", "שלום עולם \u{202B}rtl\u{202C}", "line 1\nline 2",
+                   "crlf 1\r\ncrlf 2\r\n", "Hi {clipboard} {{name}} \\{x}", "  spaced  "]
+    let entries = phrases.enumerated().map { ["shortcut": "p\($0.offset)", "phrase": $0.element] }
+    for format in [PropertyListSerialization.PropertyListFormat.xml, .binary] {
+        let p = try Importer.plan(try macPlist(entries, format), format: .macos)
+        #expect(p.rejectedCount == 0)
+        #expect(p.snippets.map { Array($0.content.utf8) } == phrases.map { Array($0.utf8) })
+        #expect(p.snippets.allSatisfy { !$0.isTemplate })
+    }
+}
+
+@Test func macOSShortcutWithSpacesIsRejectedWithWarning() throws {
+    let p = try Importer.plan(try macPlist([["shortcut": "on my way", "phrase": "x"], ["shortcut": "omw", "phrase": "On my way!"]]), format: .macos)
+    #expect(p.snippets.map(\.shortcut) == ["omw"])
+    let w = try #require(p.warnings.first { $0.rejected })
+    #expect(w.message.hasPrefix("on my way") && w.source?.contains("phrase: x") == true)
+}
