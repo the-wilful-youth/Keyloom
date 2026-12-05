@@ -388,6 +388,7 @@ func agent(_ raw: ArraySlice<String>) throws {
         print("login item: \(login)")
         print("launchd:    \(AgentService.isLoaded ? "job loaded" : "job not loaded")")
         print("process:    \(agentPID().map { "running (pid \($0))" } ?? "not running")")
+        if AgentService.stoppedAfterCrashLoop { print("note:       stopped itself after repeated crashes; `keyloom agent start` retries") }
     case "enable":
         try needBundle()
         try AgentService.enable()

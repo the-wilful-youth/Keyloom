@@ -1,6 +1,6 @@
 # Phase 2 — Agent lifecycle
 
-Status: **implementation complete; validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P2-*). Builds and unit tests pass. Login-item registration, launchd restarts and permission behaviour have **not** been exercised on this machine.
+Status: **implementation complete; runtime validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P2-*). Not validated. Builds and unit tests pass (CI: `.github/workflows/build.yml`). Login-item registration, launchd restarts, the crash-loop guard and permission behaviour have **not** been exercised on this machine.
 
 ## Bundle layout (`Scripts/bundle-app.sh`)
 
@@ -32,6 +32,7 @@ Keyloom.app                                     com.keyloom.app
 | `keyloom agent stop` | `launchctl kill SIGTERM gui/<uid>/com.keyloom.agent` → clean exit, **not** restarted until login, `agent start` or opening Keyloom.app | `AgentService.stop` |
 | `agent start` / `restart` | `launchctl kickstart [-k]` | `AgentService` |
 | Crash | `KeepAlive = {Crashed = true}`: launchd restarts after a crash signal, at most every 10 s (`ThrottleInterval`). Nothing to recover: the buffer is RAM-only and the database is the source of truth | plist |
+| Crash loop | On each launchd start (`XPC_SERVICE_NAME == com.keyloom.agent`) the agent appends the time to `agent-starts` (≤ 5 entries, 0600). The 5th start within 120 s means it keeps crashing: it writes `agent-crash-loop`, logs, and exits 0, which launchd doesn't restart. It stays stopped until the user starts it (Keyloom.app, `keyloom agent start/restart`), which clears both files. A normal later start removes the marker. Evaluated once per start: no timers | `KeyloomCore/StartHistory.swift`, agent, `AgentService` |
 | Permission missing | Exit 77, **not** restarted (not a crash), so there is no restart loop or periodic wakeup while ungranted. After the grant, opening Keyloom.app calls `kickstart` (Phase 3 onboarding will do it automatically) | agent, `KeyloomApp` |
 | Duplicate / stopped | Exit 0, not restarted | plist |
 | Process priority | `ProcessType = Interactive`: not CPU/IO-throttled like Background jobs, so the tap callback stays responsive. The agent is idle between events anyway | plist |
@@ -43,6 +44,7 @@ Exit codes: 0 clean (stop, duplicate), 77 Input Monitoring missing, 1 tap creati
 - `LifecycleTests.secondInstanceLockIsRefusedUntilTheFirstIsReleased`: lock exclusion, release on close, mode 0600.
 - `LifecycleTests.launchAgentRestartsOnlyAfterCrashes`: the plist restarts only crashes, uses `BundleProgram`, has no periodic triggers.
 - `LifecycleTests.appBundleConfigurationIsConsistent`: bundle IDs, executable name, embedded agent path.
+- `StartHistoryTests` (3): loop detection at 5 starts in 120 s, spread-out starts and clock jumps aren't loops, bounded history, parsing.
 - `Scripts/test-cli.sh`: `agent` usage errors and the refusal outside the bundle (38 checks in total).
 
 ## Known limitations
@@ -51,6 +53,7 @@ Exit codes: 0 clean (stop, duplicate), 77 Input Monitoring missing, 1 tap creati
 - The lock lives in the real Application Support folder even when `KEYLOOM_DB` points elsewhere (deliberate: the benchmark agent and the login agent exclude each other).
 - When the agent runs as a login item, its stderr goes nowhere; diagnostics are in the unified log (`log stream --predicate 'subsystem == "com.keyloom.agent"'`). Content is never logged.
 - `SMAppService` reports `notFound` for a never-registered agent; `keyloom agent status` words it as "not registered (or Keyloom.app is incomplete)".
-- A deterministic crash at startup restarts every 10 s (launchd throttle) until fixed or disabled. There is no crash-loop breaker yet.
+- The crash-loop guard counts launchd starts, so a few legitimate restarts close together (e.g. several crashes caused by one bad snippet import) also count. Five within two minutes is deliberately generous. A user start always resets it.
+- `XPC_SERVICE_NAME` identifying launchd starts is observed behaviour, not documented API (*verify*, P2-10). If it's absent, the guard simply never triggers and launchd's 10 s throttle applies.
 - Moving Keyloom.app after registration invalidates the registration until the app is opened again (macOS behaviour, *verify*).
 - No XPC yet: the app talks to the agent only through the database + change notification and launchd. Authenticated XPC arrives with the Phase 3 app.

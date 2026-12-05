@@ -203,6 +203,26 @@ guard let instanceLock = InstanceLock.acquire(at: lockURL) else {
     exit(0)
 }
 
+// Bounded crash-loop guard, for launchd starts only (launchd sets XPC_SERVICE_NAME to the job label). launchd restarts
+// this job only after crashes, so StartHistory.limit starts within StartHistory.window mean a crash loop: exit 0 and
+// stay stopped (clean exits aren't restarted) until the user starts it, which clears the history. One small file
+// write per launchd start; nothing runs while idle.
+if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "com.keyloom.agent" {
+    let dir = lockURL.deletingLastPathComponent()
+    let historyFile = dir.appendingPathComponent("agent-starts"), marker = dir.appendingPathComponent("agent-crash-loop")
+    let previous = (try? String(contentsOf: historyFile, encoding: .utf8)).map(StartHistory.parse) ?? []
+    let (history, crashLoop) = StartHistory.record(previous, now: Date().timeIntervalSince1970)
+    FileManager.default.createFile(atPath: historyFile.path, contents: Data(StartHistory.format(history).utf8),
+                                   attributes: [.posixPermissions: 0o600])
+    if crashLoop {
+        FileManager.default.createFile(atPath: marker.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+        log.error("crash loop: \(StartHistory.limit) launchd starts within \(Int(StartHistory.window)) s; staying stopped")
+        say("crash loop detected; staying stopped until started again (Keyloom.app or `keyloom agent start`).")
+        exit(0)
+    }
+    try? FileManager.default.removeItem(at: marker)
+}
+
 // KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
 // storage/reload path can be exercised without TCC grants.
 #if !KEYLOOM_NO_TAP
