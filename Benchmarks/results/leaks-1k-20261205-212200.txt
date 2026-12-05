@@ -1,0 +1,27 @@
+Process 72249 is not debuggable. Due to security restrictions, leaks can only show or save contents of readonly memory of restricted processes.
+
+Process:         KeyloomAgent [72249]
+Path:            /Users/USER/*/KeyloomAgent.app/Contents/MacOS/KeyloomAgent
+Load Address:    0x10250c000
+Identifier:      com.keyloom.agent
+Version:         0.1.0 (1)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  launchd [1]
+Target Type:     live task
+
+Date/Time:       2026-12-05 21:22:00.029 +0530
+Launch Time:     2026-12-05 21:05:14.610 +0530
+OS Version:      macOS 27.3 (26C5056a)
+Report Version:  7
+Analysis Tool:   /usr/bin/leaks
+
+Physical footprint:         5457K
+Physical footprint (peak):  5473K
+Idle exit:                  untracked
+----
+
+leaks Report Version: 4.0
+Process 72249: 4574 nodes malloced for 860 KB
+Process 72249: 0 leaks for 0 total leaked bytes.
+
