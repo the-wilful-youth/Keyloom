@@ -249,7 +249,7 @@ func importFile(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: [], flags: ["dry-run"])
     let path = try a.one("file")
     let size = fileSize(URL(fileURLWithPath: path))
-    guard size <= 50_000_000 else { throw Failure(.invalid, "\(path) is larger than 50 MB") }
+    guard size <= SnippetArchive.maxBytes else { throw Failure(.invalid, "\(path) is larger than 50 MB") }
     let data: Data
     do { data = try Data(contentsOf: URL(fileURLWithPath: path)) } catch { throw Failure(.error, "cannot read \(path): \(error.localizedDescription)") }
     let archive: SnippetArchive
