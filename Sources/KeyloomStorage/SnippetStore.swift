@@ -223,8 +223,15 @@ public final class SnippetStore {
         }
     }
 
+    private struct DryRunRollback: Error {}
+
     /// All-or-nothing: every snippet is validated and conflict-checked (against the database and each other) before commit.
-    public func importSnippets(_ snippets: [Snippet]) throws {
+    /// `dryRun` runs the identical checks and inserts, then rolls back.
+    public func importSnippets(_ snippets: [Snippet], dryRun: Bool = false) throws {
+        do { try importLocked(snippets, dryRun: dryRun) } catch is DryRunRollback {}
+    }
+
+    private func importLocked(_ snippets: [Snippet], dryRun: Bool) throws {
         try transaction {
             for s in snippets { try validate(s) }
             let ids = Set(snippets.map(\.id))
@@ -242,6 +249,7 @@ public final class SnippetStore {
                 throw StoreError.conflict(found.prefix(10).map(\.description).joined(separator: "; ") + (found.count > 10 ? " (+\(found.count - 10) more)" : ""))
             }
             for s in snippets { try insertRow(s) }
+            if dryRun { throw DryRunRollback() }
         }
     }
 

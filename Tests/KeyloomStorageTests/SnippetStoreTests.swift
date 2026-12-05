@@ -195,3 +195,11 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     #expect(entries.count == 10_000)
     #expect(t < .seconds(2)) // generous debug bound; real numbers in docs/BENCHMARKS.md
 }
+
+@Test func dryRunImportChecksEverythingAndChangesNothing() throws {
+    let store = try SnippetStore(url: tempDB())
+    try store.insert(snip("/exists"))
+    #expect(throws: StoreError.self) { try store.importSnippets([snip("/exists")], dryRun: true) }
+    try store.importSnippets([snip("/new")], dryRun: true)
+    #expect(try store.counts().live == 1)
+}
