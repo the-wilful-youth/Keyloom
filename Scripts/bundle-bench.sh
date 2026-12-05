@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds KeyloomBench.app (com.keyloom.bench), ad-hoc signed, so the harness holds its own TCC grants.
+# Builds KeyloomBench.app (com.keyloom.bench), signed per Scripts/sign-id.sh, so the harness holds its own TCC grants.
 # Does not touch KeyloomAgent.app.
 set -eu
 cd "$(dirname "$0")/.."
+. Scripts/sign-id.sh
 swift build -c release --product KeyloomBench
 APP=.build/arm64-apple-macosx/release/KeyloomBench.app
 mkdir -p "$APP/Contents/MacOS"
@@ -20,5 +21,5 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 cp "$(swift build -c release --show-bin-path)/KeyloomBench" "$APP/Contents/MacOS/KeyloomBench"
-codesign --force --sign - --identifier com.keyloom.bench "$APP"
+codesign --force --sign "$SIGN_ID" --identifier com.keyloom.bench "$APP"
 echo "$APP"

@@ -45,6 +45,8 @@ expect 4 "import invalid json"        "$K" import "$TMP/bad.json"
 expect 0 "status"                     "$K" status
 expect 0 "reload (no wait)"           "$K" reload
 expect 0 "help"                       "$K" help
+expect 2 "agent: unknown action"      "$K" agent bogus
+expect 1 "agent enable needs bundle"  "$K" agent enable
 head -c 8192 /dev/urandom > "$KEYLOOM_DB"
 expect 5 "corrupt database detected"  "$K" list
 expect 5 "doctor reports corruption"  "$K" doctor
