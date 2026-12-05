@@ -8,8 +8,10 @@ import CoreGraphics
 
 let agentMarker: Int64 = 0x4B4C_4F4D // must match KeyloomAgent's selfMarker
 let benchMarker: Int64 = 0x4B4C_4245
+// The stress loop uses /kl. Edge cases need the fixtures from Scripts/gen-dataset.py in the agent's database.
 let expected = "Keyloom expanded this ✓"
 let shortcutBackspaces = 3 // "/kl"
+var currentExpected = expected
 let kDelete: CGKeyCode = 51, kLeft: CGKeyCode = 123
 
 func arg(_ name: String, _ def: Int) -> Int {
@@ -60,7 +62,7 @@ let callback: CGEventTapCallBack = { _, type, event, _ in
             var n = 0; var buf = [UniChar](repeating: 0, count: 32)
             event.keyboardGetUnicodeString(maxStringLength: 32, actualStringLength: &n, unicodeString: &buf)
             agentText += String(utf16CodeUnits: buf, count: n)
-            if agentText.hasSuffix(expected) { completedAt = t } // suffix: a recursive expansion still counts as expanded
+            if agentText.hasSuffix(currentExpected) { completedAt = t } // suffix: a recursive expansion still counts as expanded
         }
     }
     return Unmanaged.passUnretained(event)
@@ -79,10 +81,10 @@ CGEvent.tapEnable(tap: tap, enable: true)
 func textEditFrontmost() -> Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" }
 
 /// Runs a case: types `seq` with `marker`, then waits up to `timeoutMs` for the agent's output.
-func runCase(_ seq: [Key], marker: Int64 = benchMarker, timeoutMs: Int = 1000,
+func runCase(_ seq: [Key], marker: Int64 = benchMarker, timeoutMs: Int = 1000, expecting text: String = expected,
              done: @escaping (_ expanded: Bool, _ latencyNs: UInt64?, _ backspaces: Int, _ events: Int) -> Void) {
     guard textEditFrontmost() else { out("ABORT: TextEdit is no longer frontmost"); exit(3) }
-    agentBackspaces = 0; agentText = ""; agentEvents = 0; completedAt = nil; lastKeyAt = 0
+    agentBackspaces = 0; agentText = ""; agentEvents = 0; completedAt = nil; lastKeyAt = 0; currentExpected = text
     for k in seq { post(k, marker: marker) }
     let start = now()
     func poll() {
@@ -106,7 +108,10 @@ func pct(_ s: [UInt64], _ p: Double) -> Double {
 }
 
 // MARK: edge cases, then the stress loop
-struct Edge { let name: String; let seq: [Key]; let marker: Int64; let expect: Bool }
+struct Edge {
+    let name: String; let seq: [Key]; let marker: Int64; let expect: Bool
+    var text = expected, backspaces = shortcutBackspaces
+}
 let edges: [Edge] = [
     .init(name: "plain shortcut", seq: keys("/kl"), marker: benchMarker, expect: true),
     .init(name: "rapid burst prefix 'abc/kl'", seq: keys("abc/kl"), marker: benchMarker, expect: true),
@@ -114,6 +119,14 @@ let edges: [Edge] = [
     .init(name: "caret move '/k←l' must not expand", seq: keys("/k") + [.code(kLeft)] + keys("l"), marker: benchMarker, expect: false),
     .init(name: "events stamped with agent marker must be ignored (recursion guard)", seq: keys("/kl"), marker: agentMarker, expect: false),
     .init(name: "unicode prefix 'é✓日本/kl'", seq: keys(" é✓日本/kl"), marker: benchMarker, expect: true),
+    // Phase 1 fixtures
+    .init(name: "multiline body '/ml'", seq: keys("/ml"), marker: benchMarker, expect: true, text: "Line one\nLine two"),
+    .init(name: "unicode shortcut ';café' + emoji body", seq: keys(";café"), marker: benchMarker, expect: true, text: "☕️ coffee 👩🏽‍💻", backspaces: 5),
+    .init(name: "delimiter trigger 'brb␣'", seq: keys(" brb "), marker: benchMarker, expect: true, text: "be right back ", backspaces: 4),
+    .init(name: "delimiter needs word boundary 'xbrb␣'", seq: keys(" xbrb "), marker: benchMarker, expect: false),
+    .init(name: "overlap: longest wins '/email' over 'mail'", seq: keys("/email"), marker: benchMarker, expect: true, text: "EMAIL-LONG", backspaces: 6),
+    .init(name: "overlap: 'mail' alone", seq: keys(" mail"), marker: benchMarker, expect: true, text: "MAIL-SHORT", backspaces: 4),
+    .init(name: "disabled snippet '/off' must not expand", seq: keys("/off"), marker: benchMarker, expect: false),
 ]
 var edgeFailures = 0
 var latencies: [UInt64] = []
@@ -123,8 +136,9 @@ var badEvents = 0
 func runEdges(_ i: Int) {
     guard i < edges.count else { out(""); runStress(0); return }
     let e = edges[i]
-    runCase(e.seq, marker: e.marker, timeoutMs: e.expect ? 1000 : 500) { expanded, _, bs, _ in
-        let ok = expanded == e.expect && (!expanded || bs == shortcutBackspaces)
+    runCase(e.seq, marker: e.marker, timeoutMs: e.expect ? 1000 : 500, expecting: e.text) { expanded, _, bs, events in
+        // negative cases: any agent output at all is a failure, whatever text it produced
+        let ok = e.expect ? (expanded && bs == e.backspaces) : events == 0
         if !ok { edgeFailures += 1 }
         out("EDGE \(ok ? "PASS" : "FAIL") \(e.name) (expanded=\(expanded) agentBackspaces=\(bs))")
         post(.code(36), marker: benchMarker) // Return: separate cases and reset the agent buffer
