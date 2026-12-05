@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status: **Phase 2** (agent lifecycle). Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
+Status: **Phase 3** (native app) implemented; Phase 4 next. Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
 
 ---
 
@@ -77,10 +77,10 @@ It keeps the project at zero third-party dependencies. `KeyloomStorage/SnippetSt
 
 **ADR-5: XPC for commands, Darwin notification for "index changed".**
 *Phase 1 (built):* "Snippets changed" is `notify_post("com.keyloom.snippets.changed")`. It carries no data and isn't authenticated, so a spoofed post only causes a coalesced reload from the owner-only database. The agent publishes `(generation << 32) | count` with `notify_set_state` and posts `com.keyloom.agent.reloaded` after each swap. `keyloom status` and `reload --wait` read it; it's informational and spoofable.
-*Later (app-bundle phase):* commands such as pause or status go over XPC. The agent publishes a Mach service through its launchd plist and accepts only peers that pass `NSXPCConnection.setCodeSigningRequirement` (Team ID + identifier). No TCP, no sockets on disk.
+*Phase 3 (built, docs/PHASE3.md):* commands (`status`, `setPaused`, `requestPostEventAccess`) go over NSXPC to the Mach service `com.keyloom.agent.xpc`, advertised in the LaunchAgent plist. The agent accepts only peers matching the **enclosing Keyloom.app's designated requirement** (its CDHash when ad-hoc; identifier + certificate when signed), at most 4 at a time. The app checks the embedded agent's requirement in return. Status is broadcast with `com.keyloom.agent.status` (pid + flags, informational). No TCP, no sockets on disk.
 
-**ADR-6: The menu bar location is decided by measurement.**
-Option A puts an `NSStatusItem` in the agent. That pulls in AppKit, and we expect it to add several MB of footprint (*verify*). Option B is a separate menu-bar helper process. Option C has no menu bar while the app is closed; the app shows the status item when it's open. We'll measure A against the Phase 0 baseline. If it costs ≤ 5 MB footprint and no extra idle wakeups, use A. Otherwise use C, with `keyloom status` and the app as the fallback UI.
+**ADR-6: The menu bar lives in the app, not the agent.** *(Decided in Phase 3.)*
+Option A (an `NSStatusItem` in the agent) was rejected without measuring: it would pull AppKit into the process that sees keystrokes and break the GUI/agent separation. Chosen: a variant of C. Keyloom.app shows a `MenuBarExtra` and, by default, stays as a menu-bar-only app (no Dock icon) after its window closes. "Open Keyloom at login" (`SMAppService.mainApp`, off by default) puts it in the menu bar at login. With the app closed, there's no menu bar item and expansion keeps working; `keyloom agent status` remains the CLI fallback. The app's footprint is measured in Phase 10, not assumed.
 
 **ADR-7: Sync only in the app process, never in the agent.**
 The agent has no network code and, in signed builds, no network entitlement. That's a strong privacy property: the only process that sees keystrokes can't send them anywhere. *Cost:* remote changes arrive when the app next runs. Pushes from CloudKit can relaunch the app headlessly (*verify* in Phase 6). If that doesn't work, a sync helper is a separate small process, still not the agent.
@@ -240,8 +240,8 @@ Feature-first since 2026-12-05: each phase ships working code with unit and regr
 |---|---|---|---|
 | **0** ✅ | Core matcher, minimal agent, idle baseline | Tag `phase0-validated` (TextEdit only) | Backlog P0-* |
 | **1** ✅ impl. | SQLite storage + migrations, index from DB, hot reload, delimiter trigger, `keyloom` CLI, JSON import/export | Done; reload-during-typing defect fixed (unit-tested) | Backlog P1-* (not validated, no tag) |
-| **2** (current) | Agent lifecycle: `Keyloom.app` bundle with the agent embedded as an `SMAppService` LaunchAgent, enable/disable at login, single instance, graceful shutdown (SIGTERM → clean exit), crash recovery (launchd `KeepAlive` with throttling, no state to lose), `keyloom agent` status/start/stop | Builds and unit tests pass; register/unregister code paths in place | Login-start, kill -9 restart, throttle, grants survive rebuild |
-| 3 | Native SwiftUI app: menu bar (ADR-6), snippet management (list/detail/editor, folders), search panel, settings, permission onboarding; authenticated XPC app ↔ agent | Feature-complete UI over the existing store | GUI cold start, footprint, accessibility audit |
+| **2** ✅ impl. | Agent lifecycle: `Keyloom.app` bundle with the agent embedded as an `SMAppService` LaunchAgent, enable/disable at login, single instance, graceful shutdown (SIGTERM → clean exit), crash recovery (launchd `KeepAlive` with throttling, no state to lose), `keyloom agent` status/start/stop | Builds and unit tests pass; register/unregister code paths in place | Login-start, kill -9 restart, throttle, grants survive rebuild |
+| **3** ✅ impl. | Native SwiftUI app: menu bar (ADR-6), snippet management (list/detail/editor, folders), search panel, settings, permission onboarding; authenticated XPC app ↔ agent | Feature-complete UI over the existing store | GUI cold start, footprint, accessibility audit |
 | 4 | Dynamic templates: placeholders, variables, dates/times, clipboard references, cursor positioning (lexer, parser, AST, limits, cached evaluation) | All syntax covered by tests; fuzz harness exists | Fuzz run, per-app cursor positioning |
 | 5 | Advanced forms (app-hosted), conditional logic, reusable snippet workflows | Forms round-trip through XPC; logic tested | Form latency, multi-app behaviour |
 | 6 | Optional, secure cross-device sync (CloudKit `CKSyncEngine` provider, outbox, conflicts, optional AES-GCM key layer); everything works offline | Provider behind `SyncProvider`; offline unaffected; needs the paid program to run for real | Two-Mac offline/merge test, `nettop` with sync off |

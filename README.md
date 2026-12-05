@@ -2,7 +2,7 @@
 
 A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, no AppKit and no timers.
 
-**Status: Phase 2** (agent lifecycle). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+**Status: Phase 3** (native app; Phase 2 agent lifecycle below it). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
 Requires macOS 14+.
 
@@ -14,14 +14,16 @@ Scripts/test.sh          # unit tests (Swift Testing)
 Scripts/test-cli.sh      # end-to-end CLI checks against a throwaway database
 ```
 
-## Install as a login item (Phase 2)
+## The app
 
 ```sh
-APP=$(Scripts/bundle-app.sh | tail -1)        # Keyloom.app with the agent, CLI and LaunchAgent plist inside
-open "$APP"                                   # enables the agent at login and starts it (approve in Login Items if asked)
+APP=$(Scripts/bundle-app.sh | tail -1)        # Keyloom.app: SwiftUI app + embedded agent + CLI + LaunchAgent plist
+open "$APP"                                   # first launch shows the welcome guide (permissions, start at login)
 "$APP/Contents/MacOS/keyloom" agent status    # login item, launchd job, process
-"$APP/Contents/MacOS/keyloom" agent stop|start|restart|disable
+"$APP/Contents/MacOS/keyloom" agent stop|start|restart|enable|disable
 ```
+
+The app manages snippets (folders, search, editor with preview), and from the menu bar you can pause or resume expansion. Quitting the app leaves expansion running; stopping the agent is a separate action. See docs/PHASE3.md.
 
 The agent restarts only after a crash. A clean stop, or exit 77 for missing permissions, stays stopped until the next login or until you open Keyloom.app. Signing uses your "Apple Development" certificate when one exists, so permissions survive rebuilds; otherwise it falls back to ad-hoc (`Scripts/sign-id.sh`).
 
