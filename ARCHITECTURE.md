@@ -126,7 +126,7 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 | App Sandbox | app: yes (*verify* SMAppService + sandbox). Agent: **attempt** sandbox with no network (*verify* that event taps and posting work sandboxed; Apple allows listen taps in sandbox since 10.15). |
 | `com.apple.developer.icloud-container-identifiers`, `icloud-services=CloudKit`, `aps-environment` | app | needs the paid program + provisioning profile |
 | `keychain-access-groups` | app, agent, CLI | shared group so all three read the sync key |
-| Developer ID signing + notarisation | distribution | US$99/yr program. Ad-hoc builds work locally, but TCC grants reset on every re-sign. |
+| Developer ID signing + notarisation | distribution | Paid program, **not used for now**: free identities (Apple Development, project self-signed, ad-hoc) per docs/DISTRIBUTION.md. Developer ID later needs no architectural change. |
 
 ## 7. Database schema
 
