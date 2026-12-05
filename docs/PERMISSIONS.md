@@ -70,3 +70,12 @@ The maintainer reports:
 | Services menu / Share extension | None | Not automatic: user picks text manually | Not an expander |
 
 If "System & App Protection Override" grants more than PostEvent (its scope on 27.3 isn't documented here), Keyloom's code doesn't need anything beyond `ListenEvent` + `PostEvent`. Prefer the narrowest toggle the OS offers.
+
+## Signing identity and Keyloom.app (Phase 2)
+
+- `Scripts/sign-id.sh` picks the identity for every bundle script: `$SIGN_ID`, else the first **Apple Development** certificate in the login keychain, else ad-hoc (`-`).
+- **Ad-hoc:** the designated requirement is the CDHash, so every rebuild needs Input Monitoring and PostEvent granted again.
+- **Apple Development certificate:** the requirement is identifier + certificate, so grants survive rebuilds. To create one: Xcode → Settings → Accounts → add your Apple ID (a free account works) → Manage Certificates → + → Apple Development.
+- **Inside Keyloom.app** the agent keeps its own bundle (`Contents/Library/LoginItems/KeyloomAgent.app`, `com.keyloom.agent`). The grant belongs to the agent, not to Keyloom.app or the CLI. `bundle-app.sh` copies the signed agent without re-signing it, so the copy inside the app and the standalone build have the same identity.
+- Launched by launchd as a login item, the agent is its own responsible process, the same as when launched with `open`.
+- Rollback copies of the granted builds: `artifacts/phase0-validated-b67b415a`, `artifacts/phase1-integration-4ee7a9d2` and `artifacts/phase1-fix-f28b6437` (local, git-ignored).

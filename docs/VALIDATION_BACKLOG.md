@@ -1,0 +1,68 @@
+# Validation backlog
+
+Development is feature-first (see ARCHITECTURE.md §12): Phases 2–9 build the application, and **Phase 10 is one coordinated validation campaign**. Every test deferred until then is listed here, with what it must show. Nothing in this file has been validated unless its status says so.
+
+Status values:
+- **Open:** not run.
+- **Unit-tested:** logic covered by automated tests; not run on the real agent with permissions.
+- **Measured (old build):** run once on an earlier binary (results in docs/BENCHMARKS.md); must be repeated on the release candidate.
+- **Done:** validated on the release candidate.
+
+Permissions: **IM** = Input Monitoring, **PE** = PostEvent (both for the agent; the bench harness needs its own pair). "Bench" means `KeyloomBench.app` driving TextEdit.
+
+Raw results so far: docs/BENCHMARKS.md (Phase 0 §§1–10, Phase 1 §11).
+
+## Phase 0 — matcher and minimal agent (carried forward)
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P0-1 | App compatibility matrix: Safari/Chrome textareas, Notes, Mail, VS Code, Terminal, Slack (single-line, multiline, Unicode, delimiter) | Correct text in every app → 100 % or a documented per-app strategy | IM, PE, manual | Electron/terminals handle synthetic backspace/Unicode differently | none (manual) | `Sources/KeyloomAgent/main.swift` (`expand`) | Open |
+| P0-2 | Password field / Secure Input | No keystrokes seen, no expansion → 0 expansions | IM, manual | macOS normally withholds events; the agent also resets on `IsSecureEventInputEnabled()` | none | `Sources/KeyloomAgent/main.swift` (`handleKeyDown`) | Open |
+| P0-3 | Non-US layout (e.g. German, `/` = ⇧7), dead keys (⌥e e) | Layout-produced characters match; dead keys reset conservatively → documented behaviour holds | IM, PE, manual | dead-key composition yields length-0 events | `ShortcutIndexTests` (buffer only) | `handleKeyDown` | Open |
+| P0-4 | IME active (Japanese Romaji, Chinese Pinyin) | No expansion from raw keys the IME consumes → 0 unintended expansions | IM, PE, manual | **known gap** until Phase 8 adds an input-source guard | none | `handleKeyDown` | Open (known gap) |
+| P0-5 | Sleep/wake, fast user switching, screen lock | Tap re-enabled, buffer reset, expansion works after wake → works without restart | IM, PE, manual | tap disabled by the system | none | `callback` (`tapDisabledBy…`) | Open |
+| P0-6 | Revoke PostEvent while running (degraded mode) | Matches detected, nothing typed, stderr notice; re-grant works without relaunch | IM, PE toggled, manual | – | none | `expand` | Open |
+| P0-7 | Switching apps during an expansion | No text lands in the wrong app → 0 misdirected insertions (Phase 3 focus check) | IM, PE, manual | no focus validation before insertion yet | none | `expand` | Open |
+| P0-8 | Energy in watts | Idle and active energy per process → report only; no claim without this | root (`sudo powermetrics`) | top's POWER is relative | none | – | Open |
+| P0-9 | Multi-hour / multi-day stability | No crash, no growth over ≥ 8 h of normal use → flat footprint, 0 leaks | IM, PE | – | none | – | Open |
+| P0-10 | Disk writes by the agent | No writes except stderr → 0 agent file writes (`fs_usage`) | root | static check only so far | none | – | Open (static check passed) |
+
+## Phase 1 — persistent snippet engine
+
+Phase 1 is **implementation complete; validation deferred.** The integration run on agent `4ee7a9d2…` found one defect, missed expansions when a reload lands mid-shortcut. It was fixed in `KeystrokeEngine` and unit-tested, but the fixed agent (`f28b6437…`) has never run with permissions.
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P1-1 | Reload during typing, real agent: `Scripts/bench-reload-storm.sh 500 0.1`, then 5,000 at intervals 1 s, 0.2 s, 0.1 s, back-to-back | 0 missed, 0 unintended, 0 recursion at every rate | IM, PE (agent + bench) | the old build missed 4/500 at ~10 reloads/s | `KeystrokeEngineTests` (14 tests) | `Sources/KeyloomCore/KeystrokeEngine.swift`, agent `install` | Unit-tested |
+| P1-2 | Matching snippet changes mid-typing (edit, delete/disable, rename, trigger change) | Behaviour exactly as in docs/PHASE1.md "Reload during typing" | IM, PE | – | `KeystrokeEngineTests` | same | Unit-tested |
+| P1-3 | Notification flood: ≥ 10,000 `com.keyloom.snippets.changed` posts in a tight loop on an unchanged database | 0 database reads (no "index #" log lines), agent CPU bounded and back to 0 % afterwards, expansions still work | IM | unauthenticated notification | `fileStampChangesOnEveryWriteAndNotOtherwise` | agent `requestReload`, `SnippetStore.fileStamp` | Unit-tested |
+| P1-4 | All 13 bench edge cases with the corrected recursion grading | 13/13 PASS | IM, PE | – | bench source | `Benchmarks/KeyloomBench/main.swift` | Open (old bench: 12/13 + false positive) |
+| P1-5 | Dataset scaling 10/100/1k/10k: startup, index load, reload, DB size, footprint, RSS, p50–max | p95 < 20 ms; < 10 MiB at 1k (10k reported) | IM, PE | – | `matchingScalesTo100kSnippets`, `indexLoadAt10kSnippetsIsFast` | `Scripts/bench-dataset.sh` | Measured (old build) |
+| P1-6 | 10,000-expansion stress on the 1k dataset with checkpoints; `leaks`, `heap`, `vmmap` | 100 %, flat after warm-up, 0 leaks | IM, PE | single 22.5 ms sample seen once | – | `Scripts/bench-expansion.sh` | Measured (old build) |
+| P1-7 | 30-min uninterrupted idle | 0.000 % CPU, 0 idle wakeups, no DB fd | IM | old build: +0.11 s CPU time, cause undetermined | – | `Scripts/measure-idle.sh` | Measured (old build) |
+| P1-8 | Restart persistence and live reload after restart | Snippets persist; CLI change applies without restart | IM, PE | – | `persistsAcrossReopen` | agent startup | Measured (old build) |
+| P1-9 | App-switch reset via `eventTargetUnixProcessID` (type `/k`, focus another app by script, type `l`) | No expansion | IM, PE, manual | the field may be 0 at the session tap, in which case the reset never fires (fail-safe) | `appSwitchDuringReloadStillResets` (engine only) | `KeystrokeEngine.target`, `handleKeyDown` | Open |
+| P1-10 | Failed reload and repair on the real agent | Last index kept; repair keeps the damaged file; reload after repair | IM, PE | rows on damaged pages are lost | `corruptDatabaseIsDetectedAndSalvageable`, CLI checks | agent `requestReload`, CLI `doctor` | Measured (old build) |
+| P1-11 | Security checks: concurrent CLI writers, invalid imports, isolation, no network (`nm`, `lsof`, `nettop`), no persisted keystroke logs | As in BENCHMARKS.md §11.4.5 | IM | same-user processes can write the DB / post notifications (documented limitation) | storage concurrency/import tests, `Scripts/test-cli.sh` | Storage, CLI | Measured (old build) |
+| P1-12 | Manual checklist in docs/PHASE1.md (per-app `/kl`, `/ml`, `;café`, `brb␣`, live add) | All ✅ or documented | IM, PE, manual | – | – | – | Open |
+| P1-13 | Investigate the 22.5 ms max-latency sample and the +0.11 s idle CPU time | Explained or not reproduced | IM, PE | – | – | – | Open |
+
+## Phase 2 — agent lifecycle
+
+Implementation complete; nothing below has run on hardware. Source: `Configuration/com.keyloom.agent.plist`, `Sources/KeyloomService/AgentService.swift`, `Sources/KeyloomApp/main.swift`, `Sources/KeyloomCore/InstanceLock.swift`, agent `main.swift`, `Scripts/bundle-app.sh`.
+
+| ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
+|---|---|---|---|---|---|---|---|
+| P2-1 | Open Keyloom.app on a clean account: registration, Login Items approval prompt, agent starts | Agent running within 2 s of approval; appears as "Keyloom" in Login Items | Login Items approval, IM, PE | ad-hoc builds may behave differently from signed ones in Login Items | `appBundleConfigurationIsConsistent` | KeyloomApp, AgentService | Open |
+| P2-2 | Log out and in / reboot | Agent running after login without opening the app | IM, PE | – | `launchAgentRestartsOnlyAfterCrashes` | plist | Open |
+| P2-3 | `kill -9` / `kill -SEGV` the agent | Restarted by launchd within ~10 s; expands again | IM, PE | throttle may delay restart | same | plist | Open |
+| P2-4 | `keyloom agent stop`, logout, `kill -TERM` | Clean exit 0 (unified log "shutting down"), not restarted; `agent start` brings it back | IM | an expansion mid-post when SIGTERM arrives | none (signal path untested) | agent signal sources | Open |
+| P2-5 | Start without Input Monitoring | Exit 77, **no** restarts (no repeated launches in `log show`); after the grant, opening Keyloom.app starts it | IM revoked | – | plist test | agent gate, KeyloomApp | Open |
+| P2-6 | Second instance (`open -n` the agent while the login agent runs; bench-dataset while enabled) | Second exits 0; never two expansions per shortcut | IM, PE | the lock is in the real Application Support even with `KEYLOOM_DB` | `secondInstanceLockIsRefusedUntilTheFirstIsReleased` | InstanceLock | Unit-tested |
+| P2-7 | Grants survive a rebuild with the Apple Development certificate | After `bundle-app.sh`, the agent still listens/posts without re-granting | IM, PE | needs the certificate (not yet created) | – | `Scripts/sign-id.sh` | Open |
+| P2-8 | Idle cost of the login-item agent (launchd-started, `ProcessType Interactive`) | Same as the Phase 1 budgets: 0.000 % CPU, 0 wakeups, < 10 MiB at 1k | IM | – | – | plist | Open |
+| P2-9 | Disable at login | `unregister` stops the agent; not started at next login | – | – | – | AgentService | Open |
+
+## Phase 3 onward
+
+Each phase adds its rows here when it lands. Phase 10 runs everything in this file on the release-candidate build, with a stable signing identity so that one grant covers the whole campaign.

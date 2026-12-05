@@ -130,7 +130,7 @@ Scripts/measure-idle.sh 1800 30                                  # 30 min, no ty
 
 ## 11. Phase 1 — persistent snippet engine
 
-Status: **integration run done 2026-12-05; NOT validated.** One defect found (missed expansions when a reload lands mid-shortcut, §11.4.6); fix awaits approval because it needs an agent rebuild and re-grant. Everything below is labelled with how it was produced.
+Status: **integration run done 2026-12-05 on agent `4ee7a9d2…`; NOT validated.** It found one defect (§11.4.6), since fixed in source and unit-tested; the fixed build hasn't been measured. All re-runs are deferred to Phase 10 (docs/VALIDATION_BACKLOG.md). Everything below is labelled with how it was produced.
 
 ### 11.1 Datasets (`Scripts/gen-dataset.py`, deterministic)
 
@@ -276,7 +276,7 @@ Staged batches of 100/400/500/4,000/5,000 on one agent (pid 72249), right after 
 
 **Observed:** with ~10 index swaps per second (`keyloom reload` in a loop on the 10k dataset), 496/500 expanded and the `mail` edge case missed (`stress-20261205-215423`). No incorrect text and no extra events; the shortcut simply didn't fire.
 **Root cause (code inspection):** `install()` in `Sources/KeyloomAgent/main.swift` replaces the typing buffer with an empty one on every swap. Keys typed before the swap are forgotten, so a shortcut straddling a reload can't match. With normal use (a reload only after a CLI change) the window is a single reload, but it's real.
-**Proposed fix (not applied: changes the agent binary, needs a rebuild and re-grant):** carry the buffered characters into the new buffer (trimmed to the new capacity) instead of starting empty, plus a unit test. Re-run this test and the 1k bench afterwards.
+**Fix (applied after this run, unit-tested only):** the per-keystroke state moved to `KeystrokeEngine`; a reload replaces only the index and keeps the typed characters (docs/PHASE1.md "Reload during typing", 14 regression tests). Built into agent `f28b6437…`, not yet measured: VALIDATION_BACKLOG P1-1.
 An earlier attempt (`stress-20261205-215354`) aborted after one case because TextEdit lost focus; the harness stops by design.
 
 ### 11.5 Phase 0 vs Phase 1

@@ -2,7 +2,7 @@
 
 A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, no AppKit and no timers.
 
-**Status: Phase 1** (persistent snippet engine, branch `phase-1`). Snippets live in a local SQLite database and are managed with the `keyloom` CLI; the running agent picks up changes without a restart. Phase 0 is tagged `phase0-validated`. Design: [ARCHITECTURE.md](ARCHITECTURE.md); this phase: [docs/PHASE1.md](docs/PHASE1.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+**Status: Phase 2** (agent lifecycle). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
 Requires macOS 14+.
 
@@ -14,7 +14,18 @@ Scripts/test.sh          # unit tests (Swift Testing)
 Scripts/test-cli.sh      # end-to-end CLI checks against a throwaway database
 ```
 
-## Run the agent
+## Install as a login item (Phase 2)
+
+```sh
+APP=$(Scripts/bundle-app.sh | tail -1)        # Keyloom.app with the agent, CLI and LaunchAgent plist inside
+open "$APP"                                   # enables the agent at login and starts it (approve in Login Items if asked)
+"$APP/Contents/MacOS/keyloom" agent status    # login item, launchd job, process
+"$APP/Contents/MacOS/keyloom" agent stop|start|restart|disable
+```
+
+The agent restarts only after a crash. A clean stop, or exit 77 for missing permissions, stays stopped until the next login or until you open Keyloom.app. Signing uses your "Apple Development" certificate when one exists, so permissions survive rebuilds; otherwise it falls back to ad-hoc (`Scripts/sign-id.sh`).
+
+## Run the agent directly
 
 `Scripts/bundle-agent.sh` builds an ad-hoc-signed `KeyloomAgent.app` (bundle ID `com.keyloom.agent`). Launched with `open`, the app holds its own permissions instead of borrowing a terminal's:
 

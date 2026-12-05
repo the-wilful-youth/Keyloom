@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status: **Phase 1** (persistent snippet engine, `docs/PHASE1.md`). Phase 0 is tagged `phase0-validated`. Things marked *verify* are assumptions that have not been tested on hardware yet.
+Status: **Phase 2** (agent lifecycle). Phase 0 is tagged `phase0-validated`; Phase 1 is implementation complete, validation deferred (`docs/PHASE1.md`, `docs/VALIDATION_BACKLOG.md`). Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet.
 
 ---
 
@@ -13,7 +13,7 @@ Status: **Phase 1** (persistent snippet engine, `docs/PHASE1.md`). Phase 0 is ta
 | F1 | System-wide expansion needs a `CGEventTap`. Reading keys needs **Input Monitoring**; posting keys/AX needs **Accessibility**. Both are per-binary TCC grants, attributed to the *responsible* process. | The agent must be its own signed binary with a stable bundle ID, or a rebuild/re-sign (or a Terminal launch) changes who holds the grant. Onboarding has to explain both permissions. |
 | F2 | When Secure Input is on (password fields, some terminals), macOS doesn't deliver keystrokes to taps. | Expansion can't work there. That's correct behaviour, so we show it in the UI instead of working around it. |
 | F3 | A listen-only tap can't swallow or delay events. An active tap can, but macOS disables it if the callback is slow. | Use listen-only (ADR-2). After a match, delete the typed shortcut with synthetic backspaces. |
-| F4 | `SMAppService.agent(plistName:)` (macOS 13+) needs the plist inside the app bundle at `Contents/Library/LaunchAgents`, and the app must be signed. | You need an app bundle and Xcode (or a hand-built bundle) before launch-at-login works. **This machine has Command Line Tools only**, so Phase 1 needs Xcode. |
+| F4 | `SMAppService.agent(plistName:)` (macOS 13+) needs the plist inside the app bundle at `Contents/Library/LaunchAgents`, and the app must be signed. | Phase 2 builds the final bundle layout: `Keyloom.app` with the agent embedded and its plist in `Contents/Library/LaunchAgents`, assembled by SwiftPM + scripts. Xcode 27.2 is installed; dev builds will use an Apple Development certificate (none created yet), so TCC grants survive rebuilds. |
 | F5 | CloudKit needs the iCloud entitlement, a container and a provisioning profile, which means a **paid Apple Developer Program membership (US$99/yr)**. Developer ID notarisation needs the same membership. | Unsigned or ad-hoc builds run locally with sync off. Sync is a signed-build-only feature. |
 | F6 | CloudKit push (`aps-environment`) belongs to an app bundle. A bare launchd executable doesn't get CloudKit pushes in a clean way. | Sync runs in the app process, not the agent (ADR-7). This also keeps the process that sees keystrokes off the network. |
 | F7 | CloudKit private DB data is encrypted at rest by Apple. Fields in `encryptedValues` are end-to-end encrypted only when the user has Advanced Data Protection on. | We don't claim app-level E2EE unless the optional Keyloom key layer (§9) is on, and we document what that layer covers. |
@@ -101,16 +101,20 @@ They need AppKit/SwiftUI. Keeping them in the app keeps the agent lean. Cold sta
 
 ## 5. Process lifecycle
 
+*As built in Phase 2 (`docs/PHASE2.md`).* Keyloom.app registers the embedded LaunchAgent with `SMAppService`; the agent bundle (`com.keyloom.agent`) is nested unchanged under `Contents/Library/LoginItems`.
+
 | Event | Agent behaviour |
 |---|---|
-| Login | launchd starts it (if enabled). Startup: open DB read-only, build index, create tap. |
-| Permission missing | No Input Monitoring: log it, exit 77, and launchd throttles restarts. No PostEvent: **degraded mode**: keep matching, skip insertion, and re-check PostEvent on each match so a later grant takes effect without a relaunch. `--diagnose` reports listening and posting separately, without prompting. |
+| Login | launchd starts it (registered + enabled). Startup: single-instance `flock`, permission gate, synchronous index load, tap. |
+| Second instance | `flock` on `~/Library/Application Support/Keyloom/agent.lock` fails → exit 0 (not restarted). |
+| Permission missing | No Input Monitoring: exit 77, **not restarted** (KeepAlive restarts crashes only), so no restart loop. Opening Keyloom.app or `keyloom agent start` starts it after the grant. No PostEvent: **degraded mode**: keep matching, skip insertion, re-check PostEvent on each match. `--diagnose` reports both without prompting. |
 | Tap disabled by system | Re-enable inside the callback, reset the buffer. |
-| Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event. *(Phase 1: also reset on `NSWorkspace` session notifications, through a CF notification centre, since the agent has no AppKit.)* |
-| Snippets edited | Darwin notification → rebuild the index off the main thread → swap. |
-| Crash | launchd restarts it. There's no state to recover: the buffer is ephemeral, the DB is the source of truth. |
-| Quit from app / `keyloom stop` | `SMAppService.unregister()` for "disable at login", or an XPC `shutdown` (clean exit, launchd doesn't restart it). |
-| Uninstall | App: "Remove Keyloom completely" → unregister + delete Application Support + Keychain items. Documented manual steps for drag-to-trash. |
+| Sleep / wake, fast user switch | The tap survives; the buffer resets on the next mouse/focus event (*verify*, backlog P0-5). |
+| Snippets edited | Darwin notification → `lstat` (skip if unchanged) → rebuild the index off the main thread → swap the index only (typed characters kept). |
+| Crash | launchd restarts it after a crash signal, throttled to one start per 10 s. No state to recover. |
+| Stop (`keyloom agent stop`, logout, launchd) | SIGTERM → dispatch signal source → tap off, exit 0. Not restarted until login / start. |
+| Disable at login | `SMAppService.unregister()` from Keyloom.app or the bundled CLI. |
+| Uninstall | *(Phase 9)* App: "Remove Keyloom completely" → unregister + delete Application Support + Keychain items. Documented manual steps for drag-to-trash. |
 
 ## 6. Permissions & entitlements
 
@@ -230,18 +234,24 @@ Idle runs take ≥ 30 min, with no typing, on battery and on AC, with the app cl
 
 ## 12. Roadmap and acceptance criteria
 
-| Phase | Scope | Done when |
-|---|---|---|
-| **0** ✅ | Core matcher, minimal agent, idle baseline | Done: tag `phase0-validated` (TextEdit only; see docs/BENCHMARKS.md) |
-| **1** (current) | SQLite storage + migrations, index from DB, hot reload, delimiter trigger, `keyloom` CLI, JSON import/export | docs/PHASE1.md acceptance criteria A1–A8 |
-| 2 | Xcode project, app bundle, SMAppService agent, onboarding for both permissions, single-instance, authenticated XPC | Enable/disable at login works. Agent survives app quit and `kill -9`. Grants survive a reinstall of the same signed build. |
-| 3 | Insertion strategies, focus validation, clipboard safety, IME guard, app rules | Compatibility matrix filled from real runs on the §19 app list. |
-| 4 | Template engine (parser, AST, limits, forms via app) | Fuzz test: no crash or hang on 10⁵ random templates. All syntax in the spec is covered by tests. |
-| 5 | Management UI (3-column), search panel, menu bar (ADR-6 measured) | GUI cold start < 1 s, idle footprint < 60 MB, measured. |
-| 6 | CloudKit sync, conflict UI, Sync Now | Two-Mac test: offline edits on both, then reconnect, and nothing is lost. Zero network calls with sync off (nettop). |
-| 7 | More import formats (CSV, Espanso YAML, backups) | Round-trip test. Malformed input rolls back. |
-| 8 | Encryption layer, key rotation | Tests for nonce uniqueness, wrong-key failure and rotation. |
-| 9 | Packaging (Universal, DMG, notarise), docs, uninstall | Clean-machine install/uninstall leaves no files or launch agents. |
+Feature-first since 2026-12-05: each phase ships working code with unit and regression tests, while permission-dependent tests, benchmarks and manual compatibility runs go to `docs/VALIDATION_BACKLOG.md`. Phase 10 runs them all on one release-candidate build. Known correctness or security defects are still fixed when found.
+
+| Phase | Scope | Done when (implementation) | Deferred to Phase 10 |
+|---|---|---|---|
+| **0** ✅ | Core matcher, minimal agent, idle baseline | Tag `phase0-validated` (TextEdit only) | Backlog P0-* |
+| **1** ✅ impl. | SQLite storage + migrations, index from DB, hot reload, delimiter trigger, `keyloom` CLI, JSON import/export | Done; reload-during-typing defect fixed (unit-tested) | Backlog P1-* (not validated, no tag) |
+| **2** (current) | Agent lifecycle: `Keyloom.app` bundle with the agent embedded as an `SMAppService` LaunchAgent, enable/disable at login, single instance, graceful shutdown (SIGTERM → clean exit), crash recovery (launchd `KeepAlive` with throttling, no state to lose), `keyloom agent` status/start/stop | Builds and unit tests pass; register/unregister code paths in place | Login-start, kill -9 restart, throttle, grants survive rebuild |
+| 3 | Native SwiftUI app: menu bar (ADR-6), snippet management (list/detail/editor, folders), search panel, settings, permission onboarding; authenticated XPC app ↔ agent | Feature-complete UI over the existing store | GUI cold start, footprint, accessibility audit |
+| 4 | Dynamic templates: placeholders, variables, dates/times, clipboard references, cursor positioning (lexer, parser, AST, limits, cached evaluation) | All syntax covered by tests; fuzz harness exists | Fuzz run, per-app cursor positioning |
+| 5 | Advanced forms (app-hosted), conditional logic, reusable snippet workflows | Forms round-trip through XPC; logic tested | Form latency, multi-app behaviour |
+| 6 | Optional, secure cross-device sync (CloudKit `CKSyncEngine` provider, outbox, conflicts, optional AES-GCM key layer); everything works offline | Provider behind `SyncProvider`; offline unaffected; needs the paid program to run for real | Two-Mac offline/merge test, `nettop` with sync off |
+| 7 | Import/export/migration (CSV, Espanso YAML, TextExpander-style formats, backups), integrations | Round-trip tests; malformed input rolls back | Large real-world imports |
+| 8 | Security, privacy and compatibility: insertion strategies (keys/AX/clipboard), focus validation, clipboard safety, IME guard, Secure Input UX, per-app rules | Strategies and guards implemented with tests | Compatibility matrix, IME/Secure Input, security audit |
+| 9 | Packaging: Universal binary, stable Developer ID signing, hardened runtime, notarisation prep, DMG, uninstall | Reproducible signed build script | Clean-machine install/uninstall |
+| 10 | Comprehensive validation, benchmarking, bug fixing, optimisation | Every backlog row Done; budgets met; release blockers fixed | – |
+| 11 | Public v1.0.0 release | Phase 10 signed off by the maintainer | – |
+
+Budgets that hold throughout (checked in Phase 10, never relaxed to ship): agent idle CPU < 0.1 % with 0 idle wakeups, agent footprint < 10 MiB at 1k snippets, expansion p95 < 20 ms, no polling, no network in the agent, no persisted keystrokes.
 
 ## 13. Known risks
 

@@ -1,6 +1,6 @@
 # Phase 1 — Persistent Snippet Engine: plan
 
-Status: integration validation run on branch `phase-1-validation` (agent CDHash `4ee7a9d2…`); **not yet validated**, one open defect (see "Integration validation"). Baseline: tag `phase0-validated` (agent CDHash `b67b415a…`).
+Status: **implementation complete; final validation deferred to Phase 10** (docs/VALIDATION_BACKLOG.md, P1-1 … P1-13). Phase 1 is **not validated**: no `phase1-validated` tag exists. The integration run on agent `4ee7a9d2…` found one defect, which is fixed in source and unit-tested; the fixed build has not run with permissions. Baseline: tag `phase0-validated` (agent CDHash `b67b415a…`).
 
 ## Audit of Phase 0 (what's reused as-is)
 
@@ -31,7 +31,7 @@ No third-party dependencies. Argument parsing is hand-written because the comman
 2. **The agent holds no open database connection while idle.** It opens, runs `quick_check`, reads enabled snippets and closes, in 9–12 ms at 1k and 34–52 ms at 10k snippets (measured, docs/BENCHMARKS.md §11.4.1). There's no file descriptor and nothing to wake up between reloads.
 3. **Bodies live in memory, in the index.** That means no database access when a match fires, either. Ordinary snippets come to roughly 0.3 KB each, measured: 956 bodies = 402 KB of strings at 1k; 4.7 MB heap at 10k. `shortcut:` fetch-by-id-on-match if large libraries break the 10 MiB budget.
 4. **Change notification: Darwin `notify_post("com.keyloom.snippets.changed")`** (libnotify, already in libSystem). It's mach-port based and event-driven, with no polling and no persistent connection. **It isn't authenticated.** Any local process can post it, but it carries no data: the agent only re-reads the trusted database file (mode 0600 in a 0700 directory). A spoofed post causes a harmless reload, and reloads are coalesced. The agent publishes `(generation << 32) | snippetCount` with `notify_set_state` and posts `com.keyloom.agent.reloaded` after each swap, so `keyloom status` / `reload --wait` can observe it. That state is informational and spoofable. Authenticated XPC (code-signing requirement on the peer) comes with the SMAppService Mach service in the app-bundle phase.
-5. **Atomic swap:** the reload runs on a serial utility queue and produces a new immutable `ShortcutIndex`, which is assigned on the main thread (the same thread as the tap callback) together with a buffer reset. **Defect found in validation:** the reset drops a shortcut that is half-typed when the swap lands (docs/BENCHMARKS.md §11.4.6); fix proposed: keep the buffered characters. If the reload fails (corrupt or missing database, newer schema), the last valid index is kept and an error is logged.
+5. **Atomic swap:** the reload runs on a serial utility queue and produces a new immutable `ShortcutIndex`, which is assigned on the main thread (the same thread as the tap callback) and only the index is replaced: the typed characters are kept (see "Reload during typing"). If the reload fails (corrupt or missing database, newer schema), the last valid index is kept and an error is logged.
 6. **Overlap rule (deterministic):** see "Overlap and delimiter behaviour" below.
 7. **Delimiter trigger:** see "Overlap and delimiter behaviour" below.
 8. **App change:** the buffer resets when a keyDown's target PID (`eventTargetUnixProcessID`) differs from the previous keyDown's. That's one integer read per keystroke, with no AppKit or notifications.
@@ -59,6 +59,25 @@ Overlaps, and what happens:
 | Delimiter shortcut inside/suffix of another delimiter shortcut | `rb` and `brb`, both delimiter | allowed; `brb␣` → `brb` (longest first); `rb` needs a word boundary, so it never fires inside `brb` |
 | Delimiter shortcut that is a prefix of another delimiter shortcut | `e` and `e.g` (both delimiter) | **known limitation:** typing `e.` fires `e` (`.` is a delimiter) before `e.g` can complete. Not rejected on write; avoid punctuation inside delimiter shortcuts that a shorter delimiter shortcut ends at |
 | Immediate shortcut equal to delimiter shortcut + punctuation | `x.` immediate, `x` delimiter | allowed; `x.` expands the immediate one (immediate wins); `x␣` still expands the delimiter one |
+
+## Reload during typing
+
+The agent's per-keystroke state lives in `KeystrokeEngine` (`Sources/KeyloomCore/KeystrokeEngine.swift`): the current index plus a typing buffer bounded at 66 characters (longest possible shortcut + delimiter + boundary). A successful reload calls `install`, which replaces only the index; a failed reload calls nothing. Matching happens only on a keystroke, against the index that is current at that moment. Deterministic rules (each covered by `KeystrokeEngineTests`):
+
+| Case | Behaviour |
+|---|---|
+| Unrelated snippet added or edited while a shortcut is half-typed (once or many times) | The shortcut still expands when completed |
+| Reload just before the delimiter of a delimiter snippet | Expands on the delimiter |
+| The body of the snippet being typed is edited | The new body is inserted |
+| The snippet being typed is deleted or disabled | No expansion |
+| The snippet being typed is renamed (`/kl` → `/kx`) | Only the new name matches; the already-typed `/k` counts toward it |
+| Its trigger changes (delimiter → immediate) | The new trigger applies at the next keystroke |
+| Reload fails | Index and typed characters unchanged |
+| Focus moves to another process, caret key, click, ⌘/⌃ chord, Secure Input | Buffer reset (unchanged from Phase 0) |
+| A reload by itself | Never expands. A shortcut typed before its snippet existed expands only if the *next* keystroke completes a match (immediate: no, because the shortcut is no longer at the end; delimiter: yes, if the next key is a delimiter) |
+| Longest shortcut length changes | Nothing to resize: the buffer is always sized for the maximum |
+
+**Notification flood mitigation.** The change notification is unauthenticated, so any same-user process can post it in a loop. Before reading, the reload worker `lstat`s the database. If device, inode, size, mtime and ctime are unchanged since the last attempt, it skips the read and only publishes the handled request. A flood therefore costs one `lstat` per coalesced batch (at most one running, one pending): no timers, no queue growth, no database reads. Every committed write changes mtime and `doctor --repair` replaces the inode, so real changes are never skipped. The stamp is taken before the read, so a write racing the read triggers one more reload. A flood on an unchanged *corrupt* file doesn't re-read it either. A same-user process that keeps rewriting the database can still force reloads; that is inside the same-user limitation below.
 
 ## Security considerations
 
@@ -136,7 +155,7 @@ Versioned by `PRAGMA user_version`. Migrations run in one `BEGIN IMMEDIATE` tran
 | Agent: SQLite load, hot reload, delimiter, target-change reset | Real agent `4ee7a9d2…`, docs/BENCHMARKS.md §11.4 |
 | Bench fixtures, datasets, matcher comparison | 13 edge cases on the real agent (1 harness false positive, fixed in source) |
 
-## Integration validation (2026-12-05) — result: not yet validated
+## Integration validation (2026-12-05, agent `4ee7a9d2…`) — result: not validated; re-run deferred to Phase 10
 
 Full numbers and raw files: docs/BENCHMARKS.md §11.4–§11.6. Summary:
 
@@ -151,7 +170,7 @@ Full numbers and raw files: docs/BENCHMARKS.md §11.4–§11.6. Summary:
 | A7 | Scaling 10/100/1k/10k | ✅ measured; 10k = 12–15 MB (over 10 MiB, exempt) |
 | A8 | 0600/0700; no keystrokes in logs | ✅ |
 
-**Open before tagging `phase1-validated`:** fix the buffer reset on index swap (agent rebuild + re-grant), re-run the reload-storm test and one 1k dataset run, and rebuild the bench with the fixed recursion-case grading (re-grant) or accept the documented false positive.
+**Since then:** the buffer-reset defect is fixed (`KeystrokeEngine`, 14 regression tests), notification floods no longer cause database reads, and the bench grading is corrected. Agent `f28b6437…` and bench `f6b0d03e…` are built from that source but have not run with permissions. Everything above must be re-run on the release candidate: docs/VALIDATION_BACKLOG.md.
 
 ## Known limitations
 
