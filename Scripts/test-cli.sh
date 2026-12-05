@@ -221,6 +221,42 @@ expect 2 "sync usage"                 "$K" sync bogus
 unset KEYLOOM_SYNC_KEYSTORE; export KEYLOOM_DB=$SAVED_DB
 expect 2 "agent: unknown action"      "$K" agent bogus
 expect 1 "agent enable needs bundle"  "$K" agent enable
+# Phase 10 security checks (Agent S)
+# macOS Text Replacements: byte-for-byte copy of a real export (macOS 27.3, "property list.plist", 314 bytes)
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<array>\n\t<dict>\n\t\t<key>phrase</key>\n\t\t<string>Keyloom test phrase</string>\n\t\t<key>shortcut</key>\n\t\t<string>kltest</string>\n\t</dict>\n</array>\n</plist>\n' > "$TMP/property list.plist"
+[ "$(wc -c < "$TMP/property list.plist" | tr -d ' ')" = 314 ] && echo "ok   macos fixture is 314 bytes" || { echo "FAIL macos fixture size"; FAIL=1; }
+"$K" import --dry-run "$TMP/property list.plist" 2>&1 | grep -q 'would import 1 snippet(s), 0 folder(s), 0 warning(s), 0 skipped' && echo "ok   real macos export dry-run" || { echo "FAIL real macos dry-run"; FAIL=1; }
+"$K" show kltest >/dev/null 2>&1 && { echo "FAIL macos dry-run imported"; FAIL=1; } || echo "ok   macos dry-run changed nothing"
+expect 0 "import real macos export"   "$K" import "$TMP/property list.plist"
+"$K" show kltest | grep -q '^trigger: *delimiter$' && "$K" show kltest | grep -q '^Keyloom test phrase$' && echo "ok   macos entry mapped exactly" || { echo "FAIL macos mapping"; FAIL=1; }
+cat > "$TMP/dup.plist" <<'EOF2'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array>
+<dict><key>phrase</key><string>one</string><key>shortcut</key><string>kldup</string></dict>
+<dict><key>phrase</key><string>two</string><key>shortcut</key><string>kldup</string></dict>
+<dict><key>phrase</key><string>spaced</string><key>shortcut</key><string>on my way</string></dict>
+</array></plist>
+EOF2
+expect 4 "macos rejected record fails import" "$K" import "$TMP/dup.plist"
+expect 4 "macos duplicates fail even with --skip-invalid" "$K" import --skip-invalid "$TMP/dup.plist"
+"$K" show kldup >/dev/null 2>&1 && { echo "FAIL duplicate partially imported"; FAIL=1; } || echo "ok   duplicates import nothing"
+# failed real import against the temp DB leaves it unchanged
+BEFORE=$("$K" list | wc -l)
+printf 'shortcut,content\n/okz,fine\n/badz,"open\n' > "$TMP/trunc.csv"
+expect 4 "truncated csv refused"      "$K" import "$TMP/trunc.csv"
+[ "$("$K" list | wc -l)" = "$BEFORE" ] && echo "ok   failed import changed nothing" || { echo "FAIL failed import changed the database"; FAIL=1; }
+# storage permissions and symlinks
+[ "$(stat -f %Lp "$TMP/db")" = 700 ] && echo "ok   database directory is 0700" || { echo "FAIL db dir mode"; FAIL=1; }
+[ "$(stat -f %Lp "$KEYLOOM_DB")" = 600 ] && echo "ok   database is 0600 (late check)" || { echo "FAIL db mode late"; FAIL=1; }
+mkdir -p "$TMP/link"; ln -s "$KEYLOOM_DB" "$TMP/link/keyloom.sqlite3"
+KEYLOOM_DB="$TMP/link/keyloom.sqlite3" "$K" list >/dev/null 2>&1 && { echo "FAIL symlinked database opened"; FAIL=1; } || echo "ok   symlinked database refused"
+ln -s "$TMP/elsewhere.json" "$TMP/link/export.json"
+expect 0 "export over a symlink"      "$K" export "$TMP/link/export.json"
+[ ! -L "$TMP/link/export.json" ] && [ ! -e "$TMP/elsewhere.json" ] && [ "$(stat -f %Lp "$TMP/link/export.json")" = 600 ] && echo "ok   export replaced the symlink, didn't follow it" || { echo "FAIL export followed symlink"; FAIL=1; }
+# secrets via stdin, not argv
+printf 'tok-123\n' | expect 0 "var set from stdin" "$K" var set stdinsecret - --sensitive
+"$K" var list | grep stdinsecret | grep -q '••••' && echo "ok   sensitive value masked in list" || { echo "FAIL sensitive mask"; FAIL=1; }
+"$K" export --variables stdinsecret 2>/dev/null | grep -q '"stdinsecret" *: *"tok-123"' && echo "ok   stdin value stored exactly" || { echo "FAIL stdin value"; FAIL=1; }
 head -c 8192 /dev/urandom > "$KEYLOOM_DB"
 expect 5 "corrupt database detected"  "$K" list
 expect 5 "doctor reports corruption"  "$K" doctor

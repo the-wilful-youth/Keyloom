@@ -142,8 +142,8 @@ private struct TemplateSettings: View {
                     }
                 }
                 HStack {
-                    TextField("name", text: $newName).font(.body.monospaced())
-                    TextField("value", text: $newValue)
+                    TextField("name", text: $newName).font(.body.monospaced()).accessibilityLabel("New variable name")
+                    TextField("value", text: $newValue).accessibilityLabel("New variable value")
                     Button("Add") { data.setVariable(newName, newValue); if data.error == nil { newName = ""; newValue = "" } }
                         .disabled(!TemplateData.isValidName(newName.trimmingCharacters(in: .whitespaces)))
                 }
@@ -398,13 +398,14 @@ private struct ExportSheet: View {
         .formStyle(.grouped)
         .frame(width: 440)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Export…") {
                     let target: ArchiveService.ExportScope = scope == 1 ? .folder(folder!) : scope == 2 ? .snippets(chosen) : .all
                     dismiss()
                     ArchiveTransfer.runExport(scope: target, format: format, variables: variables, counters: counters)
                 }
+                .keyboardShortcut(.defaultAction)
                 .disabled((scope == 1 && folder == nil) || (scope == 2 && chosen.isEmpty))
             }
         }

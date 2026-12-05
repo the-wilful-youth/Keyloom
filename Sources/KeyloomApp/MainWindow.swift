@@ -17,6 +17,8 @@ struct MainWindow: View {
     @State private var restoredNotice = false
     @State private var actionError: String?
     @State private var showExamples = false
+    /// A load error the user dismissed; it stays visible in the snippet list (with Retry) instead of re-opening the alert.
+    @State private var acknowledgedLoadError: String?
 
     /// A navigation that would discard unsaved edits waits here for the user's answer.
     enum PendingChange: Equatable { case select(UUID?), newSnippet(folder: UUID?), duplicate(UUID) }
@@ -72,7 +74,10 @@ struct MainWindow: View {
             get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }
         )) {
             Button("Delete Folder", role: .destructive) {
-                if let f = folderToDelete { attempt { try library.deleteFolder(f.id) } }
+                if let f = folderToDelete {
+                    attempt(touching: editor?.original.folderID == f.id ? editor?.draft.id : nil) { try library.deleteFolder(f.id) }
+                    if editor?.draft.folderID == f.id { editor?.draft.folderID = nil } // the picker can't show a deleted folder
+                }
             }
         } message: {
             Text("Its snippets are kept and moved to Unfiled.")
@@ -88,12 +93,21 @@ struct MainWindow: View {
         .alert("Unsaved changes restored", isPresented: $restoredNotice) {} message: {
             Text("The draft you were editing when the window closed has been restored. It hasn't been saved yet.")
         }
-        .alert("Keyloom", isPresented: Binding(get: { (library.loadError ?? actionError) != nil },
-                                               set: { if !$0 { actionError = nil } })) {
-            if library.loadError != nil { Button("Retry") { library.reload() } } else { Button("OK") { actionError = nil } }
+        .alert("Keyloom", isPresented: Binding(get: { (unacknowledgedLoadError ?? actionError) != nil },
+                                               set: { if !$0 { actionError = nil; acknowledgedLoadError = library.loadError } })) {
+            if unacknowledgedLoadError != nil {
+                Button("Retry") { library.reload() }
+                Button("Not Now", role: .cancel) { acknowledgedLoadError = library.loadError } // shown in the list instead
+            } else {
+                Button("OK") { actionError = nil }
+            }
         } message: {
-            Text(library.loadError ?? actionError ?? "")
+            Text(unacknowledgedLoadError ?? actionError ?? "")
         }
+    }
+
+    private var unacknowledgedLoadError: String? {
+        library.loadError == acknowledgedLoadError ? nil : library.loadError
     }
 
     private var currentFolder: UUID? {
@@ -142,20 +156,25 @@ struct MainWindow: View {
         return List(library.visible, id: \.id, selection: selection) { s in
             SnippetRow(snippet: s)
                 .contextMenu {
-                    Button(s.enabled ? "Disable" : "Enable") { attempt { try library.setEnabled(s.id, !s.enabled) } }
+                    Button(s.enabled ? "Disable" : "Enable") { attempt(touching: s.id) { try library.setEnabled(s.id, !s.enabled) } }
                     Button("Duplicate") { request(.duplicate(s.id)) }
                     Menu("Move to") {
-                        Button("Unfiled") { attempt { try library.move([s.id], to: nil) } }.disabled(s.folderID == nil)
+                        Button("Unfiled") { attempt(touching: s.id) { try library.move([s.id], to: nil) } }.disabled(s.folderID == nil)
                         Divider()
                         ForEach(library.folders) { f in
-                            Button(f.name) { attempt { try library.move([s.id], to: f.id) } }.disabled(s.folderID == f.id)
+                            Button(f.name) { attempt(touching: s.id) { try library.move([s.id], to: f.id) } }.disabled(s.folderID == f.id)
                         }
                     }
                 }
         }
         .overlay {
-            if library.visible.isEmpty { emptyList }
+            if let error = library.loadError {
+                ContentUnavailableView {
+                    Label("Can't Open Your Snippets", systemImage: "exclamationmark.triangle")
+                } description: { Text(error) } actions: { Button("Retry") { library.reload() } }
+            } else if library.visible.isEmpty { emptyList }
         }
+        .onDeleteCommand { if editor?.isNew == false { confirmDelete = true } } // only while the list has focus; still confirmed
         .navigationSplitViewColumnWidth(min: 220, ideal: 280)
     }
 
@@ -226,11 +245,16 @@ struct MainWindow: View {
     private func deleteSelected() {
         guard let editor else { return }
         if editor.isNew { self.editor = nil; return }
-        do { try library.delete(editor.draft.id); self.editor = nil } catch { editor.saveError = String(describing: error) }
+        do { try library.delete(editor.draft.id); self.editor = nil } catch { editor.saveError = UserMessage.text(for: error) }
     }
 
-    private func attempt(_ body: () throws -> Void) {
-        do { try body() } catch { actionError = String(describing: error) }
+    /// A write from this window. If it changes the snippet being edited (`touching`) while the draft has unsaved edits,
+    /// the draft is rebased so saving doesn't report our own write as "changed elsewhere".
+    private func attempt(touching id: UUID? = nil, _ body: () throws -> Void) {
+        let before = editor.flatMap { $0.isDirty && !$0.isNew && $0.draft.id == id ? $0.original.revision : nil }
+        do { try body() } catch { actionError = UserMessage.text(for: error); return }
+        // shortcut: assumes one revision step is our own write; a CLI edit landing in the same instant would be merged.
+        if let before, let e = editor, let current = library.snippet(id), current.revision == before + 1 { e.rebase(onto: current) }
     }
 
     private var commands: SnippetCommands {
@@ -288,16 +312,16 @@ struct FolderNameSheet: View {
 
     var body: some View {
         Form {
-            TextField("Folder name", text: $name)
-                .onSubmit(save)
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            TextField("Folder name", text: $name) // Return = the default button (no onSubmit: it would save twice)
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout) }
         }
         .formStyle(.grouped)
         .frame(width: 320)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
                 Button(isRename ? "Rename" : "Create", action: save)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -307,7 +331,7 @@ struct FolderNameSheet: View {
     private var isRename: Bool { if case .rename = sheet { return true } else { return false } }
 
     private func save() {
-        do { try commit(name); dismiss() } catch { self.error = String(describing: error) }
+        do { try commit(name); dismiss() } catch { self.error = UserMessage.text(for: error) }
     }
 }
 
@@ -320,11 +344,13 @@ struct SnippetRow: View {
                 Text(snippet.shortcut).font(.body.monospaced()).foregroundStyle(snippet.enabled ? .primary : .secondary)
                 if snippet.isTemplate {
                     Image(systemName: "curlybraces").font(.caption).foregroundStyle(.secondary).help("Dynamic template")
+                        .accessibilityLabel("Template")
                 }
                 if snippet.trigger == .delimiter {
                     Image(systemName: "space").font(.caption).foregroundStyle(.secondary).help("Expands after a space or punctuation")
+                        .accessibilityLabel("Expands after a space or punctuation")
                 }
-                if !snippet.enabled { Text("Off").font(.caption2).foregroundStyle(.secondary) }
+                if !snippet.enabled { Text("Off").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Disabled") }
             }
             Text(snippet.name).font(.callout).lineLimit(1)
             Text(snippet.content.replacingOccurrences(of: "\n", with: " ⏎ "))

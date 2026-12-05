@@ -36,7 +36,8 @@ COMMANDS
   folder list | add NAME | rename NAME NEW | delete NAME
                                     Deleting a folder keeps its snippets (they become unfiled)
   var list | set NAME VALUE [--synced|--no-synced] [--sensitive|--no-sensitive] | unset NAME
-                                    Template variables ({var:NAME}). Flags left out keep their value;
+                                    Template variables ({var:NAME}). VALUE - reads it from standard input
+                                    (keeps secrets out of shell history). Flags left out keep their value;
                                     sensitive variables stay out of exports and backups unless named
   counter list | set NAME VALUE | reset NAME
                                     Template counters; the next use inserts VALUE + 1
@@ -467,7 +468,15 @@ func variable(_ raw: ArraySlice<String>) throws {
         for f in ["synced", "sensitive"] where a.flags.contains(f) && a.flags.contains("no-" + f) {
             throw Failure(.usage, "--\(f) and --no-\(f) are exclusive")
         }
-        try store.setVariable(p[0], to: p[1])
+        // `-` reads the value from stdin, keeping secrets out of shell history and the process list.
+        var value = p[1]
+        if value == "-" {
+            guard let text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
+                throw Failure(.invalid, "standard input is not UTF-8")
+            }
+            value = text.hasSuffix("\n") ? String(text.dropLast()) : text // one trailing newline (from echo) is dropped
+        }
+        try store.setVariable(p[0], to: value)
         let current = try store.variableEntries().first { $0.name == p[0] }
         let synced = a.flags.contains("synced") || (!a.flags.contains("no-synced") && current?.synced == true)
         let sensitive = a.flags.contains("sensitive") || (!a.flags.contains("no-sensitive") && current?.sensitive == true)
@@ -580,17 +589,17 @@ func repair(_ url: URL) throws {
     let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
     let aside = url.appendingPathExtension("corrupt-\(stamp)")
     let saved = SnippetStore.salvage(from: url)
+    let extras = SnippetStore.salvageExtras(from: url) // empty folders, variables (with flags), counters
     do {
         try FileManager.default.moveItem(at: url, to: aside)
         let journal = URL(fileURLWithPath: url.path + "-journal")
         if FileManager.default.fileExists(atPath: journal.path) { try FileManager.default.moveItem(at: journal, to: URL(fileURLWithPath: aside.path + "-journal")) }
     } catch { throw Failure(.storage, "cannot move the corrupt database aside: \(error.localizedDescription)") }
     let store = try openStore()
-    var restored = 0
-    for s in saved { if (try? store.insert(s)) != nil { restored += 1 } }
+    let restored = try store.adoptSalvage(snippets: saved, extras: extras)
     ChangeNotification.post()
     print("repaired: kept the damaged file at \(aside.path)")
-    print("recovered \(restored) of \(saved.count) readable snippet(s) into a new database")
+    print("recovered \(restored.snippets) of \(saved.count) readable snippet(s), \(restored.folders) folder(s), \(restored.variables) variable(s), \(restored.counters) counter(s) into a new database")
 }
 
 func reload(_ raw: ArraySlice<String>) throws {
