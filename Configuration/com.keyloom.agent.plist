@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- LaunchAgent registered by Keyloom.app through SMAppService.agent(plistName:). Lives in
-     Keyloom.app/Contents/Library/LaunchAgents; BundleProgram is relative to Keyloom.app.
-     KeepAlive restarts only after a crash: a clean exit (SIGTERM, "keyloom agent stop") or exit 77
-     (permission missing) is not restarted, so a missing grant can't cause a restart loop. -->
+<!-- The expansion agent's launchd job, registered once by Keyloom.app (SMAppService.agent). It does NOT start at
+     login by itself (RunAtLoad false): it starts on demand (an XPC connection from the app, `launchctl kickstart`
+     from "Start", or com.keyloom.agent.login.plist at login when the user enabled that).
+     KeepAlive restarts only after a crash: a clean exit (stop, duplicate) or exit 77 (permission missing) is not
+     restarted, so a missing grant can't cause a restart loop. -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -21,7 +22,13 @@
         <true/>
     </dict>
     <key>RunAtLoad</key>
-    <true/>
+    <false/>
+    <!-- Documented launchd key; tells the agent it runs as this job (crash-loop guard, XPC listener). -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>KEYLOOM_LAUNCHD_JOB</key>
+        <string>1</string>
+    </dict>
     <key>KeepAlive</key>
     <dict>
         <key>Crashed</key>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- "Start expansion at login": registered/unregistered by the user's setting (SMAppService.agent). At login it runs the
+     bundled CLI once, which kickstarts com.keyloom.agent and exits. Separate from the agent job so that turning off
+     login start never removes the agent's XPC endpoint, manual start or crash recovery. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.keyloom.agent.login</string>
+    <key>BundleProgram</key>
+    <string>Contents/MacOS/keyloom</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>KEYLOOM_LOGIN_START</key>
+        <string>1</string>
+    </dict>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>com.keyloom.app</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

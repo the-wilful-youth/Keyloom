@@ -6,6 +6,10 @@ import ServiceManagement
 public enum AgentService {
     public static let label = "com.keyloom.agent"
     public static let plistName = "com.keyloom.agent.plist"
+    /// Runs the bundled CLI once at login to start the agent job; registered only while "start at login" is on.
+    public static let loginPlistName = "com.keyloom.agent.login.plist"
+    /// Set by com.keyloom.agent.login.plist; the CLI then only starts the agent and exits.
+    public static let loginStartEnvironment = "KEYLOOM_LOGIN_START"
     public static let appBundleID = "com.keyloom.app"
 
     /// SMAppService locates the plist through `Bundle.main`, so registration works only from an executable inside
@@ -13,8 +17,14 @@ public enum AgentService {
     public static var isInsideAppBundle: Bool { Bundle.main.bundleIdentifier == appBundleID }
 
     static var service: SMAppService { .agent(plistName: plistName) }
+    static var loginService: SMAppService { .agent(plistName: loginPlistName) }
 
+    /// The agent job (on demand: XPC, manual start, crash recovery).
     public static var status: SMAppService.Status { service.status }
+    public static var isInstalled: Bool { status == .enabled }
+    /// The login starter.
+    public static var loginStatus: SMAppService.Status { loginService.status }
+    public static var startsAtLogin: Bool { loginStatus == .enabled }
 
     public static func describe(_ s: SMAppService.Status) -> String {
         switch s {
@@ -27,14 +37,25 @@ public enum AgentService {
         }
     }
 
-    /// Registers the LaunchAgent; launchd starts it now (RunAtLoad) and at every login. Idempotent.
-    public static func enable() throws {
+    /// Registers the agent job. It doesn't start the agent (RunAtLoad false). Idempotent.
+    public static func install() throws {
         if status != .enabled { try service.register() }
     }
 
-    /// Unregisters: launchd stops the agent and won't start it at login any more.
-    public static func disable() throws {
+    /// Unregisters both jobs; launchd stops the agent.
+    public static func uninstall() throws {
+        try setStartAtLogin(false)
         if status == .enabled || status == .requiresApproval { try service.unregister() }
+    }
+
+    /// The user's "start expansion at login" choice. Independent of whether the agent can be started now.
+    public static func setStartAtLogin(_ on: Bool) throws {
+        if on {
+            try install()
+            if loginStatus != .enabled { try loginService.register() }
+        } else if loginStatus == .enabled || loginStatus == .requiresApproval {
+            try loginService.unregister()
+        }
     }
 
     public static func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
@@ -50,6 +71,7 @@ public enum AgentService {
     /// clears the crash-loop history, so a stopped-after-crashes agent gets a fresh set of attempts.
     @discardableResult public static func start() -> (status: Int32, output: String) {
         clearCrashLoop()
+        if !isLoaded, isInsideAppBundle { try? install() } // manual start doesn't require login start
         return launchctl(["kickstart", target])
     }
 
@@ -76,8 +98,8 @@ public enum AgentService {
         }
     }
 
-    /// Graceful stop (SIGTERM → clean exit 0). KeepAlive restarts only crashes, so it stays stopped until the next
-    /// login, `start`, or Keyloom.app launch.
+    /// Graceful stop (SIGTERM → clean exit 0). KeepAlive restarts only crashes, so it stays stopped until it is
+    /// started again (or at the next login, if login start is on).
     @discardableResult public static func stop() -> (status: Int32, output: String) { launchctl(["kill", "SIGTERM", target]) }
 
     static func launchctl(_ args: [String]) -> (status: Int32, output: String) {

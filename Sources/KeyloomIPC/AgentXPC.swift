@@ -6,8 +6,9 @@ import Security
 @objc public protocol AgentXPC {
     /// Live state: snippets in the current index, reload generation, permission preflights (as seen by the agent, which
     /// is the TCC holder), and whether expansion is paused.
-    func status(reply: @escaping (_ snippetCount: Int, _ generation: Int, _ listen: Bool, _ post: Bool, _ paused: Bool) -> Void)
-    /// Pauses or resumes matching. Runtime only: a restarted agent starts unpaused.
+    func status(reply: @escaping (_ snippetCount: Int, _ generation: Int, _ listen: Bool, _ post: Bool, _ paused: Bool,
+                                  _ agentVersion: String) -> Void)
+    /// Pauses or resumes matching. Persisted by the agent, so it survives restarts.
     func setPaused(_ paused: Bool, reply: @escaping (_ paused: Bool) -> Void)
     /// Asks macOS for PostEvent access on the agent's behalf. Sent only from an explicit onboarding button; the agent
     /// never requests it on its own.
@@ -40,6 +41,27 @@ public enum AgentIPC {
         let app = agentBundle.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         return Bundle(url: app)?.bundleIdentifier == "com.keyloom.app" ? app : nil
+    }
+
+    /// Whether the running process `pid` is the same code as the agent bundle on disk (CDHash comparison). After an
+    /// update replaces Keyloom.app, a still-running old agent differs, rejects the new app's requirement, and needs a
+    /// restart. nil if either signature can't be read. Used only to decide on a restart, never to authenticate.
+    public static func runningAgentMatches(pid: Int32, bundle: URL) -> Bool? {
+        var running: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &running) == errSecSuccess,
+              let running else { return nil }
+        var onDisk: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &onDisk) == errSecSuccess, let onDisk else { return nil }
+        var runningStatic: SecStaticCode?
+        guard SecCodeCopyStaticCode(running, [], &runningStatic) == errSecSuccess, let runningStatic else { return nil }
+        func cdhash(_ code: SecStaticCode) -> Data? {
+            var info: CFDictionary?
+            guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+                  let dict = info as? [String: Any] else { return nil }
+            return dict[kSecCodeInfoUnique as String] as? Data
+        }
+        guard let a = cdhash(runningStatic), let b = cdhash(onDisk) else { return nil }
+        return a == b
     }
 
     /// The embedded agent bundle of a Keyloom.app.
