@@ -2,25 +2,55 @@
 # Assembles Keyloom.app (com.keyloom.app):
 #   Contents/MacOS/KeyloomApp                     app executable (Phase 2 shell, Phase 3 SwiftUI)
 #   Contents/MacOS/keyloom                        CLI (inside the bundle so SMAppService finds the plist)
+#   Contents/Resources/                           Resources/* (AppIcon.icns, MenuBarIconTemplate.pdf), update-public-key.txt
 #   Contents/Library/LaunchAgents/com.keyloom.agent.plist        agent job (on demand, XPC, crash restart)
 #   Contents/Library/LaunchAgents/com.keyloom.agent.login.plist  optional: starts the agent at login
 #   Contents/Library/LoginItems/KeyloomAgent.app  the agent, unchanged (com.keyloom.agent keeps its TCC identity)
 # Signed inside-out with Scripts/sign-id.sh's identity. Prints the app path.
+#
+# Environment (used by Scripts/package-app.sh; unset = the original developer flow):
+#   KEYLOOM_SCRATCH  SwiftPM --scratch-path. The agent bundle is then built inside it instead of by
+#                    bundle-agent.sh, so the permission-holding .build/…/KeyloomAgent.app is not re-signed.
+#   KEYLOOM_ARCHS    e.g. "arm64 x86_64" for a universal build (passed as --arch flags).
+# A "Developer ID …" SIGN_ID adds --options runtime --timestamp (needed for notarisation).
 set -eu
 cd "$(dirname "$0")/.."
 . Scripts/sign-id.sh
-AGENT=$(Scripts/bundle-agent.sh | tail -1) # release build + signed KeyloomAgent.app
-BIN=$(swift build -c release --show-bin-path)
-APP=.build/arm64-apple-macosx/release/Keyloom.app
+FLAGS="-c release"
+[ -n "${KEYLOOM_SCRATCH:-}" ] && FLAGS="$FLAGS --scratch-path $KEYLOOM_SCRATCH"
+for a in ${KEYLOOM_ARCHS:-}; do FLAGS="$FLAGS --arch $a"; done
+# shortcut: FLAGS is word-split, so KEYLOOM_SCRATCH must not contain spaces; switch to arrays if that ever matters.
+# Hardened runtime for every identity, ad-hoc included (SECURITY_REVIEW S-01): without it a same-user process could
+# launch the permission-holding agent with DYLD_INSERT_LIBRARIES and log keystrokes. No exception entitlements.
+case "$SIGN_ID" in "Developer ID"*) CS="--force --options runtime --timestamp --sign" ;; *) CS="--force --options runtime --sign" ;; esac
+if [ -n "${KEYLOOM_SCRATCH:-}" ]; then
+  swift build $FLAGS >&2
+  BIN=$(swift build $FLAGS --show-bin-path)
+  AGENT="$BIN/KeyloomAgent.app" # same steps as bundle-agent.sh, inside the scratch path
+  rm -rf "$AGENT"; mkdir -p "$AGENT/Contents/MacOS"
+  cp Configuration/KeyloomAgent-Info.plist "$AGENT/Contents/Info.plist"
+  cp "$BIN/KeyloomAgent" "$AGENT/Contents/MacOS/KeyloomAgent"
+  codesign $CS "$SIGN_ID" --identifier com.keyloom.agent "$AGENT"
+  APP="$BIN/Keyloom.app"
+else
+  AGENT=$(Scripts/bundle-agent.sh | tail -1) # release build + signed KeyloomAgent.app
+  BIN=$(swift build -c release --show-bin-path)
+  APP=.build/arm64-apple-macosx/release/Keyloom.app
+fi
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Library/LoginItems"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Library/LoginItems"
 cp Configuration/Keyloom-Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/KeyloomApp" "$APP/Contents/MacOS/KeyloomApp"
 cp "$BIN/keyloom" "$APP/Contents/MacOS/keyloom"
+[ -d Resources ] && cp -R Resources/. "$APP/Contents/Resources/"
+cp Packaging/update-public-key.txt "$APP/Contents/Resources/" # read by UpdateVerifier(publicKeyFile:)
 cp Configuration/com.keyloom.agent.plist Configuration/com.keyloom.agent.login.plist "$APP/Contents/Library/LaunchAgents/"
 ditto "$AGENT" "$APP/Contents/Library/LoginItems/KeyloomAgent.app" # copied, not re-signed: same signature
-codesign --force --sign "$SIGN_ID" --identifier com.keyloom.cli "$APP/Contents/MacOS/keyloom"
-codesign --force --sign "$SIGN_ID" --identifier com.keyloom.app "$APP"
+codesign $CS "$SIGN_ID" --identifier com.keyloom.cli "$APP/Contents/MacOS/keyloom"
+codesign $CS "$SIGN_ID" --identifier com.keyloom.app "$APP"
 codesign --verify --strict --deep "$APP"
+for b in "$APP" "$APP/Contents/MacOS/keyloom" "$APP/Contents/Library/LoginItems/KeyloomAgent.app"; do
+  codesign -dv "$b" 2>&1 | grep -q 'flags=.*runtime' || { echo "hardened runtime missing on $b" >&2; exit 1; }
+done
 plutil -lint -s "$APP/Contents/Info.plist" "$APP"/Contents/Library/LaunchAgents/*.plist
 echo "$APP"
