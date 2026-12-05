@@ -30,6 +30,9 @@ Run the agent as its own app. Granting a terminal gives keyboard access to every
 - Validated Phase 0 identity: `com.keyloom.agent`, ad-hoc, CDHash `b67b415a1581b690f40f34f88ec553a3d488aea7` (leak-fixed). The earlier baseline `8daffbc6…` is kept in `artifacts/` for rollback. Check with `codesign -dvvv .build/arm64-apple-macosx/release/KeyloomAgent.app 2>&1 | grep CDHash`.
 - Long term: a Developer ID or Apple Development certificate (`SIGN_ID=... Scripts/bundle-agent.sh`) keeps grants across rebuilds because TCC then matches the designated requirement instead of the hash.
 
+- **Phase 1:** the integration build replaces the Phase 0 binary, so both `KeyloomAgent.app` and the rebuilt `KeyloomBench.app` (it has new edge cases) need granting again. Rollback copy of the Phase 0 agent: `artifacts/phase0-validated-b67b415a/KeyloomAgent.app`. The new CDHashes are recorded in docs/BENCHMARKS.md (Phase 1).
+- The agent reads `KEYLOOM_DB` if set. Benchmarks launch it with `open -n --env KEYLOOM_DB=… KeyloomAgent.app`, so dataset runs never touch your real database. The environment variable doesn't change the app's identity or grants.
+
 `KeyloomBench.app` (`com.keyloom.bench`) is a test harness with its own separate grants. Don't grant it on machines that aren't used for benchmarking.
 
 ## Troubleshooting

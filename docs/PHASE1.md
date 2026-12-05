@@ -95,3 +95,40 @@ Versioned by `PRAGMA user_version`. Migrations run in one `BEGIN IMMEDIATE` tran
 | Notification storms | Coalesced: at most one reload in flight plus one pending |
 | The agent rebuild resets TCC (ad-hoc) | One coordinated integration build; re-grant once |
 | Larger agent footprint from linking libsqlite3 | Measured; it lives in the shared cache |
+
+## Implementation status
+
+| Part | Commit | Verified by |
+|---|---|---|
+| Core: model, validation, conflicts, delimiter trigger | `feat(core)` | 15 unit tests |
+| Storage: SQLite, migrations, salvage | `feat(storage)` | 16 unit tests (CRUD, Unicode/multiline, duplicates, concurrency, invalid imports, corruption, newer schema, permissions, 10k load) |
+| CLI | `feat(cli)` | `Scripts/test-cli.sh`: 36 end-to-end checks incl. exit codes and `doctor --repair` |
+| Agent: SQLite load, hot reload, delimiter, target-change reset | `feat(agent)` | No-tap build: reload, coalescing, corruption fallback, idle (docs/BENCHMARKS.md §11.3); real agent pending |
+| Bench fixtures, datasets, matcher comparison | `chore(bench)` | Matcher comparison test; edge cases pending re-grant |
+
+**Not verified yet:** whether `eventTargetUnixProcessID` is filled in for keyDowns seen at the session tap. If it's always 0, the app-change reset does nothing; it never causes false resets. The manual app-switching check below settles it.
+
+## Manual compatibility checklist (to run after the integration build)
+
+Use the 1k dataset or your own snippets. Record ✅ / ❌ / notes for each.
+
+| Check | TextEdit | Notes | Safari (textarea) | Chrome (textarea) | VS Code | Terminal |
+|---|---|---|---|---|---|---|
+| `/kl` single line | | | | | | |
+| `/ml` multiline (newline handling differs by app) | | | | | | |
+| `;café` Unicode shortcut + emoji body | | | | | | |
+| `brb␣` delimiter (space re-typed after the expansion) | | | | | | |
+| New snippet via `keyloom add` works without restarting the agent | | | | | | |
+
+| Condition | Expected | Result |
+|---|---|---|
+| Password field (Safari login form) | no expansion; Secure Input blocks keystrokes | |
+| Type `/k`, switch app with the mouse, type `l` | no expansion (mouse click reset) | |
+| Type `/k`, switch app with ⌘-Tab, type `l` | no expansion (⌘ chord reset) | |
+| Type `/k` in app A, focus app B by other means (notification, Mission Control), type `l` | no expansion if the target-PID reset works | |
+| Non-US layout (e.g. German: `/` is ⇧7) | `/kl` expands | |
+| Dead key (é via ⌥e e) in a shortcut | conservative reset: may not expand (documented) | |
+| IME active (Japanese Romaji) typing `/kl` | **known gap:** may expand from raw keys (Phase 3 guard) | |
+| Sleep → wake, then `/kl` | expands; tap re-enabled if macOS disabled it | |
+| `keyloom disable /kl` → type `/kl` → `keyloom enable /kl` | not expanded, then expanded again, no restart | |
+| Restart the agent (`pkill -x KeyloomAgent; open -n …app`) | snippets persist | |
