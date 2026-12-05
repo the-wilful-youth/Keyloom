@@ -1,3 +1,4 @@
+import CommonCrypto
 import Foundation
 import Security
 
@@ -34,6 +35,32 @@ public enum AgentIPC {
         var text: CFString?
         guard SecRequirementCopyString(req, [], &text) == errSecSuccess, let text else { return nil }
         return text as String
+    }
+
+    /// The requirement the agent imposes on app peers (SECURITY_REVIEW S-12). The agent must not simply trust whichever
+    /// bundle encloses it: a copied, permission-holding agent inside an impostor app would otherwise accept that app.
+    /// - Team-signed agent (Apple Development / Developer ID): the app must be `com.keyloom.app` signed by the same team.
+    /// - Otherwise-certificate-signed agent (e.g. a project self-signed certificate): same leaf certificate + identifier.
+    /// - Ad-hoc agent: no certificate exists to pin, so this falls back to the enclosing app's designated requirement
+    ///   (its CDHash). Residual risk documented: an ad-hoc agent copied into an impostor bundle still trusts that bundle.
+    public static func appPeerRequirement(agent agentBundle: URL, app: URL) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(agentBundle as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return nil }
+        if let team = dict[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty,
+           team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"com.keyloom.app\""
+        }
+        if let certs = dict[kSecCodeInfoCertificates as String] as? [SecCertificate], let leaf = certs.first {
+            let der = SecCertificateCopyData(leaf) as Data
+            var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+            der.withUnsafeBytes { _ = CC_SHA1($0.baseAddress, CC_LONG(der.count), &digest) }
+            let hex = digest.map { String(format: "%02X", $0) }.joined()
+            return "certificate leaf = H\"\(hex)\" and identifier \"com.keyloom.app\""
+        }
+        return designatedRequirement(of: app)
     }
 
     /// Keyloom.app/Contents/Library/LoginItems/KeyloomAgent.app → Keyloom.app, if the agent is embedded there.
