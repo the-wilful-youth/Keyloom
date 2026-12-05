@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 N=${1:-1000}; GAP=${2:-40}
 AGENT=.build/arm64-apple-macosx/release/KeyloomAgent.app
 BENCH=.build/arm64-apple-macosx/release/KeyloomBench.app
-PID=$(pgrep -f "KeyloomAgent.app/Contents/MacOS/KeyloomAgent" | head -1)
+PID=$(pgrep -x KeyloomAgent | head -1)
 [ -n "$PID" ] || { echo "KeyloomAgent.app is not running"; exit 1; }
 OUT=Benchmarks/results; mkdir -p "$OUT"; STAMP=$(date +%Y%m%d-%H%M%S)
 LOG="$OUT/stress-$STAMP.log"; CPU="$OUT/stress-$STAMP.cpu.raw"; REPORT="$OUT/stress-$STAMP.md"
