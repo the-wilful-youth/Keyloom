@@ -12,6 +12,8 @@ Permissions: **IM** = Input Monitoring, **PE** = PostEvent (both for the agent; 
 
 Raw results so far: docs/BENCHMARKS.md (Phase 0 §§1–10, Phase 1 §11).
 
+The README’s source-build walkthrough uses TextEdit for a first expansion. The release-candidate compatibility checks in the [validation plan](VALIDATION_PLAN.md) include TextEdit.
+
 ## Phase 0 — matcher and minimal agent (carried forward)
 
 | ID | Test | Expected → acceptance | Permissions | Known risks | Existing regression tests | Source files | Status |
