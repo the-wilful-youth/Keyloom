@@ -123,3 +123,32 @@ private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
     let t = ConflictItem(SyncConflict(id: UUID(), kind: .snippet, recordID: tomb.id, local: local, remote: tomb, detectedAt: Date()))
     #expect(t.remote.deleted && !t.canKeepBoth)
 }
+
+/// I-4: the CLI disables sync or moves it to another folder while the app runs; the next trigger must use the file.
+@MainActor @Test func requestSyncRereadsSettingsAndRewatchesTheFolder() async throws {
+    let store = try tempStore()
+    let root = store.deletingLastPathComponent()
+    let a = root.appendingPathComponent("A").path, b = root.appendingPathComponent("B").path
+    for f in [a, b] { try FileManager.default.createDirectory(atPath: f, withIntermediateDirectories: true) }
+    try SyncSettings(folder: a, enabled: true).save(storeURL: store)
+    final class Folders: @unchecked Sendable { let lock = NSLock(); var used: [String] = [] }
+    let folders = Folders()
+    let c = SyncCoordinator(storeURL: store, keys: InMemoryKeyStore(),
+                            makeRunner: { s, _, _ in folders.lock.withLock { folders.used.append(s.folder) }; return FakeRunner(blockFirst: false) },
+                            makeWatcher: { FolderTransport(url: $0) }, notifies: false)
+    c.activate()
+    await c.waitUntilIdle()
+    #expect(c.watchedFolder == a && folders.lock.withLock { folders.used } == [a])
+
+    try SyncSettings(folder: b, enabled: true).save(storeURL: store)          // `keyloom sync setup` elsewhere
+    folders.lock.withLock { folders.used = [] }
+    c.requestSync()
+    await c.waitUntilIdle()
+    #expect(c.watchedFolder == b && !folders.lock.withLock { folders.used }.contains(a))
+
+    try SyncSettings(folder: b, enabled: false).save(storeURL: store)         // `keyloom sync disable`
+    folders.lock.withLock { folders.used = [] }
+    c.requestSync()
+    #expect(!c.isRunning && c.watchedFolder == nil && c.settings?.enabled == false)
+    #expect(folders.lock.withLock { folders.used }.isEmpty)
+}

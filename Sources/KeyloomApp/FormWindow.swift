@@ -192,11 +192,12 @@ final class FormPanelController: NSObject, NSWindowDelegate {
     /// Hide first so macOS hands focus back to the original app (the agent verifies it before typing).
     private func submit() {
         guard let session = forms.session else { return }
-        if session.hasErrors { Task { await forms.submit() }; return } // shows the inline errors, nothing is sent
+        if session.hasErrors { Task { await forms.submit(id: session.id) }; return } // shows the inline errors, nothing is sent
         panel?.orderOut(nil)
         NSApp.hide(nil)
         Task {
-            await forms.submit()
+            await forms.submit(id: session.id) // a replaced (stale) id is never sent
+
             switch forms.session?.phase {
             case .inserted?, .cancelled?, nil: panel?.close()
             default: NSApp.activate(); panel?.makeKeyAndOrderFront(nil) // show the outcome
@@ -239,6 +240,9 @@ private struct FormPanelContent: View {
                     symbol: "clock.badge.exclamationmark") { closeButton }
         case .failed(let message):
             outcome("Nothing was typed", detail: message, symbol: "exclamationmark.triangle") { closeButton }
+        case .noReply: // no Copy: the agent may still type, and a copy could repeat a counter number
+            outcome("No reply in time", detail: FormSession.noReplyMessage,
+                    symbol: "questionmark.circle") { closeButton }
         case .inserted, .cancelled:
             Color.clear.frame(width: 1, height: 1)
         }

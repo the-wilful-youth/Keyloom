@@ -111,6 +111,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private let queue = DispatchQueue(label: "com.keyloom.sync", qos: .utility)
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var watcher: FolderTransport?
+    /// The folder `watcher` watches (nil when none).
+    @ObservationIgnored private(set) var watchedFolder: String?
     @ObservationIgnored private var debounce: DispatchWorkItem?
     @ObservationIgnored private var changeToken: Int32 = 0
     @ObservationIgnored private var listening = false
@@ -162,6 +164,7 @@ public final class SyncCoordinator {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.schedule(after: Self.watcherDebounce) } }
             }
             watcher = w
+            watchedFolder = folder
         } catch {
             self.error = "Can't watch the sync folder: \(error)"
         }
@@ -180,6 +183,7 @@ public final class SyncCoordinator {
     private func stopWatching() {
         watcher?.stopWatching()
         watcher = nil
+        watchedFolder = nil
         debounce?.cancel()
         debounce = nil
         if listening { notify_cancel(changeToken); listening = false }
@@ -197,8 +201,12 @@ public final class SyncCoordinator {
 
     /// Sync Now and every trigger. While a run is active, further requests collapse into one pending run.
     public func requestSync() {
-        guard let settings, settings.enabled else { return }
         if isRunning { pending = true; return }
+        // The CLI may have disabled sync or moved it to another folder since we last looked (I-4): never run on stale settings.
+        do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error); return }
+        if let watchedFolder, settings?.enabled != true || settings?.folder != watchedFolder { stopWatching() }
+        guard let settings, settings.enabled else { return }
+        startWatching() // no-op while already watching this folder
         isRunning = true
         pending = false
         let (storeURL, keys, makeRunner) = (self.storeURL, self.keys, self.makeRunner)

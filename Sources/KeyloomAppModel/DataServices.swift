@@ -35,7 +35,7 @@ public enum ArchiveService {
         let extras = format == .keyloom ? try? SnippetArchive.decode(data) : nil
         let archive = SnippetArchive(snippets: converted.snippets, folders: converted.folders,
                                      variables: extras?.variables, counters: extras?.counters)
-        let store = try SnippetStore(url: storeURL)
+        let store = try SnippetStore(url: storeURL, mode: .scratchCopy)
         defer { store.close() }
         try store.importArchive(archive, includeVariables: true, includeCounters: true, dryRun: true)
         return Plan(format: format, archive: archive, warnings: converted.warnings.map(\.description),
@@ -81,7 +81,7 @@ public enum ArchiveService {
     @discardableResult
     public static func export(to url: URL, scope: ExportScope = .all, format: ExportFormat = .json, variableNames: Set<String> = [],
                               includeCounters: Bool = false, storeURL: URL = SnippetStore.defaultURL()) throws -> Int {
-        let store = try SnippetStore(url: storeURL)
+        let store = try SnippetStore(url: storeURL, mode: .readOnly)
         defer { store.close() }
         let ids: Set<UUID>?
         switch scope {
@@ -100,7 +100,7 @@ public enum ArchiveService {
 
     /// A consistent copy of the database (0600). Sensitive variables are left out unless asked for.
     public static func backup(to url: URL, includeSensitiveVariables: Bool = false, storeURL: URL = SnippetStore.defaultURL()) throws {
-        let store = try SnippetStore(url: storeURL)
+        let store = try SnippetStore(url: storeURL, mode: .readOnly)
         defer { store.close() }
         try store.backup(to: url, includeSensitiveVariables: includeSensitiveVariables)
     }

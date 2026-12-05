@@ -54,12 +54,17 @@ public final class FormSession: Identifiable {
         case failed(String)
         /// Evaluated but not typed: the text is offered for an explicit copy.
         case contextLost(String)
+        /// The agent didn't answer in time; it may still type, so nothing is offered for copying (a copy could
+        /// duplicate a counter number).
+        case noReply
 
         public var isOpen: Bool { self == .editing || self == .submitting }
     }
 
     /// The agent waits (bounded) for focus to return to the original app before typing, so submit gets longer than 2 s.
     public static let submitTimeout = AgentIPC.formSubmitTimeout
+    /// Shown for `.noReply`: a timeout says nothing about whether the agent still types.
+    public static let noReplyMessage = "No reply from Keyloom's agent in time; the text may still be typed — check before retrying."
 
     public let id: String
     public let shortcut: String
@@ -70,7 +75,7 @@ public final class FormSession: Identifiable {
     public private(set) var values: [String: TemplateFieldValue] = [:]
     public private(set) var phase: Phase = .editing
     /// The agent's (or our) explanation of the last rejected submit.
-    public private(set) var message: String?
+    public internal(set) var message: String?
     /// Preview with the real clipboard; set only by an explicit user action.
     public var liveValues = false
     @ObservationIgnored private let sources: PreviewSources
@@ -158,7 +163,7 @@ public final class FormSession: Identifiable {
         case .contextLost?:
             if let text = reply?.text { phase = .contextLost(text) } else { phase = .failed("The original app couldn't be verified. Nothing was typed.") }
         case .cancelled?: phase = .cancelled
-        case nil: phase = .failed("No answer from the expansion agent. Nothing was typed.")
+        case nil: phase = .noReply // a timeout doesn't mean the agent won't still type (I-5)
         }
         return phase
     }
@@ -168,6 +173,9 @@ public final class FormSession: Identifiable {
         phase = .cancelled
         if !isTrial { _ = await transport?.cancelForm(id) }
     }
+
+    /// The agent replaced this request with a newer one: its id is stale, so it can no longer be submitted.
+    func markReplaced() { if phase == .editing { phase = .expired } }
 
     /// One-shot expiry (scheduled by the coordinator), or a local check.
     public func expire(now: Date = Date()) {
@@ -195,12 +203,19 @@ public final class FormCoordinator {
         }
     }
 
-    /// On the notification and at launch. Ignored while a form is open (one at a time).
-    public func checkPending(now: Date = Date()) async {
-        guard session?.phase.isOpen != true, let transport = transport(), let data = await transport.pendingForm(),
-              session?.phase.isOpen != true,
+    /// On the notification, at launch, after a stale submit and when the panel closes. The agent keeps one request:
+    /// a different id means ours was replaced, so the open form is swapped for the new one (I-3). Never during a
+    /// submit; that path checks again once the agent answers.
+    public func checkPending(now: Date = Date(), afterStaleSubmit: Bool = false) async {
+        let shown = session
+        guard shown?.phase != .submitting, let transport = transport(), let data = await transport.pendingForm(),
+              session === shown, shown?.phase != .submitting,
               let next = try? FormSession.decode(data, now: now, sources: PreviewSources.load(storeURL: storeURL)),
-              next.id != session?.id else { return }
+              next.id != shown?.id else { return }
+        if let shown, shown.phase == .editing || afterStaleSubmit {
+            shown.markReplaced()
+            next.message = "A newer request replaced the form for \(shown.shortcut); nothing was typed from it."
+        }
         session = next
         DispatchQueue.main.asyncAfter(deadline: .now() + next.expiresAt.timeIntervalSince(now)) { [weak next] in
             MainActor.assumeIsolated { next?.expire() }
@@ -208,12 +223,17 @@ public final class FormCoordinator {
         onPresent?(next)
     }
 
-    public func submit() async { _ = await session?.submit(via: transport()) }
+    /// `id`: the form the user submitted; nothing is sent if it was replaced meanwhile.
+    public func submit(id: String? = nil) async {
+        guard let s = session, id == nil || s.id == id else { return }
+        if await s.submit(via: transport()) == .expired, session === s { await checkPending(afterStaleSubmit: true) }
+    }
     public func cancel() async { await session?.cancel(via: transport()) }
 
     /// The window closed: an open request is cancelled, and the session (with its values) is released.
     public func close() async {
         if session?.phase.isOpen == true { await cancel() }
         session = nil
+        await checkPending() // a request that arrived while this one was being submitted
     }
 }

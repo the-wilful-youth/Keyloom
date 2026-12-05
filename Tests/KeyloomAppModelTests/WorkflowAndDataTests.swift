@@ -34,7 +34,11 @@ private final class FakeTransport: FormTransport {
         submitted.append((id, try! JSONDecoder().decode([String: TemplateFieldValue].self, from: values)))
         return reply
     }
-    func cancelForm(_ id: String) async -> Bool? { cancelled.append(id); return true }
+    func cancelForm(_ id: String) async -> Bool? {
+        cancelled.append(id)
+        if let p = pending, (try? FormRequest.decode(p))?.id == id { pending = nil } // the agent drops it
+        return true
+    }
 }
 
 private let formSource = "Hi {field:name|label=Name|required}{if:{checkbox:more|label=More}| {field:extra|label=Extra|if={value:more}|requiredif={value:more}}|} #{counter:n} {clipboard}"
@@ -78,7 +82,8 @@ private func request(_ source: String = formSource, id: String = "r1", expires: 
     let (lost, _) = try await filled(FormReply(outcome: FormOutcome.contextLost.rawValue, text: "Hi Anu"))
     #expect(lost.phase == .contextLost("Hi Anu"))
     #expect(try await filled(FormReply(outcome: FormOutcome.unknownRequest.rawValue)).0.phase == .expired)
-    #expect(try await filled(nil).0.phase != .inserted)                       // no answer: failed, never "inserted"
+    #expect(try await filled(nil).0.phase == .noReply)                        // no answer: never "inserted", never "nothing typed"
+    #expect(FormSession.noReplyMessage.contains("may still be typed") && !FormSession.noReplyMessage.contains("Nothing was typed"))
     if case .failed = try await filled(FormReply(outcome: FormOutcome.failed.rawValue, message: "x")).0.phase {} else { Issue.record("failed expected") }
 
     let s = try FormSession.decode(try request())
@@ -108,13 +113,46 @@ private func request(_ source: String = formSource, id: String = "r1", expires: 
     c.onPresent = { _ in presented += 1 }
     t.pending = try request(id: "a")
     await c.checkPending()
-    t.pending = try request(id: "b")
     await c.checkPending()
-    #expect(c.session?.id == "a" && presented == 1)                           // b waits until a is closed
+    #expect(c.session?.id == "a" && presented == 1)                           // same request: not shown twice
+    let a = try #require(c.session)
+    a.set("name", .text("Anu"))
+    t.pending = try request(id: "b")                                          // the agent replaced a with b (I-3)
+    await c.checkPending()
+    #expect(c.session?.id == "b" && presented == 2 && a.phase == .expired && c.session?.message != nil)
+    await c.submit(id: "a")                                                   // the stale panel's submit
+    #expect(t.submitted.isEmpty && c.session?.phase == .editing)              // never sent to a's (or b's) id
     await c.close()
-    #expect(t.cancelled == ["a"] && c.session == nil)
+    #expect(t.cancelled == ["b"] && c.session == nil && presented == 2)
+}
+
+@MainActor @Test func aRequestReplacedDuringSubmitIsShownAfterwards() async throws {
+    let t = FakeTransport()
+    let c = FormCoordinator(transport: { t }, storeURL: try newStore())
+    var presented: [String] = []
+    c.onPresent = { presented.append($0.id) }
+    t.pending = try request(id: "a")
     await c.checkPending()
-    #expect(c.session?.id == "b" && presented == 2)
+    c.session?.set("name", .text("Anu"))
+    t.pending = try request(id: "b")                                          // replaced while a was being submitted
+    t.reply = FormReply(outcome: FormOutcome.unknownRequest.rawValue)
+    await c.submit(id: "a")
+    #expect(presented == ["a", "b"] && c.session?.id == "b" && c.session?.message != nil)
+
+    // An insert finishes a; b arrived meanwhile and is shown once the panel closes.
+    let t2 = FakeTransport()
+    let c2 = FormCoordinator(transport: { t2 }, storeURL: try newStore())
+    var shown: [String] = []
+    c2.onPresent = { shown.append($0.id) }
+    t2.pending = try request(id: "a")
+    await c2.checkPending()
+    c2.session?.set("name", .text("Anu"))
+    t2.reply = FormReply(outcome: FormOutcome.inserted.rawValue)
+    t2.pending = try request(id: "b")
+    await c2.submit(id: "a")
+    #expect(c2.session?.id == "a" && c2.session?.phase == .inserted)
+    await c2.close()
+    #expect(shown == ["a", "b"] && c2.session?.id == "b" && t2.cancelled.isEmpty)
 }
 
 @MainActor @Test func trialFormNeverLeavesTheApp() async throws {
