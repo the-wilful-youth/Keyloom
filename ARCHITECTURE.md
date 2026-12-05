@@ -27,7 +27,7 @@ Status (2026-12-06): Phases 5–9 are **implemented, not runtime validated** (co
 │                                                               │
 │  KeyloomAgent (LaunchAgent, always on)       Keyloom.app       │
 │  ├─ CGEventTap (listen-only)                 (on demand, quits)│
-│  ├─ TypingBuffer (≤64 chars, RAM only)       ├─ SwiftUI 3-col  │
+│  ├─ TypingBuffer (≤66 chars, RAM only)       ├─ SwiftUI 3-col  │
 │  ├─ ShortcutIndex (immutable snapshot)       ├─ search NSPanel │
 │  ├─ Template eval (cached ASTs)              ├─ input forms    │
 │  ├─ Inserter (CGEvent keys only)             ├─ onboarding     │
@@ -39,7 +39,7 @@ Status (2026-12-06): Phases 5–9 are **implemented, not runtime validated** (co
 │  keyloom CLI ──XPC──► agent (status/pause/expand)              │
 │              └─ SQLite writer for import/export                │
 └───────────────────────────────────────────────────────────────┘
-        ~/Library/Application Support/Keyloom/keyloom.sqlite (WAL)
+        ~/Library/Application Support/Keyloom/keyloom.sqlite3 (WAL)
 ```
 \*menu bar: ADR-6. The diagram shows the target; the search panel and AX/clipboard insertion are not built (§4, PHASE8.md).
 

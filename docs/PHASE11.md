@@ -8,6 +8,7 @@ Gate list: [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Planned contents: [CHAN
 
 - USER_GUIDE checked against the final app strings and CLI help (2026-12-06).
 - README rewritten for users; ARCHITECTURE.md brought up to date (modules, ADR-11 … ADR-16, sync, roadmap).
+- The README leads with a source build and first expansion, with detailed compatibility and performance results in the linked reports.
 - Phase documents 5–11, user guide, privacy, troubleshooting, compatibility (hypotheses only), changelog, contributing guide, release checklist, validation plan.
 - Validation backlog extended with Phases 5–9 and release-candidate rows.
 
