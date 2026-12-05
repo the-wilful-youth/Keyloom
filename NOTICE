@@ -1,0 +1,8 @@
+Keyloom
+Copyright 2026 The Keyloom Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Keyloom has no third-party source dependencies. It uses only Apple system
+frameworks and the SQLite library supplied with macOS, which are not
+distributed with Keyloom.
