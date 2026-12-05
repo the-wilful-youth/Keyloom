@@ -143,15 +143,27 @@ func emptyToNil(_ s: String?) -> String?? { s.map { $0.isEmpty ? nil : $0 } }
 
 // MARK: helpers
 
-func openStore() throws -> SnippetStore {
-    do { return try SnippetStore() } catch let e as StoreError { throw storeFailure(e) }
+/// Commands that only read use `.readOnly`: the file is never created, migrated or written (an older schema is read
+/// through an in-memory upgrade). Writes migrate in place, keeping the original as `.before-v<N>-<time>`.
+func openStore(_ mode: SnippetStore.OpenMode = .readWrite) throws -> SnippetStore {
+    let store: SnippetStore
+    do { store = try SnippetStore(mode: mode) } catch let e as StoreError { throw storeFailure(e) }
+    if let kept = store.keptBeforeMigration {
+        fputs("note: upgraded the database to schema v\(SnippetStore.schemaVersion); the original is kept at \(kept.path)\n", stderr)
+    }
+    return store
 }
+
+/// Subcommands named `list` only read.
+func listMode(_ raw: ArraySlice<String>) -> SnippetStore.OpenMode { raw.first == "list" ? .readOnly : .readWrite }
 
 func storeFailure(_ e: StoreError) -> Failure {
     switch e {
     case .notFound: return Failure(.notFound, e.description)
     case .conflict, .invalid: return Failure(.invalid, e.description)
     case .corrupt: return Failure(.storage, "\(e.description)\nRun `keyloom doctor --repair` to recover readable snippets.")
+    case .sqlite(let code, _) where code & 0xFF == 8: // SQLITE_READONLY*: e.g. a hot journal a read-only open can't roll back
+        return Failure(.storage, "\(e.description)\nA previous change was interrupted; run any change (or open Keyloom) to recover it first.")
     case .newerSchema, .sqlite: return Failure(.storage, e.description)
     }
 }
@@ -221,11 +233,11 @@ func add(_ raw: ArraySlice<String>) throws {
 func list(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: ["folder"])
     guard a.positional.isEmpty else { throw Failure(.usage, "unexpected argument \(a.positional[0])") }
-    printTable(try openStore().all(folder: a.options["folder"]))
+    printTable(try openStore(.readOnly).all(folder: a.options["folder"]))
 }
 
 func show(_ raw: ArraySlice<String>) throws {
-    let s = try resolve(try Args(raw, valued: []).one("snippet reference"), in: openStore())
+    let s = try resolve(try Args(raw, valued: []).one("snippet reference"), in: openStore(.readOnly))
     let f = ISO8601DateFormatter()
     print("""
     id:          \(s.id.uuidString.lowercased())
@@ -289,7 +301,7 @@ func setEnabled(_ raw: ArraySlice<String>, _ on: Bool) throws {
 func search(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: [])
     guard !a.positional.isEmpty else { throw Failure(.usage, "expected search text") }
-    printTable(try openStore().search(a.positional.joined(separator: " ")))
+    printTable(try openStore(.readOnly).search(a.positional.joined(separator: " ")))
 }
 
 func importFile(_ raw: ArraySlice<String>) throws {
@@ -331,8 +343,8 @@ func importFile(_ raw: ArraySlice<String>) throws {
         throw Failure(.invalid, "\(plan.rejectedCount) record(s) can't be imported; nothing was imported (\(summary)). Fix them, or pass --skip-invalid")
     }
     let archive = SnippetArchive(snippets: plan.snippets, folders: plan.folders, variables: plan.variables, counters: plan.counters)
-    let store = try openStore()
     let dry = a.flags.contains("dry-run")
+    let store = try openStore(dry ? .scratchCopy : .readWrite) // a dry run works on a discarded in-memory copy
     try store.importArchive(archive, includeVariables: withVars, includeCounters: withCounters, dryRun: dry)
     if dry { print("ok: would import \(summary)") } else { changed("imported \(summary)") }
 }
@@ -340,7 +352,7 @@ func importFile(_ raw: ArraySlice<String>) throws {
 func exportFile(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: ["format"], flags: ["counters"], lists: ["snippets", "variables"])
     guard a.positional.count <= 1 else { throw Failure(.usage, "expected at most one file (put FILE before --snippets/--variables)") }
-    let store = try openStore()
+    let store = try openStore(.readOnly)
     let ids = try a.lists["snippets"].map { refs in Set(try refs.map { try resolve($0, in: store).id }) }
     let names = Set(a.lists["variables"] ?? [])
     let known = Set(try store.variables().keys)
@@ -363,7 +375,7 @@ func exportFile(_ raw: ArraySlice<String>) throws {
 func backup(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw, valued: [], flags: ["include-sensitive"])
     let path = try a.one("backup file")
-    try openStore().backup(to: URL(fileURLWithPath: path), includeSensitiveVariables: a.flags.contains("include-sensitive"))
+    try openStore(.readOnly).backup(to: URL(fileURLWithPath: path), includeSensitiveVariables: a.flags.contains("include-sensitive"))
     print("backed up to \(path)\(a.flags.contains("include-sensitive") ? " (sensitive variables included)" : "")")
 }
 
@@ -387,7 +399,7 @@ func restore(_ raw: ArraySlice<String>) throws {
 
 func exclude(_ raw: ArraySlice<String>) throws {
     let p = try Args(raw.dropFirst(), valued: []).positional
-    let store = try openStore()
+    let store = try openStore(listMode(raw))
     switch (raw.first, p.count) {
     case ("list"?, 0):
         let apps = try store.excludedApps()
@@ -419,7 +431,7 @@ func folderNamed(_ name: String, in store: SnippetStore) throws -> Folder {
 
 func folder(_ raw: ArraySlice<String>) throws {
     let p = try Args(raw.dropFirst(), valued: []).positional
-    let store = try openStore()
+    let store = try openStore(listMode(raw))
     switch (raw.first, p.count) {
     case ("list"?, 0):
         let counts = Dictionary(grouping: try store.all().compactMap { $0.folder?.lowercased() }, by: { $0 }).mapValues(\.count)
@@ -455,7 +467,7 @@ func variable(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw.dropFirst(), valued: [], flags: ["synced", "no-synced", "sensitive", "no-sensitive"])
     let p = a.positional
     guard raw.first == "set" || a.flags.isEmpty else { throw Failure(.usage, "flags apply to `var set` only") }
-    let store = try openStore()
+    let store = try openStore(listMode(raw))
     switch (raw.first, p.count) {
     case ("list"?, 0):
         let vars = try store.variableEntries()
@@ -492,7 +504,7 @@ func variable(_ raw: ArraySlice<String>) throws {
 
 func counter(_ raw: ArraySlice<String>) throws {
     let p = try Args(raw.dropFirst(), valued: []).positional
-    let store = try openStore()
+    let store = try openStore(listMode(raw))
     switch (raw.first, p.count) {
     case ("list"?, 0):
         let all = try store.counters()
@@ -518,7 +530,7 @@ func template(_ raw: ArraySlice<String>) throws {
         guard a.positional.isEmpty else { throw Failure(.usage, "use either <ref> or --file") }
         do { source = try String(contentsOfFile: path, encoding: .utf8) } catch { throw Failure(.error, "cannot read \(path): \(error.localizedDescription)") }
     } else {
-        source = try resolve(try a.one("snippet reference"), in: openStore()).content
+        source = try resolve(try a.one("snippet reference"), in: openStore(.readOnly)).content
     }
     let t: CompiledTemplate
     do { t = try TemplateCompiler.compile(source) } catch let e as TemplateError { throw Failure(.invalid, "template error: \(e.located(in: source))") }
@@ -538,10 +550,15 @@ func template(_ raw: ArraySlice<String>) throws {
 
 func status(_ raw: ArraySlice<String>) throws {
     _ = try Args(raw, valued: [])
-    let store = try openStore()
-    let c = try store.counts()
-    print("database:  \(store.url.path) (\(fileSize(store.url)) bytes, schema v\(try store.currentSchemaVersion()))")
-    print("snippets:  \(c.live) (\(c.enabled) enabled, \(c.tombstones) deleted tombstones)")
+    do {
+        let store = try SnippetStore(mode: .readOnly)
+        let c = try store.counts()
+        let v = store.fileSchemaVersion
+        print("database:  \(store.url.path) (\(fileSize(store.url)) bytes, schema v\(v)\(v < SnippetStore.schemaVersion ? ", upgraded to v\(SnippetStore.schemaVersion) by the next change" : ""))")
+        print("snippets:  \(c.live) (\(c.enabled) enabled, \(c.tombstones) deleted tombstones)")
+    } catch StoreError.notFound {
+        print("database:  \(SnippetStore.defaultURL().path) (no database yet; it is created by the first change)")
+    } catch let e as StoreError { throw storeFailure(e) }
     if let pid = agentPID() {
         let st = ChangeNotification.agentState().map { "index has \($0.count) snippet(s), reload #\($0.generation)" } ?? "no index published yet"
         print("agent:     running (pid \(pid)); \(st)")
@@ -557,12 +574,17 @@ func doctor(_ raw: ArraySlice<String>) throws {
     func report(_ ok: Bool, _ msg: String) { print("\(ok ? "✓" : "✗") \(msg)"); if !ok { problems += 1 } }
 
     let exists = FileManager.default.fileExists(atPath: url.path)
+    let repairing = a.flags.contains("repair")
+    guard exists || repairing else { report(true, "database \(url.path) (no database yet; it is created by the first change)"); return }
     report(true, "database \(url.path)\(exists ? "" : " (will be created)")")
     do {
-        let store = try SnippetStore(url: url)
+        // Only --repair may write (and therefore migrate); a plain check never changes the file.
+        let store = try SnippetStore(url: url, mode: repairing ? .readWrite : .readOnly)
+        if let kept = store.keptBeforeMigration { report(true, "upgraded to schema v\(SnippetStore.schemaVersion); the original is kept at \(kept.path)") }
         let mode = (try? FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int) ?? 0
         report(mode & 0o077 == 0, String(format: "file permissions %o (owner-only expected)", mode))
-        report(true, "integrity check passed, schema v\(try store.currentSchemaVersion())")
+        let v = store.fileSchemaVersion
+        report(true, "integrity check passed, schema v\(v)\(v < SnippetStore.schemaVersion ? " (upgraded to v\(SnippetStore.schemaVersion) by the next change, keeping the original)" : "")")
         let all = try store.all()
         let conflicts = SnippetRules.conflicts(in: all.map { ($0.shortcut, $0.trigger) })
         report(conflicts.isEmpty, conflicts.isEmpty ? "no shortcut conflicts" : "shortcut conflicts: \(conflicts.prefix(5).map(\.description).joined(separator: "; "))")
@@ -575,7 +597,7 @@ func doctor(_ raw: ArraySlice<String>) throws {
         }
     } catch StoreError.corrupt(let m) {
         report(false, "database is corrupt: \(m)")
-        guard a.flags.contains("repair") else { print("Run `keyloom doctor --repair` to move it aside and recover readable snippets."); throw Failure(.storage, "corrupt database") }
+        guard repairing else { print("Run `keyloom doctor --repair` to move it aside and recover readable snippets."); throw Failure(.storage, "corrupt database") }
         try repair(url)
         return
     } catch let e as StoreError {

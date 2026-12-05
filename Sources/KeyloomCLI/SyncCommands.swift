@@ -107,7 +107,12 @@ func sync(_ raw: ArraySlice<String>) throws {
     let a = try Args(raw.dropFirst(), valued: ["name", "recovery-code"], flags: ["show-recovery-code", "forget-key"])
     let p = a.positional
     let show = a.flags.contains("show-recovery-code")
-    let store = try openStore()
+    let readOnly = ["status", "devices", "conflicts"].contains(action)
+    if action == "status", !FileManager.default.fileExists(atPath: SnippetStore.defaultURL().path) {
+        print("sync:       not set up (no database yet)")
+        return
+    }
+    let store = try openStore(readOnly ? .readOnly : .readWrite)
     do {
         switch (action, p.count) {
         case ("status", 0):

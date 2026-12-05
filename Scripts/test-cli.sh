@@ -221,6 +221,65 @@ expect 2 "sync usage"                 "$K" sync bogus
 unset KEYLOOM_SYNC_KEYSTORE; export KEYLOOM_DB=$SAVED_DB
 expect 2 "agent: unknown action"      "$K" agent bogus
 expect 1 "agent enable needs bundle"  "$K" agent enable
+# read-only commands never create, migrate or write the database (hand-built v1 file; sha256 + mtime + directory listing)
+SAVED_DB=$KEYLOOM_DB; export KEYLOOM_DB="$TMP/v1/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-v1.json"
+mkdir -p "$TMP/v1" "$TMP/v1out"
+sqlite3 "$KEYLOOM_DB" <<'SQL'
+CREATE TABLE snippets (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, shortcut TEXT NOT NULL, content TEXT NOT NULL, description TEXT,
+  folder TEXT, trigger TEXT NOT NULL DEFAULT 'immediate' CHECK (trigger IN ('immediate','delimiter')),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), created_at INTEGER NOT NULL, modified_at INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1, device_id TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0,1))) STRICT;
+CREATE UNIQUE INDEX snippets_live_shortcut ON snippets(shortcut) WHERE deleted = 0;
+CREATE INDEX snippets_live_folder ON snippets(folder) WHERE deleted = 0;
+CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT;
+INSERT INTO meta VALUES ('device_id', 'v1device');
+INSERT INTO snippets VALUES ('11111111-1111-1111-1111-111111111111', 'Sig', ';sig', 'Best, Ann {date}', NULL, 'Work', 'immediate', 1, 1000, 2000, 3, 'v1device', 0);
+PRAGMA user_version = 1;
+SQL
+fp() { shasum -a 256 "$KEYLOOM_DB" | cut -d' ' -f1; stat -f %m "$KEYLOOM_DB"; ls -a "$TMP/v1"; }
+V1=$(fp)
+ro() { # ro <description> <command...>: any exit code; the database must be byte-for-byte unchanged
+  what=$1; shift
+  "$@" >/dev/null 2>&1 </dev/null
+  [ "$(fp)" = "$V1" ] && echo "ok   read-only on v1: $what" || { echo "FAIL $what changed the v1 database"; FAIL=1; }
+}
+ro "list"               "$K" list
+ro "list --folder"      "$K" list --folder Work
+ro "show"               "$K" show ';sig'
+ro "search"             "$K" search ann
+ro "status"             "$K" status
+ro "doctor"             "$K" doctor
+ro "export keyloom"     "$K" export "$TMP/v1out/e.json"
+ro "export csv"         "$K" export --format csv "$TMP/v1out/e.csv"
+ro "export stdout"      "$K" export
+ro "backup"             "$K" backup "$TMP/v1out/b.sqlite3"
+ro "template check"     "$K" template check ';sig'
+ro "var list"           "$K" var list
+ro "counter list"       "$K" counter list
+ro "exclude list"       "$K" exclude list
+ro "folder list"        "$K" folder list
+ro "sync status"        "$K" sync status
+ro "sync devices"       "$K" sync devices
+ro "sync conflicts"     "$K" sync conflicts
+ro "import --dry-run"   "$K" import --dry-run "$TMP/min.json"
+"$K" show ';sig' | grep -q '^folder: *Work$' && echo "ok   v1 folder read through the in-memory upgrade" || { echo "FAIL v1 folder"; FAIL=1; }
+"$K" status | grep -q 'schema v1, upgraded to v3 by the next change' && echo "ok   status reports the file's schema" || { echo "FAIL status schema"; FAIL=1; }
+[ "$(sqlite3 "$TMP/v1out/b.sqlite3" 'PRAGMA user_version')" = 1 ] && echo "ok   backup of v1 is a v1 copy" || { echo "FAIL backup schema"; FAIL=1; }
+grep -q '"Work"' "$TMP/v1out/e.json" && echo "ok   export of v1 has its folder" || { echo "FAIL v1 export"; FAIL=1; }
+expect 0 "write on v1 migrates"       "$K" add --shortcut ';new' --content x
+KEPT=$(ls "$TMP/v1" | grep 'keyloom.sqlite3.before-v3-')
+[ -n "$KEPT" ] && [ "$(sqlite3 "$TMP/v1/$KEPT" 'PRAGMA user_version')" = 1 ] && [ "$(stat -f %Lp "$TMP/v1/$KEPT")" = 600 ] \
+  && echo "ok   migration kept the v1 original (0600)" || { echo "FAIL pre-migration copy"; FAIL=1; }
+[ "$(sqlite3 "$KEYLOOM_DB" 'PRAGMA user_version')" = 3 ] && echo "ok   write path migrated to v3" || { echo "FAIL write migration"; FAIL=1; }
+# missing database: read-only commands create neither the file nor its directory
+export KEYLOOM_DB="$TMP/none/sub/keyloom.sqlite3"
+expect 3 "list without a database"    "$K" list
+"$K" status | grep -q 'no database yet' && echo "ok   status reports no database yet" || { echo "FAIL status no db"; FAIL=1; }
+expect 0 "doctor without a database"  "$K" doctor
+expect 3 "export without a database"  "$K" export
+expect 0 "import --dry-run without a database" "$K" import --dry-run "$TMP/min.json"
+[ ! -e "$TMP/none" ] && echo "ok   nothing created for a missing database" || { echo "FAIL read-only command created files"; FAIL=1; }
+unset KEYLOOM_SYNC_KEYSTORE; export KEYLOOM_DB=$SAVED_DB
 # Phase 10 security checks (Agent S)
 # macOS Text Replacements: byte-for-byte copy of a real export (macOS 27.3, "property list.plist", 314 bytes)
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<array>\n\t<dict>\n\t\t<key>phrase</key>\n\t\t<string>Keyloom test phrase</string>\n\t\t<key>shortcut</key>\n\t\t<string>kltest</string>\n\t</dict>\n</array>\n</plist>\n' > "$TMP/property list.plist"
