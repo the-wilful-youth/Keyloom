@@ -159,6 +159,18 @@ extension SnippetStore {
         return (snippets, folders, schema)
     }
 
+    /// A restored file rolls the change journal back (or comes from another Mac). Under its old device id its new edits
+    /// would reuse bundle sequences peers already passed (silently skipped) or clone another Mac's identity, so it
+    /// becomes a new sync device; its journal is re-exported in full and peers find the records unchanged.
+    static func freshSyncIdentity(_ url: URL) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close_v2(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
+              sqlite3_exec(db, "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = 'device_id'", nil, nil, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(code: sqlite3_errcode(db), message: db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open the copy")
+        }
+    }
+
     /// Validates `backup`, keeps the live database as `<name>.before-restore-<timestamp>` (a hard link: never deleted,
     /// never copied over) and atomically renames a 0600 copy of the backup over `live`. Returns the kept file.
     /// The live path never disappears, so a concurrent opener sees either the old or the restored database.
@@ -174,6 +186,7 @@ extension SnippetStore {
         do {
             try OwnerOnlyFile.write(try Data(contentsOf: backup), to: temp)
             _ = try validateBackup(at: temp) // the copy, not just the source
+            try freshSyncIdentity(temp)
         } catch {
             unlink(temp.path)
             throw error

@@ -21,11 +21,17 @@ public struct SyncRecord: Codable, Equatable, Sendable {
     /// or the sender predates the field. A receiver whose own copy changed since sync applies the record only when
     /// `baseRevision` equals its local revision (the author saw that version); otherwise it records a conflict.
     public var baseRevision: Int?
+    /// Content hash of that base version. Revision numbers are per-record counters that collide across devices
+    /// (two Macs can each make "revision 3"), so a receiver treats `baseRevision == L` as "the author saw our version"
+    /// only when this hash matches too. A resolved conflict acknowledges both versions of the fork, so this may be a
+    /// comma-separated list. Nil from senders that predate the field (then the revision alone decides).
+    public var baseHash: String?
 
     public init(kind: SyncRecordKind, id: String, revision: Int, modifiedAt: Date, deviceID: String, deleted: Bool, payload: Data?,
-                baseRevision: Int? = nil) {
+                baseRevision: Int? = nil, baseHash: String? = nil) {
         self.kind = kind; self.id = id; self.revision = revision; self.modifiedAt = modifiedAt
         self.deviceID = deviceID; self.deleted = deleted; self.payload = payload; self.baseRevision = baseRevision
+        self.baseHash = baseHash
     }
 }
 
