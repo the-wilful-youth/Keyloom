@@ -22,7 +22,8 @@ grep -q "event tap created" "$ERR" || { cat "$ERR"; echo "agent did not start"; 
 PID=$(pgrep -x KeyloomAgent | head -1)
 perl -e 'select(undef,undef,undef,2)'
 IDLE_MEM="footprint=$(footprint -p "$PID" | awk '/phys_footprint:/{print $2$3}') peak=$(footprint -p "$PID" | awk '/phys_footprint_peak:/{print $2$3}') rss=$(ps -o rss= -p "$PID" | tr -d ' ')KB"
-RELOADS=$(for i in 1 2 3 4 5; do KEYLOOM_DB="$DB" "$K" reload --wait 5 | sed -E 's/.* ([0-9.]+) ms/\1/'; done | tr '\n' ' ')
+# touch: the agent skips re-reading an unchanged file, so make each measured reload a real read
+RELOADS=$(for i in 1 2 3 4 5; do touch "$DB"; KEYLOOM_DB="$DB" "$K" reload --wait 5 | sed -E 's/.* ([0-9.]+) ms/\1/'; done | tr '\n' ' ')
 AFTER_RELOAD="footprint=$(footprint -p "$PID" | awk '/phys_footprint:/{print $2$3}') peak=$(footprint -p "$PID" | awk '/phys_footprint_peak:/{print $2$3}')"
 DBSIZE=$(stat -f %z "$DB")
 {

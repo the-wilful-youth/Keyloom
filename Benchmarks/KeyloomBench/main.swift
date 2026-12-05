@@ -137,9 +137,11 @@ func runEdges(_ i: Int) {
     guard i < edges.count else { out(""); runStress(0); return }
     let e = edges[i]
     runCase(e.seq, marker: e.marker, timeoutMs: e.expect ? 1000 : 500, expecting: e.text) { expanded, _, bs, events in
-        // negative cases: any agent output at all is a failure, whatever text it produced.
-        // The recursion case types its own keys with the agent marker, so those keyDowns are counted too.
-        let ok = e.expect ? (expanded && bs == e.backspaces) : events == (e.marker == agentMarker ? e.seq.count : 0)
+        // Negative cases: any agent output at all is a failure, whatever text it produced. The recursion case posts
+        // its own keys with the agent marker, and our tap sees those too: exactly seq.count keyDowns, no backspaces.
+        // Anything beyond that (e.g. 3 backspaces + text from a recursive expansion) is agent output and fails.
+        let ownMarked = e.marker == agentMarker ? e.seq.count : 0
+        let ok = e.expect ? (expanded && bs == e.backspaces) : (events == ownMarked && bs == 0 && !expanded)
         if !ok { edgeFailures += 1 }
         out("EDGE \(ok ? "PASS" : "FAIL") \(e.name) (expanded=\(expanded) agentBackspaces=\(bs))")
         post(.code(36), marker: benchMarker) // Return: separate cases and reset the agent buffer
