@@ -1,0 +1,82 @@
+import Foundation
+
+/// Syntax tree of a template (docs/TEMPLATE_LANGUAGE.md). Immutable; built once per snippet by `TemplateCompiler`.
+public enum TemplateNode: Equatable, Sendable {
+    case text(String)
+    case call(TemplateCall)
+}
+
+public struct TemplateCall: Equatable, Sendable {
+    public let name: String
+    /// Each argument is a sequence of nodes (text and nested calls). `{f}` has none; `{f:}` has one empty argument.
+    public let arguments: [[TemplateNode]]
+    /// Character offset of the opening brace, for error messages.
+    public let position: Int
+
+    /// The argument as plain text, if it contains no nested calls.
+    func literal(_ i: Int) -> String? {
+        guard i < arguments.count else { return nil }
+        var s = ""
+        for node in arguments[i] {
+            guard case .text(let t) = node else { return nil }
+            s += t
+        }
+        return s
+    }
+}
+
+/// A validated template plus what it needs at evaluation time, so the agent can prepare only that.
+public struct CompiledTemplate: Equatable, Sendable {
+    public let source: String
+    public let nodes: [TemplateNode]
+    /// Shortcuts referenced with `{snippet:…}` directly by this template.
+    public let snippetReferences: Set<String>
+    public let usesClipboard: Bool
+    public let usesCounters: Bool
+    public let hasCursor: Bool
+}
+
+public enum TemplateLimits {
+    public static let sourceLength = 20_000
+    public static let nestingDepth = 16
+    public static let snippetDepth = 8
+    public static let evaluatedExpressions = 10_000
+    public static let outputLength = 20_000
+    public static let evaluationSeconds = 0.25
+    public static let randomChoices = 100
+    public static let counterWidth = 18
+    public static let nameLength = 64
+}
+
+/// A structured error: message plus the character offset it refers to (nil for evaluation-time errors without one).
+public struct TemplateError: Error, Equatable, CustomStringConvertible, Sendable {
+    public let message: String
+    public let position: Int?
+
+    public init(_ message: String, at position: Int? = nil) {
+        self.message = message
+        self.position = position
+    }
+
+    public var description: String { message }
+
+    /// "line 2, column 5: message" for a source text.
+    public func located(in source: String) -> String {
+        guard let position else { return message }
+        var line = 1, column = 1
+        for (i, ch) in source.enumerated() {
+            if i == position { break }
+            if ch == "\n" { line += 1; column = 1 } else { column += 1 }
+        }
+        return "line \(line), column \(column): \(message)"
+    }
+}
+
+/// Variable and counter names: a letter, then up to 63 letters, digits, `_`, `-` or `.`.
+public enum TemplateNames {
+    public static func isValid(_ name: String) -> Bool {
+        guard let first = name.unicodeScalars.first, name.count <= TemplateLimits.nameLength,
+              first.properties.isAlphabetic, first.isASCII else { return false }
+        return name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "_-.".unicodeScalars.contains($0)) }
+    }
+}
