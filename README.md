@@ -1,30 +1,59 @@
 # Keyloom
 
-A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, AppKit or timers.
+A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, no AppKit and no timers.
 
-**Status: Phase 0.** The agent expands one hard-coded shortcut, `/kl`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and roadmap.
+**Status: Phase 1** (persistent snippet engine, branch `phase-1`). Snippets live in a local SQLite database and are managed with the `keyloom` CLI; the running agent picks up changes without a restart. Phase 0 is tagged `phase0-validated`. Design: [ARCHITECTURE.md](ARCHITECTURE.md); this phase: [docs/PHASE1.md](docs/PHASE1.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
-## Build and run (Command Line Tools are enough for Phase 0)
+Requires macOS 14+.
+
+## Build and test
 
 ```sh
 swift build -c release
-.build/release/KeyloomAgent      # Ctrl-C to stop
-Scripts/test.sh                  # unit tests (Swift Testing)
-Scripts/measure-idle.sh 1800 30  # 30-min idle baseline → Benchmarks/results/
+Scripts/test.sh          # unit tests (Swift Testing)
+Scripts/test-cli.sh      # end-to-end CLI checks against a throwaway database
 ```
 
-The first run asks for **Input Monitoring** and **Accessibility**. macOS gives these to the app that launched the agent (Terminal, iTerm or VS Code), not to `KeyloomAgent` itself. Turn on both in System Settings → Privacy & Security, quit that app completely and reopen it, then run the agent again. To test, type `/kl` in TextEdit.
+## Run the agent
 
-### Running as its own app (recommended)
-
-`Scripts/bundle-agent.sh` builds an ad-hoc-signed `KeyloomAgent.app` (bundle ID `com.keyloom.agent`). Launched with `open`, the app holds its own permissions instead of borrowing Terminal's:
+`Scripts/bundle-agent.sh` builds an ad-hoc-signed `KeyloomAgent.app` (bundle ID `com.keyloom.agent`). Launched with `open`, the app holds its own permissions instead of borrowing a terminal's:
 
 ```sh
 APP=$(Scripts/bundle-agent.sh | tail -1)
-open -n --stderr /tmp/keyloom.err "$APP" --args --diagnose   # read-only permission report
-open -n --stderr /tmp/keyloom.err "$APP"                     # run; pkill -f KeyloomAgent.app to stop
+open -n --stderr /tmp/keyloom.err "$APP" --args --diagnose   # read-only report: permissions + snippet count
+open -n --stderr /tmp/keyloom.err "$APP"                     # run; `pkill -x KeyloomAgent` to stop
 ```
 
-With an ad-hoc signature, every rebuild changes the binary hash, so you have to grant the permissions again after each rebuild.
+It needs **Input Monitoring** and **post-events** permission; see docs/PERMISSIONS.md. With an ad-hoc signature, every rebuild changes the binary hash, so you have to grant the permissions again after each rebuild.
 
-Requires macOS 14+.
+## Manage snippets
+
+```sh
+K=$(swift build -c release --show-bin-path)/keyloom
+$K add --shortcut /sig --name Signature --content 'Best regards,\nAnu'     # \n and \t escapes are allowed
+printf 'Line 1\nLine 2\n' | $K add --shortcut /two --content -           # multiline from stdin
+$K add --shortcut brb --content 'be right back' --trigger delimiter       # expands after space/punctuation
+$K list
+$K show /sig
+$K search regards
+$K edit /sig --content 'Kind regards'
+$K disable /sig
+$K delete /sig
+$K export backup.json
+$K import --dry-run backup.json
+$K import backup.json
+$K status
+$K doctor
+$K reload --wait
+$K help
+```
+
+- **Database:** `~/Library/Application Support/Keyloom/keyloom.sqlite3`, mode 0600 in a 0700 directory. `KEYLOOM_DB=/path` overrides it (tests, benchmarks).
+- **Not encrypted at rest.** Only file permissions and FileVault protect it. Exports are clear text (written 0600).
+- **Hot reload:** every successful CLI change posts a Darwin notification; the agent re-reads the database in a few milliseconds.
+- **Exit codes:** 0 ok, 1 error, 2 usage, 3 not found, 4 invalid/conflict, 5 storage/corruption.
+- **Corruption:** `keyloom doctor --repair` moves the damaged file aside (it's never deleted) and recovers readable snippets. The agent keeps its last good index until then.
+
+## Benchmarks
+
+`Scripts/bench-dataset.sh N` (N = 10, 100, 1000, 10000) generates a dataset, runs the granted agent on it and measures it. It needs a separately granted `KeyloomBench.app` (`Scripts/bundle-bench.sh`). Idle runs: `Scripts/measure-idle.sh 1800 30`.

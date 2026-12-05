@@ -1,4 +1,8 @@
-# Benchmarks — Phase 0
+# Benchmarks
+
+Phase 0 (§§1–10) is validated and tagged `phase0-validated`. Phase 1 results are in §11.
+
+## Phase 0
 
 Status: **leak fix validated; waiting for maintainer review before Phase 1.**
 
@@ -123,3 +127,63 @@ Scripts/measure-idle.sh 1800 30                                  # 30 min, no ty
 ```
 
 **After validation, remove the harness's grants:** System Settings → Privacy & Security → Input Monitoring and the PostEvent/override pane → select **KeyloomBench** → "−". Then `rm -rf .build/arm64-apple-macosx/release/KeyloomBench.app`. Keyloom doesn't modify TCC itself.
+
+## 11. Phase 1 — persistent snippet engine
+
+Status: **in progress.** The real-agent numbers are pending the integration build and re-grant (docs/PHASE1.md). Everything below is labelled with how it was produced.
+
+### 11.1 Datasets (`Scripts/gen-dataset.py`, deterministic)
+
+Every dataset contains the 7 bench fixtures (`/kl`, `/ml`, `;café`, `brb`, `/email`, `mail`, `/off`). Generated snippets use `;gNNNNN` (immediate) or `dNNNNN` (delimiter) shortcuts. Content length: 70 % are 20–200 characters, 25 % are 200–1,000 and 5 % are 1,000–4,000. 20 % are multiline, 5 % contain emoji or non-Latin text, 10 % use the delimiter trigger and 5 % are disabled.
+
+| Snippets | Content chars mean / median / max | Total chars | Multiline | Delimiter | Disabled | DB size | Import (debug CLI) |
+|---|---|---|---|---|---|---|---|
+| 10 | 36 / 16 / 113 | 358 | 2 | 1 | 1 | 28,672 B | 0.017 s |
+| 100 | 382 / 150 / 3,889 | 38,238 | 12 | 10 | 7 | 98,304 B | 0.019 s |
+| 1,000 | 335 / 144 / 3,992 | 335,073 | 160 | 100 | 44 | 651,264 B | 0.057 s |
+| 10,000 | 343 / 148 / 3,999 | 3,428,065 | 1,524 | 1,011 | 473 | 6,438,912 B | 0.409 s |
+
+### 11.2 Matcher comparison (measured, `KEYLOOM_PERF=1 swift test -c release --filter matcherComparison`)
+
+The test types ~230,000 simulated keystrokes (prose with real shortcuts mixed in) through both matchers, which find identical hits.
+
+| Snippets | Hash probe per distinct length (shipped) | Reverse trie (test only) |
+|---|---|---|
+| 10 | 0.71 µs per keystroke | 0.14 µs |
+| 100 | 0.69 µs | 0.14 µs |
+| 1,000 | 0.71 µs | 0.14 µs |
+| 10,000 | 0.73 µs | 0.15 µs |
+
+**Decision:** keep the hash matcher. Both are more than 1,000× under the 1 ms budget, and per-keystroke cost doesn't grow with snippet count for either. The trie is about 5× faster but allocates a heap node per character of every shortcut, and it would replace a matcher that was validated end to end in Phase 0.
+**Caveat:** these datasets have few distinct shortcut lengths. The hash matcher costs one probe per distinct length (≤ 64).
+
+### 11.3 Agent without the event tap (measured; `-DKEYLOOM_NO_TAP` test build, not the shipped binary)
+
+These numbers isolate the storage, index and reload path. The real agent adds the tap and event posting; see §11.4.
+
+| Snippets (enabled) | Initial index load | Warm reload (agent side) | `reload --wait` end to end | Cold start (exec → ready) | Footprint / RSS |
+|---|---|---|---|---|---|
+| 10 (9) | 2.8 ms | 0.9 ms | 1.2–1.9 ms | 16.0 ms | 2,816 KB / 5,648 KB |
+| 100 (93) | 3.4 ms | 1.2 ms | 1.4–1.8 ms | 13.9 ms | 2,992 KB / 5,840 KB |
+| 1,000 (956) | 7.8 ms | 3.6 ms | 4.0–18.0 ms | 18.5 ms | 4,192 KB / 7,056 KB |
+| 10,000 (9,527) | 46.9 ms | 30–33 ms | 31–41 ms | 57.2 ms | 14 MB / 16,656 KB |
+
+- **Cold start:** the first exec of a freshly built binary took **592 ms** (one-time code-signature evaluation). Later execs took 11–18 ms, and an external timer agreed (11.1–14.6 ms).
+- **Idle:** 30 s idle gave 0.0 % CPU and 0 idle wakeups. `lsof` showed no open database file between reloads.
+- **Coalescing:** 50 back-to-back `keyloom reload` processes produced 50 reloads, because each finished before the next notification arrived. Coalescing only applies to overlapping notifications.
+- **Corruption:** with the database replaced by random bytes, the reload failed and the agent kept its last index (2 snippets). After `doctor --repair` and `reload`, it loaded the new database.
+
+### 11.4 Real agent (pending integration build)
+
+Planned per dataset (`Scripts/bench-dataset.sh N 1000`):
+- startup, index load, reload latency, database size, footprint and RSS;
+- 1,000 expansions with all 13 edge cases;
+- on the 1k dataset, also staged 10,000 expansions with memory, VM-region and heap snapshots, `leaks`, and a 30-min idle run.
+
+| Phase 1 budget | Target |
+|---|---|
+| Idle CPU / idle wakeups | < 0.1 % / 0 |
+| Footprint at 1,000 snippets | < 10 MiB (steady state) |
+| Expansion latency p95 | < 20 ms |
+| Memory growth | none (linear) |
+| Database access per keystroke / idle polling / network | none |
