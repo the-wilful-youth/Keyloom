@@ -35,3 +35,114 @@ public struct KeystrokeEngine: Sendable {
 
     public var typedCount: Int { buffer.count }
 }
+
+/// What a template match looked like, captured on the main thread when it matched. The result is inserted only if
+/// the same snapshot, taken again right before posting, still agrees (see `rejection`).
+public struct InsertionContext: Equatable, Sendable {
+    /// The agent's typing generation: bumped by every keystroke, click and context reset (sleep/wake, input source).
+    public var typingGeneration: UInt64
+    /// Owner of the frontmost window. nil = unknown: focus is then guarded by `typingGeneration` alone.
+    public var frontPID: Int32?
+    /// Body of the matched snippet in the current index; nil if a reload removed it.
+    public var body: String?
+
+    public init(typingGeneration: UInt64, frontPID: Int32?, body: String?) {
+        self.typingGeneration = typingGeneration; self.frontPID = frontPID; self.body = body
+    }
+
+    /// The pid the focus check is armed with: the matched key's target process, if it also owns the front window (so
+    /// re-reading the front window later describes the same thing). Otherwise nil: unknown, typing generation only.
+    public static func focusPID(keyTarget: Int64, frontOwner: Int32?) -> Int32? {
+        guard keyTarget != 0, let frontOwner, Int64(frontOwner) == keyTarget else { return nil }
+        return frontOwner
+    }
+
+    public enum Rejection: String, Sendable {
+        case paused, secureInput, typingContinued, focusChanged, snippetChanged
+    }
+
+    /// Why a result captured as `self` must not be inserted into `now`, or nil if it may.
+    /// A front app known at match time but unknown now counts as changed: erasing nothing is the safe default.
+    public func rejection(now: InsertionContext, paused: Bool, secureInput: Bool) -> Rejection? {
+        if paused { return .paused }
+        if secureInput { return .secureInput }
+        if now.typingGeneration != typingGeneration { return .typingContinued }
+        if let frontPID, now.frontPID != frontPID { return .focusChanged }
+        if now.body != body { return .snippetChanged }
+        return nil
+    }
+}
+
+/// Per-application exclusions, consulted on every keystroke. The pid → bundle id lookup runs only when the target
+/// process changes and only while something is excluded, so with no exclusions a keystroke costs one `isEmpty`.
+public struct AppExclusions: Sendable {
+    public var excludedBundleIDs: Set<String> = [] { didSet { lastPID = nil } }
+    private var lastPID: Int64?
+    private var lastExcluded = false
+
+    public init(excludedBundleIDs: Set<String> = []) { self.excludedBundleIDs = excludedBundleIDs }
+
+    /// shortcut: one-entry cache; a pid reused by a new process while it keeps focus keeps the old answer until focus moves.
+    public mutating func isExcluded(pid: Int64, resolve: (Int64) -> String?) -> Bool {
+        if excludedBundleIDs.isEmpty { return false }
+        if pid == lastPID { return lastExcluded }
+        lastPID = pid
+        lastExcluded = resolve(pid).map(excludedBundleIDs.contains) ?? false
+        return lastExcluded
+    }
+
+    /// `/A.app/Contents/MacOS/A` → `/A.app` (the innermost enclosing `.app`), nil if the executable isn't in an app.
+    public static func appBundlePath(forExecutable path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard let i = parts.dropLast().lastIndex(where: { $0.hasSuffix(".app") }) else { return nil }
+        return parts[...i].joined(separator: "/")
+    }
+}
+
+/// The one interactive-form request the agent keeps waiting for the app (IPC v2). Opening a new request replaces the
+/// previous one, whose id then answers as unknown. Times are monotonic nanoseconds, injected for tests.
+/// Lifecycle: open → (claim → finish | reopen) | cancel | expire. `claim` marks the request answered before any
+/// evaluation, so a duplicate submission of the same id is rejected.
+public struct PendingForm<Payload> {
+    private struct Entry {
+        let id: String
+        let payload: Payload
+        let expiresAt: UInt64
+        var answered = false
+    }
+    private var entry: Entry?
+
+    public init() {}
+
+    public mutating func open(id: String, payload: Payload, now: UInt64, timeoutNs: UInt64) {
+        entry = Entry(id: id, payload: payload, expiresAt: now &+ timeoutNs)
+    }
+
+    private func live(_ now: UInt64) -> Entry? {
+        guard let entry, !entry.answered, now < entry.expiresAt else { return nil }
+        return entry
+    }
+
+    /// The request still waiting for an answer, if any.
+    public func pending(now: UInt64) -> Payload? { live(now)?.payload }
+
+    /// Marks `id` answered and returns its payload; nil if unknown, expired, replaced or already answered.
+    public mutating func claim(_ id: String, now: UInt64) -> Payload? {
+        guard let e = live(now), e.id == id else { return nil }
+        entry?.answered = true
+        return e.payload
+    }
+
+    /// Validation failed: the claimed request waits for another submission (its expiry is unchanged).
+    public mutating func reopen(_ id: String) { if entry?.id == id { entry?.answered = false } }
+
+    /// Done with a claimed request (inserted, failed or context lost).
+    public mutating func finish(_ id: String) { if entry?.id == id { entry = nil } }
+
+    /// Cancels a waiting request; false if `id` isn't the waiting one (unknown, expired or being evaluated).
+    public mutating func cancel(_ id: String, now: UInt64) -> Bool {
+        guard live(now)?.id == id else { return false }
+        entry = nil
+        return true
+    }
+}

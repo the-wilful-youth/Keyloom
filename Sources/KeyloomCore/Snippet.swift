@@ -83,6 +83,19 @@ public enum SnippetRules {
     public static let maxNameLength = 200
     public static let maxFolderLength = 200
     public static let maxDescriptionLength = 1_000
+    /// Second caps in UTF-16 units next to the character caps: one grapheme cluster can hold any number of combining
+    /// scalars, so a character count alone bounds neither memory nor typed key events (security review S-02).
+    public static let maxContentUTF16 = 80_000
+    public static let maxNameUTF16 = 800
+    public static let maxFolderUTF16 = 800
+    public static let maxDescriptionUTF16 = 4_000
+
+    /// nil if `text` fits both caps (UTF-16 checked first: it is O(1) for native strings and bounds the character count's cost).
+    public static func lengthProblem(_ what: String, _ text: String, characters: Int, utf16: Int) -> String? {
+        if text.utf16.count > utf16 { return "\(what) is longer than \(utf16) UTF-16 code units" }
+        if text.count > characters { return "\(what) is longer than \(characters) characters" }
+        return nil
+    }
 
     /// nil if the shortcut is usable.
     public static func shortcutProblem(_ s: String) -> String? {
@@ -99,7 +112,7 @@ public enum SnippetRules {
     public static func folderNameProblem(_ name: String) -> String? {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.isEmpty { return "folder name is empty" }
-        if t.count > maxFolderLength { return "folder name is longer than \(maxFolderLength) characters" }
+        if let p = lengthProblem("folder name", t, characters: maxFolderLength, utf16: maxFolderUTF16) { return p }
         if t.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { return "folder name contains control characters" }
         return nil
     }
@@ -111,12 +124,12 @@ public enum SnippetRules {
     public static func validate(_ s: Snippet) throws {
         if let p = shortcutProblem(s.shortcut) { throw ValidationError(p) }
         if s.content.isEmpty { throw ValidationError("content is empty") }
-        if s.content.count > maxContentLength { throw ValidationError("content is longer than \(maxContentLength) characters") }
+        if let p = lengthProblem("content", s.content, characters: maxContentLength, utf16: maxContentUTF16) { throw ValidationError(p) }
+        if let p = lengthProblem("name", s.name, characters: maxNameLength, utf16: maxNameUTF16) { throw ValidationError(p) }
         if s.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw ValidationError("name is empty") }
-        if s.name.count > maxNameLength { throw ValidationError("name is longer than \(maxNameLength) characters") }
-        if let f = s.folder, f.count > maxFolderLength { throw ValidationError("folder is longer than \(maxFolderLength) characters") }
-        if let d = s.description, d.count > maxDescriptionLength {
-            throw ValidationError("description is longer than \(maxDescriptionLength) characters")
+        if let f = s.folder, let p = lengthProblem("folder", f, characters: maxFolderLength, utf16: maxFolderUTF16) { throw ValidationError(p) }
+        if let d = s.description, let p = lengthProblem("description", d, characters: maxDescriptionLength, utf16: maxDescriptionUTF16) {
+            throw ValidationError(p)
         }
         if s.revision < 1 { throw ValidationError("revision must be ≥ 1") }
     }
@@ -157,22 +170,42 @@ public enum SnippetRules {
     }
 }
 
-/// JSON interchange format for `keyloom import/export`.
+/// JSON interchange format for `keyloom import/export`. v2 adds opt-in variables and counters and export metadata;
+/// v1 archives (snippets and folders only) still decode.
 public struct SnippetArchive: Codable {
     public static let formatName = "keyloom"
-    public static let currentVersion = 1
+    public static let currentVersion = 2
     public static let maxSnippets = 100_000
+    public static let maxVariables = 10_000
     /// Largest archive file accepted for import (checked before reading it).
     public static let maxBytes: Int64 = 50_000_000
+
+    public struct Metadata: Codable, Equatable, Sendable {
+        public var exportedAt: Date?
+        public var generator: String?
+        /// True when only part of the library was exported.
+        public var selective: Bool?
+
+        public init(exportedAt: Date? = Date(), generator: String? = "Keyloom", selective: Bool? = nil) {
+            self.exportedAt = exportedAt; self.generator = generator; self.selective = selective
+        }
+    }
 
     public var format: String
     public var version: Int
     public var snippets: [Snippet]
     /// All folder names, so empty folders survive a round trip. Optional: older archives don't have it.
     public var folders: [String]?
+    /// Template variables (v2, opt-in at export and import).
+    public var variables: [String: String]?
+    /// Counter values (v2, opt-in at export and import).
+    public var counters: [String: Int]?
+    public var metadata: Metadata?
 
-    public init(snippets: [Snippet], folders: [String]? = nil) {
+    public init(snippets: [Snippet], folders: [String]? = nil, variables: [String: String]? = nil, counters: [String: Int]? = nil,
+                metadata: Metadata? = nil) {
         format = Self.formatName; version = Self.currentVersion; self.snippets = snippets; self.folders = folders
+        self.variables = variables; self.counters = counters; self.metadata = metadata
     }
 
     public static func decode(_ data: Data) throws -> SnippetArchive {
@@ -182,8 +215,12 @@ public struct SnippetArchive: Codable {
             throw ValidationError("not a valid Keyloom JSON archive: \(error.localizedDescription)")
         }
         guard archive.format == formatName else { throw ValidationError("unknown format \"\(archive.format)\"") }
+        guard archive.version >= 1 else { throw ValidationError("invalid archive version \(archive.version)") }
         guard archive.version <= currentVersion else { throw ValidationError("archive version \(archive.version) is newer than supported (\(currentVersion))") }
         guard archive.snippets.count <= maxSnippets else { throw ValidationError("archive has more than \(maxSnippets) snippets") }
+        guard (archive.variables?.count ?? 0) <= maxVariables, (archive.counters?.count ?? 0) <= maxVariables else {
+            throw ValidationError("archive has more than \(maxVariables) variables or counters")
+        }
         return archive
     }
 

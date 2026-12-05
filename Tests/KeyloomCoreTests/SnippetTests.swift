@@ -76,3 +76,27 @@ private func typed(_ s: String) -> TypingBuffer {
     #expect(throws: ValidationError.self) { try SnippetArchive.decode(Data(#"{"format":"keyloom","version":99,"snippets":[]}"#.utf8)) }
     #expect(throws: ValidationError.self) { try SnippetArchive.decode(Data("not json".utf8)) }
 }
+
+@Test func archiveV2CarriesVariablesCountersAndMetadataAndStillReadsV1() throws {
+    let a = SnippetArchive(snippets: [Snippet(name: "A", shortcut: "/a", content: "x")], folders: ["Work"], variables: ["name": "Anu"],
+                           counters: ["invoice": 7], metadata: .init(exportedAt: Date(timeIntervalSince1970: 1_700_000_000), selective: true))
+    #expect(a.version == 2 && SnippetArchive.currentVersion == 2)
+    let back = try SnippetArchive.decode(a.encode())
+    #expect(back.variables == ["name": "Anu"] && back.counters == ["invoice": 7] && back.folders == ["Work"])
+    #expect(back.metadata == .init(exportedAt: Date(timeIntervalSince1970: 1_700_000_000), generator: "Keyloom", selective: true))
+    let v1 = try SnippetArchive.decode(Data(#"{"format":"keyloom","version":1,"snippets":[{"shortcut":"/m","content":"x"}],"folders":["F"]}"#.utf8))
+    #expect(v1.version == 1 && v1.variables == nil && v1.counters == nil && v1.metadata == nil && v1.folders == ["F"])
+    #expect(SnippetArchive(snippets: []).variables == nil)                       // old initializer still works
+    #expect(throws: ValidationError.self) { try SnippetArchive.decode(Data(#"{"format":"keyloom","version":3,"snippets":[]}"#.utf8)) }
+    #expect(throws: ValidationError.self) { try SnippetArchive.decode(Data(#"{"format":"keyloom","version":0,"snippets":[]}"#.utf8)) }
+}
+
+@Test func validationCapsUTF16UnitsAsWellAsCharacters() {
+    let flood = "a" + String(repeating: "\u{0301}", count: SnippetRules.maxContentUTF16)   // one grapheme cluster
+    #expect(throws: ValidationError.self) { try SnippetRules.validate(Snippet(name: "n", shortcut: "/z", content: flood)) }
+    #expect(throws: ValidationError.self) {
+        try SnippetRules.validate(Snippet(name: "n" + String(repeating: "\u{0301}", count: SnippetRules.maxNameUTF16), shortcut: "/z", content: "x"))
+    }
+    #expect(SnippetRules.folderNameProblem("f" + String(repeating: "\u{0301}", count: SnippetRules.maxFolderUTF16)) != nil)
+    #expect((try? SnippetRules.validate(Snippet(name: "n", shortcut: "/z", content: String(repeating: "é", count: SnippetRules.maxContentLength)))) != nil)
+}
