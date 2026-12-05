@@ -14,10 +14,7 @@ private let log = Logger(subsystem: "com.keyloom.agent", category: "agent")
 private let selfMarker: Int64 = 0x4B4C_4F4D // "KLOM"
 
 // Main-thread state: the tap callback, expansion and index swaps all run on the main thread, so no locks.
-private var index = ShortcutIndex([ShortcutIndex.Entry]())
-private var buffer = TypingBuffer(capacity: index.bufferCapacity)
-/// Target process of the previous keyDown; a different target means focus moved to another app.
-private var lastTargetPID: Int64 = -1
+private var engine = KeystrokeEngine() // snippet index + typed characters; reloads swap the index only
 private var tap: CFMachPort?
 private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
 /// One private-state source for the process lifetime, used only on the main thread (expand runs on the main queue).
@@ -34,25 +31,20 @@ private let resetKeys: Set<Int> = [
 private func handleKeyDown(_ event: CGEvent) {
     if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
     // Secure Input (password fields etc.): never track. macOS normally withholds these events anyway.
-    if IsSecureEventInputEnabled() { buffer.reset(); return }
+    if IsSecureEventInputEnabled() { engine.reset(); return }
     // Cmd/Ctrl chords are commands, not text. Option is kept: many layouts type characters with it.
-    if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty { buffer.reset(); return }
-
-    let target = event.getIntegerValueField(.eventTargetUnixProcessID)
-    if target != lastTargetPID { buffer.reset(); lastTargetPID = target }
+    if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty { engine.reset(); return }
+    engine.target(event.getIntegerValueField(.eventTargetUnixProcessID))
 
     let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-    if keyCode == kVK_Delete { buffer.deleteLast(); return }
-    if resetKeys.contains(keyCode) { buffer.reset(); return }
+    if keyCode == kVK_Delete { engine.backspace(); return }
+    if resetKeys.contains(keyCode) { engine.reset(); return }
 
     var length = 0
     event.keyboardGetUnicodeString(maxStringLength: uniChars.count, actualStringLength: &length, unicodeString: &uniChars)
     // length 0 = dead key / composition in progress; control chars = not text. Be conservative and reset.
-    guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { buffer.reset(); return }
-    for ch in String(utf16CodeUnits: uniChars, count: length) { buffer.append(ch) }
-
-    if let hit = index.match(buffer) {
-        buffer.reset()
+    guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { engine.reset(); return }
+    if let hit = engine.type(String(utf16CodeUnits: uniChars, count: length)) {
         // Return from the tap callback first; insertion runs on the next main-loop turn.
         DispatchQueue.main.async { expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing) }
     }
@@ -94,11 +86,11 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
     case .keyDown:
         handleKeyDown(event)
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
-        buffer.reset()
+        engine.reset()
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         log.notice("event tap re-enabled after system disabled it")
     default:
-        buffer.reset() // mouse click: caret may have moved
+        engine.reset() // mouse click: caret may have moved
     }
     return Unmanaged.passUnretained(event) // ignored for listen-only taps
 }
@@ -134,13 +126,20 @@ private var generation: UInt32 = 0
 private var stateToken: Int32 = 0
 private var changeToken: Int32 = 0
 
-/// Installs a new index and publishes `(generation << 32) | count` for `keyloom status` / `reload --wait`.
-private func install(_ new: ShortcutIndex, loadMs: Double) {
-    index = new
-    buffer = TypingBuffer(capacity: new.bufferCapacity)
+/// Database file stamp at the last load attempt. Read and written on `reloadQueue` only (and once before it starts).
+private var lastStamp: SnippetStore.FileStamp?
+
+/// Publishes `(generation << 32) | count` for `keyloom status` / `reload --wait`: one handled reload request.
+private func publish() {
     generation &+= 1
-    notify_set_state(stateToken, UInt64(generation) << 32 | UInt64(UInt32(clamping: new.count)))
+    notify_set_state(stateToken, UInt64(generation) << 32 | UInt64(UInt32(clamping: engine.index.count)))
     notify_post(ChangeNotification.agentReloaded)
+}
+
+/// Swaps in a new index. The typed characters stay (see KeystrokeEngine), so a reload never drops a half-typed shortcut.
+private func install(_ new: ShortcutIndex, loadMs: Double) {
+    engine.install(new)
+    publish()
     if !new.rejected.isEmpty { log.error("index skipped \(new.rejected.count) invalid entries") }
     log.info("index #\(generation) loaded: \(new.count) snippets in \(loadMs, format: .fixed(precision: 1)) ms")
     say(String(format: "index #%u loaded: %d snippet(s) in %.1f ms", generation, new.count, loadMs))
@@ -152,16 +151,21 @@ private func requestReload() {
     reloading = true
     reloadQueue.async {
         let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        let result = Result { try loadIndex() }
+        // Notifications are unauthenticated: skip the read when the file is unchanged, so a flood costs one stat
+        // per coalesced batch. The stamp is taken before reading, so a write racing the read triggers another reload.
+        let stamp = SnippetStore.fileStamp()
+        let result: Result<ShortcutIndex, Error>? = stamp != nil && stamp == lastStamp ? nil : Result { try loadIndex() }
+        lastStamp = stamp // also after a failure: an unchanged corrupt file isn't re-read on every notification
         let ms = millis(since: start)
         DispatchQueue.main.async {
             reloading = false
             switch result {
+            case nil: publish() // unchanged: nothing read, nothing swapped
             case .success(let new): install(new, loadMs: ms)
             case .failure(let error):
                 // Keep serving the last valid index.
                 log.error("reload failed, keeping last index: \(String(describing: error), privacy: .public)")
-                say("reload failed, keeping last index (\(index.count) snippet(s)): \(error)")
+                say("reload failed, keeping last index (\(engine.index.count) snippet(s)): \(error)")
             }
             if reloadPending { reloadPending = false; requestReload() }
         }
@@ -211,6 +215,7 @@ if !CGPreflightPostEventAccess() {
 // a later `keyloom reload` (after `keyloom doctor --repair`, say) recovers without a restart.
 let loadStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 notify_register_check(ChangeNotification.agentReloaded, &stateToken)
+lastStamp = SnippetStore.fileStamp() // before any reload is queued
 do { install(try loadIndex(), loadMs: millis(since: loadStart)) } catch {
     log.error("initial load failed: \(String(describing: error), privacy: .public)")
     say("initial snippet load failed, starting with no snippets: \(error)")
@@ -227,7 +232,7 @@ tap = created
 CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, created, 0), .commonModes)
 CGEvent.tapEnable(tap: created, enable: true)
 #endif
-log.info("agent running, \(index.count) snippet(s)")
+log.info("agent running, \(engine.index.count) snippet(s)")
 if let started = processStartNs() {
     let wall = Date().timeIntervalSince1970 * 1e9
     say(String(format: "event tap created and enabled (cold start %.1f ms after exec)", (wall - Double(started)) / 1e6))
