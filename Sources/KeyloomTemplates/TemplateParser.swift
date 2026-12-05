@@ -8,7 +8,7 @@ struct TemplateParser {
     init(_ source: String) { chars = Array(source) }
 
     static func parse(_ source: String) throws -> [TemplateNode] {
-        guard source.count <= TemplateLimits.sourceLength else {
+        guard source.utf16.count <= TemplateLimits.sourceUTF16, source.count <= TemplateLimits.sourceLength else {
             throw TemplateError("the template is longer than \(TemplateLimits.sourceLength) characters")
         }
         var p = TemplateParser(source)

@@ -34,6 +34,10 @@ public struct CompiledTemplate: Equatable, Sendable {
     public let usesClipboard: Bool
     public let usesCounters: Bool
     public let hasCursor: Bool
+    /// Form fields, in order of first definition, one per name (repeated definitions are merged).
+    public let fields: [TemplateField]
+    /// True when evaluating needs form input.
+    public var isInteractive: Bool { !fields.isEmpty }
 }
 
 public enum TemplateLimits {
@@ -42,10 +46,19 @@ public enum TemplateLimits {
     public static let snippetDepth = 8
     public static let evaluatedExpressions = 10_000
     public static let outputLength = 20_000
+    /// Second cap in UTF-16 units: one grapheme cluster can carry thousands of combining marks (S-02).
+    public static let sourceUTF16 = 40_000
+    public static let outputUTF16 = 40_000
     public static let evaluationSeconds = 0.25
     public static let randomChoices = 100
     public static let counterWidth = 18
     public static let nameLength = 64
+    /// Items one `{each}` may iterate over.
+    public static let eachItems = 100
+    /// Options of one select, radio or multiselect field.
+    public static let fieldOptions = 100
+    /// Decimal places accepted by `{round}`.
+    public static let roundPlaces = 10
 }
 
 /// A structured error: message plus the character offset it refers to (nil for evaluation-time errors without one).
