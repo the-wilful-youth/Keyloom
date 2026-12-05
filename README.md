@@ -1,73 +1,136 @@
 # Keyloom
 
-A native, local-first macOS text expander. The background agent sees keystrokes but has no network code, no AppKit and no timers.
+A native, local-first text expander for macOS. Type a short abbreviation anywhere, such as `;sig` or `;addr`, and Keyloom replaces it with your text, a dynamic template, or a short form you fill in.
 
-**Status: Phase 4** (dynamic templates: [docs/TEMPLATE_LANGUAGE.md](docs/TEMPLATE_LANGUAGE.md), [docs/PHASE4.md](docs/PHASE4.md)). Development is feature-first: features through Phase 9, one comprehensive validation in Phase 10 ([docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md)). Phase 0 is tagged `phase0-validated`; Phase 1 (SQLite snippets, `keyloom` CLI, hot reload) is implemented, validation deferred. Design: [ARCHITECTURE.md](ARCHITECTURE.md); phases: [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md); measurements: [docs/BENCHMARKS.md](docs/BENCHMARKS.md); permissions: [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
+> **Status: pre-release, not validated, not release-ready.** Phases 0–9 are implemented; Phase 10 (one comprehensive validation campaign) is in progress and Phase 11 (release) is pending. Only Phase 0 has been validated on hardware (tag `phase0-validated`, TextEdit only). Everything built since Phase 2 is **implemented, not runtime validated**: it compiles and passes its automated tests (220 unit tests, 160 CLI checks as of 2026-12-06), but hasn't run with real macOS permissions on a release candidate. Details: [docs/PHASE10.md](docs/PHASE10.md), [docs/VALIDATION_BACKLOG.md](docs/VALIDATION_BACKLOG.md), [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
-Requires macOS 14+.
+## Why
 
-## Build and test
+Keyloom aims to be a lightweight, private alternative to cloud-based expanders such as Text Blaze: your snippets live in a local database on your Mac, the process that sees your keystrokes has no network code, and nothing needs an account. It doesn't claim feature parity with Text Blaze or any other product.
 
-```sh
-swift build -c release
-Scripts/test.sh          # unit tests (Swift Testing)
-Scripts/test-cli.sh      # end-to-end CLI checks against a throwaway database
+## Features (implemented)
+
+- **Snippets** with immediate or delimiter (after space/punctuation) triggers, folders, search, enable/disable, multiline and Unicode text.
+- **Dynamic templates:** dates and times with offsets and zones, variables, counters, clipboard, cursor placement, nested snippets, text transformations ([docs/TEMPLATE_LANGUAGE.md](docs/TEMPLATE_LANGUAGE.md)).
+- **Forms and workflows:** text, number, select, checkbox, date and other fields; conditional sections; Decimal calculations; lists ([docs/WORKFLOWS.md](docs/WORKFLOWS.md)).
+- **Safety:** nothing is typed if the target window may have changed; no expansion in password fields or while an input method is active; per-app exclusions; pause.
+- **Import/export:** Keyloom JSON, CSV/TSV, Espanso, macOS Text Replacements; backup and restore ([docs/MIGRATION.md](docs/MIGRATION.md)).
+- **Optional encrypted sync** through a folder you choose (iCloud Drive, Syncthing, Dropbox…), no server ([docs/SYNC.md](docs/SYNC.md)). Set up in Settings → Sync or with `keyloom sync`.
+- **Manual, signed update check** (nothing auto-installs).
+- **`keyloom` command-line tool** for everything above.
+
+## How it works
+
+```
+KeyloomAgent (always-on LaunchAgent)          Keyloom.app (opens on demand)
+  listen-only keyboard tap, ≤ 66 chars in RAM    SwiftUI library, editor, settings
+  matching, template evaluation                  form window, menu bar
+  types expansions (CGEvent)          ◄─ XPC ─►  import/export, backup, sync, updates
+  no network, no AppKit, no timers               keyloom CLI
+                 ~/Library/Application Support/Keyloom/keyloom.sqlite3
 ```
 
-## The app
+The agent is a separate small process holding the two keyboard permissions. The app and CLI manage the library; the agent reloads within milliseconds when it changes. Design, decisions and budgets: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Local-first
+
+- Your library is a local SQLite file (owner-only permissions). It works fully offline, forever.
+- No telemetry, analytics or accounts. The agent contains no networking code; the app goes online only when you click Check for Updates.
+- Sync is optional, end-to-end encrypted, and uses a folder you control.
+- No third-party dependencies and no paid Apple services required.
+
+## Install
+
+See [docs/INSTALL.md](docs/INSTALL.md). No release has been published yet; you can build from source:
 
 ```sh
-APP=$(Scripts/bundle-app.sh | tail -1)        # Keyloom.app: SwiftUI app + embedded agent + CLI + LaunchAgent plist
-open "$APP"                                   # first launch shows the welcome guide (permissions, start at login)
-"$APP/Contents/MacOS/keyloom" agent status    # login item, launchd job, process
-"$APP/Contents/MacOS/keyloom" agent stop|start|restart|enable|disable
+Scripts/package-app.sh --out ~/Desktop/keyloom-build   # release build, ad-hoc signed, verified
 ```
 
-The app manages snippets: folders (including empty ones), search, and an editor with a preview. Snippets can be plain text or **dynamic templates**, e.g. `Hi {var:name|there}, see you {date:EEEE|+1d}.{cursor}` (full syntax in docs/TEMPLATE_LANGUAGE.md). From the menu bar you can pause or resume expansion; pausing persists across restarts. Starting at login is optional: the agent can always be started, stopped and paused manually. Quitting the app leaves expansion running; stopping the agent is a separate action. See docs/PHASE3.md.
+Keyloom needs **Input Monitoring** and **post keyboard events** for KeyloomAgent ([docs/PERMISSIONS.md](docs/PERMISSIONS.md)).
 
-The agent restarts only after a crash. A clean stop, or exit 77 for missing permissions, stays stopped until the next login or until you open Keyloom.app. Signing uses your "Apple Development" certificate when one exists, so permissions survive rebuilds; otherwise it falls back to ad-hoc (`Scripts/sign-id.sh`).
+## Usage
 
-## Run the agent directly
-
-`Scripts/bundle-agent.sh` builds an ad-hoc-signed `KeyloomAgent.app` (bundle ID `com.keyloom.agent`). Launched with `open`, the app holds its own permissions instead of borrowing a terminal's:
+Open Keyloom, follow the welcome steps, create a snippet with a shortcut and content, and type the shortcut anywhere. Full guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
 ```sh
-APP=$(Scripts/bundle-agent.sh | tail -1)
-open -n --stderr /tmp/keyloom.err "$APP" --args --diagnose   # read-only report: permissions + snippet count
-open -n --stderr /tmp/keyloom.err "$APP"                     # run; `pkill -x KeyloomAgent` to stop
-```
-
-It needs **Input Monitoring** and **post-events** permission; see docs/PERMISSIONS.md. With an ad-hoc signature, every rebuild changes the binary hash, so you have to grant the permissions again after each rebuild.
-
-## Manage snippets
-
-```sh
-K=$(swift build -c release --show-bin-path)/keyloom
-$K add --shortcut /sig --name Signature --content 'Best regards,\nAnu'     # \n and \t escapes are allowed
-printf 'Line 1\nLine 2\n' | $K add --shortcut /two --content -           # multiline from stdin
-$K add --shortcut brb --content 'be right back' --trigger delimiter       # expands after space/punctuation
-$K add --shortcut ;inv --content 'INV-{date:yyyy}-{counter:invoice|4}' --template   # dynamic template
+K=/Applications/Keyloom.app/Contents/MacOS/keyloom
+$K add --shortcut ';sig' --name Signature --content 'Best regards,\nAnu'
+$K add --shortcut brb --content 'be right back' --trigger delimiter
+$K add --shortcut ';inv' --content 'INV-{date:yyyy}-{counter:invoice|4}' --template
 $K list
-$K show /sig
-$K search regards
-$K edit /sig --content 'Kind regards'
-$K disable /sig
-$K delete /sig
-$K export backup.json
-$K import --dry-run backup.json
-$K import backup.json
-$K status
-$K doctor
-$K reload --wait
-$K help
+$K export ~/keyloom-backup.json
 ```
 
-- **Database:** `~/Library/Application Support/Keyloom/keyloom.sqlite3`, mode 0600 in a 0700 directory. `KEYLOOM_DB=/path` overrides it (tests, benchmarks).
-- **Not encrypted at rest.** Only file permissions and FileVault protect it. Exports are clear text (written 0600).
-- **Hot reload:** every successful CLI change posts a Darwin notification; the agent re-reads the database in a few milliseconds.
-- **Exit codes:** 0 ok, 1 error, 2 usage, 3 not found, 4 invalid/conflict, 5 storage/corruption.
-- **Corruption:** `keyloom doctor --repair` moves the damaged file aside (it's never deleted) and recovers readable snippets. The agent keeps its last good index until then.
+### Template examples
 
-## Benchmarks
+```
+Hi {var:first_name|there}, thanks for your order on {date:EEEE, d MMMM}.
+It ships by {date:d MMM|+3d}. Reference: INV-{date:yyyy}-{counter:invoice|4}
+{cursor}
+```
 
-`Scripts/bench-dataset.sh N` (N = 10, 100, 1000, 10000) generates a dataset, runs the granted agent on it and measures it. It needs a separately granted `KeyloomBench.app` (`Scripts/bundle-bench.sh`). Idle runs: `Scripts/measure-idle.sh 1800 30`.
+```
+Hi {field:name|there|label=First name},
+Thanks for your message about {field:topic|label=Topic|required}.{if:{checkbox:attached|label=Attachment included}|
+I've attached the file you asked for.|}
+{select:closing|Best regards|Kind regards|Thanks|default=Best regards}
+```
+
+```
+{field:item|required}: {number:qty|1} × {number:price|required} = {round:{mul:{value:qty}|{value:price}}|2}
+```
+
+## Sync
+
+Optional and off by default. Macs exchange AES-GCM-encrypted files through a shared folder; pairing uses a recovery code you type on each Mac; concurrent edits become visible conflicts instead of silent overwrites. The local database itself isn't encrypted. Sync runs only while the app is open. Not yet tested with real providers. [docs/SYNC.md](docs/SYNC.md).
+
+## Privacy
+
+The agent keeps at most the last 66 typed characters in memory to match shortcuts, never writes or sends them, and never touches the clipboard except to read it for a `{clipboard}` template. [docs/PRIVACY.md](docs/PRIVACY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [SECURITY.md](SECURITY.md).
+
+## Performance
+
+Budgets (targets, never relaxed): agent idle CPU < 0.1 % with 0 idle wakeups, < 10 MiB footprint at 1,000 snippets, expansion p95 < 20 ms.
+
+Measured so far, only on **older builds**, on an Apple M1 MacBook Air with macOS 27.3, typing into TextEdit ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+
+| Measurement | Phase 0 build `b67b415a` (2026-12-04, 1 snippet) | Phase 1 build `4ee7a9d2` (2026-12-05, 1k snippets) |
+|---|---|---|
+| Expansion latency p95 per batch | 7.34–7.97 ms | 5.95–7.92 ms |
+| Idle CPU, 30 min | 0.000 %, 0 idle wakeups | 0.000 %, 0 idle wakeups (+0.11 s CPU time, unexplained) |
+| Footprint | 4,160 KB after 10,020 expansions | 5,457 KB after 10,000 expansions |
+| Leaks | 0 | 0 |
+
+**Not re-measured since Phase 1.** The agent binary has grown from 98,864 bytes (Phase 0) to 1,514,960 bytes (current release build); the memory impact is not measured. Templates, forms, sync, the XPC listener and hardened runtime have all been added since; the release candidate is re-measured in Phase 10 (backlog RC-1).
+
+## Supported macOS
+
+macOS 14 or later (build minimum). Development and the measurements above are on macOS 27.3, Apple Silicon. Other macOS versions aren't validated. **Intel is not validated** (a universal build compiles; it hasn't run on Intel hardware).
+
+## Known limitations
+
+- Nothing since Phase 1 has run with permissions on a release candidate; per-app behaviour is unverified ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)).
+- Insertion uses synthetic keystrokes only: the shortcut may flash before it's erased; multiline text types Return (chat apps and terminals act on it); no rich text.
+- Forms depend on an unverified macOS behaviour (keystroke target pid at the session tap, backlog P5-1); if it fails, forms fall back to Copy.
+- Agent binary is now about 1.5 MB (Phase 0: 99 KB); its effect on the < 10 MiB footprint budget is unmeasured.
+- Not notarised: "Open Anyway" once per download, and permissions must be granted again after each upgrade.
+- Text Blaze import isn't supported (undocumented export format); the macOS Text Replacements format is assumed.
+- The local database isn't encrypted at rest; FileVault protects it.
+- Troubleshooting: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Build and test:
+
+```sh
+swift build
+Scripts/test.sh          # unit tests (Swift Testing)
+Scripts/test-cli.sh      # CLI end-to-end checks against a throwaway database
+```
+
+Changes: [CHANGELOG.md](CHANGELOG.md). Phase history: [docs/PHASE1.md](docs/PHASE1.md) … [docs/PHASE11.md](docs/PHASE11.md).
+
+## License
+
+**License not yet chosen.** Until the maintainer adds a LICENSE file, the code is not legally open source.

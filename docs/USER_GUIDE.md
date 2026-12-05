@@ -1,0 +1,209 @@
+# Keyloom user guide
+
+Keyloom replaces short abbreviations with longer text as you type, in any app. Type `;sig` and it becomes your signature. Everything stays on your Mac unless you turn on sync.
+
+> **Pre-release.** Keyloom hasn't had a public release, and the features below haven't been validated on real hardware yet (docs/VALIDATION_BACKLOG.md). Screen and button names come from the current source code.
+
+Contents: [Install](#install) · [First run](#first-run) · [Menu bar](#menu-bar) · [Snippets](#snippets) · [Folders](#folders) · [Triggers](#triggers) · [Templates](#templates) · [Forms](#forms-and-workflows) · [Pause and exclusions](#pause-and-exclusions) · [Import, export, backup](#import-export-and-backup) · [Sync](#sync) · [Updates](#updates) · [Command line](#command-line) · [Uninstall](#uninstall)
+
+## Install
+
+See [INSTALL.md](INSTALL.md): download, checksum, the one-time "Open Anyway" step (Keyloom isn't notarised by Apple), and building from source. Requires macOS 14 or later. Intel Macs aren't validated.
+
+## First run
+
+Opening Keyloom shows a welcome guide in four steps (**Continue** / **Back**, **Done** at the end). You can open it again from Settings → Permissions → **Show Welcome Guide**.
+
+1. **Welcome to Keyloom.** What Keyloom does, and what it keeps (only the last few typed characters, in memory).
+2. **Background agent.** Expansion is handled by **KeyloomAgent**, a separate lightweight process that keeps working when the Keyloom window or app is closed. **Start expansion automatically at login** is your choice; you can change it in Settings → Startup & Agent.
+3. **Allow Input Monitoring.** **Open Input Monitoring Settings**, turn on KeyloomAgent, then **I've Allowed It — Start Agent**. This is how Keyloom recognises your shortcuts.
+4. **Allow typing expansions.** **Ask macOS for Access** (or **Open Privacy & Security**). macOS calls this posting keyboard events; on macOS 27 it may appear under *System & App Protection Override*. Without it, Keyloom recognises shortcuts but can't insert text.
+
+Both permissions belong to **KeyloomAgent**, not to Keyloom or Terminal. If you chose start at login, approve Keyloom in System Settings → General → Login Items. Why each permission is needed: [PERMISSIONS.md](PERMISSIONS.md). What Keyloom does with what it sees: [PRIVACY.md](PRIVACY.md).
+
+## Menu bar
+
+The keycap icon in the menu bar (Settings → General → **Show Keyloom in the menu bar**) shows a status line and these items:
+
+| Status line | Meaning |
+|---|---|
+| Expansion active | working |
+| Expansion paused | paused by you |
+| Detecting shortcuts; typing not allowed yet | the post-events permission is missing |
+| Expansion off: Input Monitoring needed | grant Input Monitoring |
+| Expansion agent not running | start it |
+| Expansion stopped after repeated crashes | start it again (and please report it) |
+
+Items: **Pause Expansion** / **Resume Expansion** (or **Start Expansion Agent**), **New Snippet…**, **Search Snippets…**, **Open Keyloom**, **Settings…** (⌘,), **Check for Updates…**, **Quit Keyloom**, **Stop Expansion Agent…**. Quitting the app leaves expansion running ("Expansion keeps running after quitting"); stopping the agent is a separate, confirmed action.
+
+The menu bar doesn't show Secure Input or input-method states; expansion is simply silent there (see [Pause and exclusions](#pause-and-exclusions)).
+
+## Snippets
+
+A snippet has a **shortcut** (what you type), **content** (what appears), a name, an optional description and folder, a trigger and an **Enabled** switch.
+
+- **New Snippet** ⌘N, **New Folder…** ⇧⌘N, **Save** ⌘S, **Duplicate** ⌘D, **Enable / Disable** ⇧⌘E, **Delete…** ⌘⌫, **Find Snippets** ⌘F (also in the Snippet menu and the toolbar).
+- The sidebar filters: All Snippets, Enabled, Disabled, Templates, Unfiled, and your folders. **Search Snippets…** in the menu bar opens the main window with the search field focused.
+- Shortcuts are case-sensitive and up to 64 characters. A prefix such as `;` or `/` avoids accidental expansions (`;addr`, not `addr`). Keyloom refuses shortcuts that would conflict.
+- Content can be multiline and contain any Unicode, including emoji.
+- **Duplicate** asks for a new shortcut. A disabled snippet doesn't expand but can still be inserted by templates (handy for reusable parts).
+- **Delete** erases the content from the database; it can't be undone.
+- Unsaved changes are protected: switching away asks to **Save**, **Discard Changes** or **Cancel**, and a draft left in a closed window is restored.
+- Changes apply immediately: the agent reloads within milliseconds, no restart.
+
+## Folders
+
+Folders group snippets. They can be empty, renamed (**Rename Folder…**) or deleted (**Delete Folder…**). Deleting a folder keeps its snippets; they move to **Unfiled**. Move a snippet with the context menu (**Move to**) or the folder picker in the editor.
+
+## Triggers
+
+| Trigger | Expands | Example |
+|---|---|---|
+| **Immediate** (default) | as soon as the last character of the shortcut is typed; if two shortcuts end the same way, the longer one wins | `;sig` → signature |
+| **Delimiter** | after the shortcut followed by a space or punctuation, at the start of a word; the space or punctuation is kept. Return and Tab never trigger it | `brb␣` → "be right back " |
+
+The default for new snippets is set in Settings → Expansion → **Default trigger**. Typing resets when you click, switch apps, press Return or move the caret, so a shortcut must be typed in one go.
+
+## Templates
+
+Switch a snippet from plain to **template** to use dynamic content. Plain snippets never interpret braces, so code and JSON stay as written.
+
+```
+Hi {var:first_name|there},
+Thanks for your order on {date:EEEE, d MMMM}. It ships by {date:d MMM|+3d}.
+Reference: INV-{date:yyyy}-{counter:invoice|4}
+{cursor}
+{snippet:;sig}
+```
+
+| Function | Inserts |
+|---|---|
+| `{date}`, `{time}` | today / now, with optional format, offset (`+3d`, `-1M`) and time zone |
+| `{var:NAME\|DEFAULT}` | a variable from Settings → Templates |
+| `{counter:NAME\|WIDTH}` | the next number of a persistent counter (`0042`) |
+| `{clipboard}` | the clipboard's text, read only when used |
+| `{cursor}` | where the caret ends up |
+| `{snippet:SHORTCUT}` | another snippet |
+| `{upper:…}`, `{lower:…}`, `{title:…}`, `{trim:…}`, `{uuid}`, `{random:A\|B}` | transformations and random values |
+
+The editor colours the syntax, shows errors with line and column, has an Insert menu for every function, and a **Preview** (sample values by default; **Live values** reads the real clipboard only when you turn it on; previews never change counters).
+
+Settings → Templates manages **Variables** (each can be marked **Sensitive**: masked, left out of exports and backups unless included; and **Sync**: shared with your other Macs) and **Counters** (**Reset** makes the next expansion insert 1).
+
+If a template can't be evaluated (a missing variable without a default, an empty clipboard without a fallback), **nothing is typed** and your shortcut stays as you typed it. Counter numbers are never reused, but one can be skipped if an expansion is abandoned at the last moment. Counters stay on this Mac.
+
+Full reference: [TEMPLATE_LANGUAGE.md](TEMPLATE_LANGUAGE.md).
+
+## Forms and workflows
+
+A template with fields asks for input before it expands:
+
+```
+Hi {field:name|there|label=First name},
+
+Thanks for your message about {field:topic|label=Topic|required}.{if:{checkbox:attached|label=Attachment included}|
+I've attached the file you asked for.|}
+
+{cursor}
+{select:closing|Best regards|Kind regards|Thanks|label=Closing|default=Best regards}
+```
+
+1. Type the shortcut. It stays in your document while Keyloom opens a form window (launching the Keyloom app if it isn't running).
+2. Fill the fields. Required fields are marked `*`; fields with a condition appear when it's met; problems show under the field. A **Preview** shows the result; **Live clipboard** off shows a sample clipboard, on reads your clipboard now.
+3. **Insert** (Return). The form closes, focus returns to your app and the shortcut is replaced with the result. **Cancel** (Esc) leaves your document untouched.
+4. **Not typed:** if Keyloom can't confirm it's back in the app you were typing in (you switched apps or typed there meanwhile), it types nothing and offers **Copy to Clipboard** so you can paste the result yourself. Keyloom never puts text on your clipboard without that click.
+5. **This form has expired:** forms expire after two minutes, or when the expansion agent restarts. Type the shortcut again. Only one form is open at a time.
+
+Field kinds: text, multiline text, number, select, radio, checkbox, multi-select, date, time. Workflows can also use conditions (`if`, `eq`, `and`, …), Decimal calculations (`{round:{mul:{value:qty}|{value:price}}|2}`) and lists (`each`).
+
+**Try it in the editor:** a template with fields shows its detected fields and a **Try Form** button. The trial uses sample input: nothing is typed, and counters and variables don't change.
+
+**Examples:** the **Examples** toolbar button opens a gallery of ready-made workflows (email reply, extension request, support reply, meeting notes, bug report, invoice line). **Add Snippet** asks for a shortcut and adds the example **disabled**; enable it in the editor when you're ready. Reference with all examples: [WORKFLOWS.md](WORKFLOWS.md).
+
+## Pause and exclusions
+
+- **Pause expansion** (menu bar, Settings → Expansion or Settings → Privacy): Keyloom ignores typing completely. It stays paused across restarts until you resume.
+- **Excluded apps** (Settings → Expansion → **Add App…**, or `keyloom exclude add BUNDLE_ID`): shortcuts never expand while one of these apps is in front.
+- Keyloom never expands in **password fields** (Secure Input), pauses while a **Japanese, Chinese, Korean or other input method** is selected, and forgets what you were typing when the Mac sleeps or the screen locks.
+
+## Import, export and backup
+
+Settings → Import & Export, or the CLI.
+
+- **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML or macOS text replacements (plist); **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Text Blaze isn't supported yet (its export format isn't documented). Details and limits: [MIGRATION.md](MIGRATION.md).
+- **Export Snippets…**: all, one folder or chosen snippets, as Keyloom JSON or CSV (snippets only); optionally named variables and counters. Exports are clear text, saved readable only by you. Don't open CSV files from untrusted sources in a spreadsheet (formula risk).
+- **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. **Restore from Backup…** checks the file, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). Pause expansion while restoring.
+- **Delete All Local Data…** (Settings → Privacy) removes every snippet, folder, variable, counter and kept restore backup after stopping the agent. You can **Export First…**. The second confirmation offers to **also remove the sync key** from this Mac's keychain and **also remove Keyloom's login items**.
+
+## Sync
+
+Optional, off by default, end-to-end encrypted. Your Macs exchange encrypted files through a folder you choose; any file-sync tool moves it (iCloud Drive, Dropbox, Syncthing, a network share). Keyloom has no server and no account. Sync runs **only while the Keyloom app is open**: at launch, when files in the folder change, after you edit, and on **Sync Now**. The background agent never syncs. Not yet tested with real sync providers (docs/VALIDATION_BACKLOG.md P6-*).
+
+### Set up (first Mac)
+
+Settings → **Sync** → **Set Up Sync…**: choose a folder your Macs share (for example in iCloud Drive), check **This Mac's name**, then **Set Up**. Keyloom shows the **Recovery code** (64 characters in groups of 4). **Copy** it and store it like a password, for example in a password manager: anyone with the code and access to the folder can read and change your synced snippets.
+
+CLI: `keyloom sync setup FOLDER [--name N] --show-recovery-code`.
+
+### Join (each other Mac)
+
+Settings → Sync → **Join from Another Mac…**: choose the same shared folder, name this Mac, and enter the **Recovery code** (find it on the first Mac in Settings → Sync → **Show Recovery Code…**). **Join**.
+
+CLI: `keyloom sync join FOLDER --recovery-code -` (reads the code from standard input, so it doesn't land in your shell history).
+
+### Day to day
+
+The Sync tab shows the folder, **This Mac**, **Last sync**, **Conflicts** and **Other Macs** (with last seen). **Sync Now** runs immediately. CLI: `keyloom sync status`, `keyloom sync now`, `keyloom sync devices`.
+
+**What syncs:** snippets, folders and templates, and variables you mark **Sync** in Settings → Templates. **Never:** typed text, the clipboard, counters, sensitive variables, permissions or logs. Encryption protects the sync folder; the database on each Mac is protected by your macOS account and FileVault, as before.
+
+### Conflicts
+
+If the same snippet was changed on two Macs before they synced, nothing is overwritten. **Resolve…** shows each conflict with **This Mac** and **Other Mac** versions:
+- **Keep Mine**: your version stays and is sent to the other Macs.
+- **Keep Theirs**: the other version replaces yours.
+- **Keep Both**: keeps yours and adds theirs as a disabled copy with a `conflict-…` shortcut, to compare and merge by hand.
+
+CLI: `keyloom sync conflicts`, `keyloom sync resolve ID keep-local|keep-remote|keep-both`.
+
+### Remove a Mac, replace the key, turn off
+
+- **Remove…** next to a Mac (**Remove and Replace Key**): its changes are ignored from now on and a new recovery code is created. Enter it on every Mac you keep. The removed Mac can't read anything new, but keeps what it already had. CLI: `keyloom sync remove-device ID --show-recovery-code`.
+- **Replace Sync Key…** creates a new code without removing a Mac. CLI: `keyloom sync rotate-key --show-recovery-code`.
+- **Turn Off Sync…**: **Turn Off, Keep Key** (turn it back on later without the code) or **Turn Off and Forget Key**. Your snippets stay on this Mac. CLI: `keyloom sync disable [--forget-key]`.
+- If the Sync tab says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
+
+Settings are stored next to the database as `sync.json` (owner-only), shared by the app and the CLI. Details: [SYNC.md](SYNC.md).
+
+## Updates
+
+Keyloom never updates itself and never checks in the background. **Check for Updates…** (Keyloom menu, menu bar, or Settings → About) downloads a signed manifest and verifies it. If a newer version is available, **Download** fetches it, checks its size and checksum and shows it in Finder ("Download verified"); you replace the app yourself ([INSTALL.md](INSTALL.md) "Upgrade"). This build has no update signing key yet, so it says **Updates can't be verified in this build** and offers **Open Releases Page** instead.
+
+After an upgrade you'll probably have to grant the two permissions again (releases aren't signed with a stable Apple identity).
+
+## Command line
+
+`Keyloom.app/Contents/MacOS/keyloom` manages the same library. `keyloom help` prints everything.
+
+| Command | Does |
+|---|---|
+| `add`, `edit`, `show`, `list`, `search`, `delete`, `enable`, `disable`, `move` | snippets (`--template` for templates; `--content -` reads stdin) |
+| `folder list\|add\|rename\|delete` | folders |
+| `var list\|set NAME VALUE [--synced\|--no-synced] [--sensitive\|--no-sensitive]\|unset` | template variables |
+| `counter list\|set\|reset` | counters |
+| `template check REF\|--file PATH` | compile a template, list its form fields |
+| `exclude list\|add BUNDLE_ID [NAME]\|remove BUNDLE_ID` | excluded apps |
+| `import [--format …] [--dry-run] [--skip-invalid] [--include-variables] [--include-counters] FILE` | import (all or nothing) |
+| `export [--format keyloom\|csv] [FILE] [--snippets …] [--variables …] [--counters]` | export |
+| `backup FILE [--include-sensitive]`, `restore FILE [--yes]` | backup and restore (stop the agent first) |
+| `sync status\|setup\|join\|now\|conflicts\|resolve\|devices\|remove-device\|rotate-key\|disable` | encrypted folder sync; the recovery code is printed only with `--show-recovery-code` |
+| `status`, `doctor [--repair]`, `reload [--wait]` | health and reload |
+| `agent status\|start\|stop\|restart\|enable\|disable\|uninstall` | background agent and start at login |
+
+Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 invalid/conflict, 5 storage/corruption.
+
+## Uninstall
+
+See [INSTALL.md](INSTALL.md) "Uninstall": `keyloom agent uninstall`, move the app to the Trash, optionally delete `~/Library/Application Support/Keyloom` and the `com.keyloom.sync` Keychain item (or use Delete All Local Data with both options first), and remove KeyloomAgent from the privacy lists.
+
+More help: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

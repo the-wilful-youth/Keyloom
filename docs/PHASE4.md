@@ -97,3 +97,9 @@ No code evaluation, scripting runtime, shell, filesystem or network access.
 - **No CLI commands for folders, variables or counters** yet (the app and the store support them; `--folder` works by name).
 - **Agent size and memory:** the binary grew from 491 KB to 758 KB; the template engine and compiled templates also add resident memory. Not measured (P4-8).
 - **Phase 5 features** (forms, conditionals, workflows) aren't implemented. Their names are reserved by rejecting unknown functions.
+
+## Correction notes (added in Phase 11 documentation review)
+
+- **Counter order (Phase 5 change).** "Commit after a successful evaluation" above is now more precise: evaluate → check the insertion context → **commit** → check again → type. Committing before typing makes duplicate numbers impossible, even if the agent is killed; the cost is that a number can be skipped (a gap) when the second check fails, the commit fails, or the app ignores the typed events. See ARCHITECTURE.md ADR-12 and docs/PHASE5.md.
+- **Phase 5 features** listed as not implemented in "Known limitations" were implemented in Phase 5 (docs/PHASE5.md, docs/WORKFLOWS.md). CLI commands for folders, variables and counters exist since Phase 5.
+- **Cursor placement** still uses ← presses; AX-based caret placement was not added in Phase 8 (docs/PHASE8.md).
