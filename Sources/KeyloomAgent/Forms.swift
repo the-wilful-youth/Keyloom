@@ -73,10 +73,10 @@ func cancelPendingForm(_ id: String) -> Bool {
     return cancelled
 }
 
-/// submit → claim (duplicates rejected from here on) → decode + validate (invalid: request reopens) → evaluate with
-/// the counter transaction open → wait (bounded) for focus to return → verify → commit → verify again → type.
-/// Any failed verification rolls back (before commit) and replies `.contextLost` with the text; the agent never
-/// touches the clipboard.
+/// submit → claim (duplicates rejected from here on) → decode + validate (invalid: request reopens) → evaluate → commit
+/// any counters at once (the text is exposed either way: typed or offered for Copy) → wait (bounded, no lock held) for
+/// focus to return → verify → type, or reply `.contextLost` with the committed text. A failed commit replies `.failed`
+/// with no text. Rules: `FormCompletion` (KeyloomCore). The agent never touches the clipboard.
 func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String?, String?) -> Void) {
     guard values.count <= AgentIPC.maxPayloadBytes else { // also enforced at the XPC entry; kept here for direct callers (S10-09)
         reply(FormOutcome.invalid.rawValue, "the form values are too large", nil); return
@@ -102,40 +102,27 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
     templateQueue.async {
         let (result, store) = evaluateTemplate(job.template, shortcut: job.hit.shortcut, sources: sources,
                                                variables: variables, fieldValues: fieldValues)
+        let settled = FormCompletion.settle(result, transaction: store.map(counterTransaction),
+                                            describe: { ($0 as? TemplateError)?.message ?? String(describing: $0) })
         DispatchQueue.main.async {
             let out: TemplateOutput
-            switch result {
+            switch settled {
             case .success(let o): out = o
-            case .failure(let error): // already rolled back
-                log.error("form expansion failed: \(error.message, privacy: .private)")
-                finish(.failed, error.message); return
+            case .failure(let failure): // rolled back, nothing exposed
+                log.error("form expansion failed: \(failure.message, privacy: .private)")
+                finish(.failed, failure.message); return
             }
             waitForFocus(on: job.targetPID) {
-                if let reason = formRejection(job) {
-                    if let store { templateQueue.async { store.rollback(); store.close() } }
-                    log.info("form expansion not inserted before commit: \(reason, privacy: .public)")
-                    finish(.contextLost, nil, out.text); return
-                }
-                let insert = {
+                let reason = formRejection(job)
+                switch FormCompletion.deliver(out, rejection: reason) {
+                case .inserted:
                     let left = out.cursorFromEnd.map { $0 + job.hit.trailing.count } ?? 0
                     expand(deleting: job.hit.deleteCount, insert: out.text + job.hit.trailing, cursorLeft: left)
                     log.info("form expansion inserted") // content-free; lets `log stream` time forms (BENCHMARK_PLAN §6)
                     finish(.inserted)
-                }
-                guard let store else { insert(); return }
-                templateQueue.async {
-                    let committed: Bool
-                    do { try store.commit(); committed = true } catch { store.rollback(); committed = false }
-                    store.close()
-                    DispatchQueue.main.async {
-                        // Not committed: the number would be reused later, so the text isn't offered for copying either.
-                        guard committed else { finish(.failed, "the counter could not be saved"); return }
-                        if let reason = formRejection(job) {
-                            log.info("form expansion not inserted after commit (counter gap): \(reason, privacy: .public)")
-                            finish(.contextLost, nil, out.text); return
-                        }
-                        insert()
-                    }
+                case .contextLost, .failed: // deliver never fails: counters were settled before the wait
+                    log.info("form expansion not inserted, offered for copying (counters committed): \(reason ?? "", privacy: .public)")
+                    finish(.contextLost, nil, out.text)
                 }
             }
         }

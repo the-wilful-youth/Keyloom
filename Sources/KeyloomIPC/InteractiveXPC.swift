@@ -71,17 +71,19 @@ public struct FormRequest: Codable, Equatable, Sendable {
 }
 
 public enum FormOutcome: Int, Sendable {
-    /// Evaluated and typed into the original app.
+    /// Evaluated, counters committed, and typed into the original app.
     case inserted = 0
     /// The request id is unknown, expired, or was already answered.
     case unknownRequest = 1
     /// Field values failed validation; `message` explains; the request stays open.
     case invalid = 2
-    /// Evaluation failed (missing variable, limits…); nothing typed, counters rolled back.
+    /// Evaluation or the counter commit failed (missing variable, limits, database busy…); nothing typed, no text
+    /// returned, counters rolled back.
     case failed = 3
     /// Evaluated, but the original app/context couldn't be verified: nothing typed; text returned so the user can copy
-    /// it explicitly. Counters are rolled back if the check failed before the commit; if it failed on the re-check after
-    /// the commit, the reserved number is used (a gap, never a duplicate).
+    /// it explicitly. Any counter in it was committed before the reply (ADR-12): if the user never copies it the number
+    /// is a gap, never a duplicate.
     case contextLost = 4
+    /// Cancelled before evaluation: no counter was reserved.
     case cancelled = 5
 }

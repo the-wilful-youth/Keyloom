@@ -105,7 +105,7 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
         let (result, store) = evaluateTemplate(template, shortcut: hit.shortcut, sources: sources, variables: variables)
         DispatchQueue.main.async {
             if let reason = rejection(of: matched, shortcut: hit.shortcut) {
-                if let store { templateQueue.async { store.rollback(); store.close() } }
+                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } } // nothing exposed: no gap
                 log.info("template expansion dropped before commit: \(reason.rawValue, privacy: .public)")
                 return
             }
@@ -123,9 +123,7 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
             }
             guard let store else { type(); return }
             templateQueue.async {
-                let committed: Bool
-                do { try store.commit(); committed = true } catch { store.rollback(); committed = false }
-                store.close()
+                let committed = CounterExposure.commit(counterTransaction(store))
                 DispatchQueue.main.async {
                     guard committed else { log.error("counter commit failed; template expansion dropped"); return }
                     if let reason = rejection(of: matched, shortcut: hit.shortcut) {
@@ -151,8 +149,8 @@ private func rejection(of matched: InsertionContext, shortcut: String) -> Insert
 }
 
 /// One evaluation with real dependencies. Counters are reserved in one short transaction (200 ms busy timeout). On
-/// success the transaction is returned still open: the caller commits it only once insertion is confirmed, or rolls it
-/// back. On failure it is rolled back here. The clipboard is read only if the template asks for it.
+/// success the transaction is returned still open (holding the write lock): the caller must commit (`CounterExposure`)
+/// before exposing any value, or roll back, within one queue hop; never across a wait (I-2). On failure it is rolled back here. The clipboard is read only if the template asks for it.
 func evaluateTemplate(_ template: CompiledTemplate, shortcut: String, sources: [String: TemplateSnippetSource],
                       variables: [String: String], fieldValues: [String: TemplateFieldValue] = [:])
     -> (Result<TemplateOutput, TemplateError>, SnippetStore?) {
@@ -175,6 +173,11 @@ func evaluateTemplate(_ template: CompiledTemplate, shortcut: String, sources: [
         store?.close()
         return (.failure(error as? TemplateError ?? TemplateError(String(describing: error))), nil)
     }
+}
+
+/// The open counter transaction of `store`, for the exposure rules in KeyloomCore (`CounterExposure`, `FormCompletion`).
+func counterTransaction(_ store: SnippetStore) -> CounterTransaction {
+    CounterTransaction(commit: store.commit, rollback: store.rollback, close: store.close)
 }
 
 /// Plain text from the general pasteboard, through the C Pasteboard API (no AppKit in the agent). Called only while
