@@ -1,0 +1,50 @@
+import AppKit
+import SwiftUI
+
+/// Menu-style MenuBarExtra: built when opened, from AgentMonitor's event-driven state. No status polling.
+struct MenuBarContent: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let agent = model.agent
+        Text(agent.summary)
+        if agent.isRunning {
+            Button(agent.isPaused ? "Resume Expansion" : "Pause Expansion") {
+                Task { await agent.setPaused(!agent.isPaused) }
+            }
+            .disabled(!agent.isManaged)
+        } else {
+            Button("Start Expansion") { agent.start() }
+        }
+        Divider()
+        Button("New Snippet…") { model.pendingAction = .newSnippet; showMain() }
+        Button("Search Snippets…") { model.pendingAction = .search; showMain() }
+        Button("Open Keyloom") { showMain() }
+        Button("Settings…") { NSApp.activate(); openSettings() }
+            .keyboardShortcut(",")
+        Divider()
+        Button("Quit Keyloom") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+        Text("Expansion keeps running after quitting")
+        if agent.isRunning {
+            Button("Stop Expansion Agent…") { confirmStop() }
+        }
+    }
+
+    private func showMain() {
+        openWindow(id: WindowID.main)
+        NSApp.activate()
+    }
+
+    private func confirmStop() {
+        let alert = NSAlert()
+        alert.messageText = "Stop the expansion agent?"
+        alert.informativeText = "Shortcuts won't expand until you start it again from Keyloom or log in again. Quitting Keyloom, by contrast, leaves expansion running."
+        alert.addButton(withTitle: "Stop Agent")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { model.agent.stop() }
+    }
+}

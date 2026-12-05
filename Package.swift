@@ -17,7 +17,8 @@ let package = Package(
         .executableTarget(name: "KeyloomAgent", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomIPC"]),
         .executableTarget(name: "keyloom", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomService"], path: "Sources/KeyloomCLI"),
         // Keyloom.app executable (KeyloomApp, not "Keyloom": it would collide with "keyloom" on a case-insensitive disk).
-        .executableTarget(name: "KeyloomApp", dependencies: ["KeyloomService"], path: "Sources/KeyloomApp"),
+        .executableTarget(name: "KeyloomApp", dependencies: ["KeyloomCore", "KeyloomStorage", "KeyloomService", "KeyloomIPC"],
+                          path: "Sources/KeyloomApp"),
         // Black-box harness driving a running agent (not shipped).
         .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
