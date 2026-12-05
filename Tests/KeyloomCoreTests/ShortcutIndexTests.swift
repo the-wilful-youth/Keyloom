@@ -31,13 +31,13 @@ private func typed(_ s: String, capacity: Int = 64) -> TypingBuffer {
     for c in "abcdefgh" { b.append(c) }
     #expect(b.count == 4)
     #expect(ShortcutIndex(["efgh": "ok"]).match(b) != nil)
-    #expect(TypingBuffer(capacity: 10_000).capacity == ShortcutIndex.maxShortcutLength)
+    #expect(TypingBuffer(capacity: 10_000).capacity == ShortcutIndex.maxShortcutLength + 2)
 }
 
 @Test func rejectsInvalidShortcuts() {
-    let idx = ShortcutIndex(["": "x", "a\nb": "x", String(repeating: "a", count: 65): "x", "/ok": "y"])
+    let idx = ShortcutIndex(["": "x", "a\nb": "x", "a b": "x", String(repeating: "a", count: 65): "x", "/ok": "y"])
     #expect(idx.count == 1)
-    #expect(idx.rejected.count == 3)
+    #expect(idx.rejected.count == 4)
 }
 
 @Test func unicodeShortcutsAndBodies() {

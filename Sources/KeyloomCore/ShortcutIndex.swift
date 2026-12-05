@@ -1,43 +1,80 @@
 /// Immutable lookup snapshot. Rebuilt and swapped whole when snippets change, so readers never see a half-updated index.
 ///
-/// Strategy: one hash lookup per distinct shortcut length (longest first). Distinct lengths are few (< 64),
-/// so a keystroke costs at most a handful of lookups regardless of snippet count.
-/// shortcut: holds expansion bodies in memory; Phase 2 stores snippet IDs and loads bodies from SQLite on match.
+/// Strategy: one hash lookup per distinct shortcut length (longest first). Distinct lengths are few (≤ 64),
+/// so a keystroke costs at most a handful of lookups regardless of snippet count (see docs/BENCHMARKS.md, matcher comparison).
+/// shortcut: bodies are held in memory (no I/O on match); switch to fetch-by-id if large libraries exceed the memory budget.
 public struct ShortcutIndex: Sendable {
-    /// Hard cap on shortcut length; also bounds the typing buffer.
+    /// Hard cap on shortcut length.
     public static let maxShortcutLength = 64
 
-    private let expansions: [String: String]
-    private let lengthsLongestFirst: [Int]
-    public let longestShortcut: Int
-
-    /// Invalid entries (empty, over-long, or containing newlines) are dropped and returned in `rejected`.
-    public init(_ shortcuts: [String: String]) {
-        var valid: [String: String] = [:]
-        var rejected: [String] = []
-        for (shortcut, body) in shortcuts {
-            let n = shortcut.count
-            if n == 0 || n > Self.maxShortcutLength || shortcut.contains(where: \.isNewline) {
-                rejected.append(shortcut)
-            } else {
-                valid[shortcut] = body
-            }
+    public struct Entry: Sendable {
+        public let shortcut: String
+        public let expansion: String
+        public let trigger: Trigger
+        public init(shortcut: String, expansion: String, trigger: Trigger = .immediate) {
+            self.shortcut = shortcut; self.expansion = expansion; self.trigger = trigger
         }
-        expansions = valid
-        lengthsLongestFirst = Set(valid.keys.map(\.count)).sorted(by: >)
-        longestShortcut = lengthsLongestFirst.first ?? 0
-        self.rejected = rejected
     }
 
+    public struct Match: Equatable, Sendable {
+        public let shortcut: String
+        public let expansion: String
+        /// Characters to erase before inserting: the shortcut, plus the delimiter for delimiter-triggered snippets.
+        public let deleteCount: Int
+        /// Re-typed after the expansion (the delimiter that triggered it), empty for immediate snippets.
+        public let trailing: String
+    }
+
+    private let immediate: [String: String]
+    private let delimited: [String: String]
+    private let immediateLengths: [Int]
+    private let delimitedLengths: [Int]
+    public let longestShortcut: Int
+    /// Entries dropped because they are invalid or duplicate a previous entry. Storage validates on write, so normally empty.
     public let rejected: [String]
 
-    public var count: Int { expansions.count }
+    public init(_ entries: [Entry]) {
+        var imm: [String: String] = [:], del: [String: String] = [:], rejected: [String] = []
+        for e in entries {
+            if SnippetRules.shortcutProblem(e.shortcut) != nil || imm[e.shortcut] != nil || del[e.shortcut] != nil {
+                rejected.append(e.shortcut)
+            } else if e.trigger == .immediate {
+                imm[e.shortcut] = e.expansion
+            } else {
+                del[e.shortcut] = e.expansion
+            }
+        }
+        immediate = imm; delimited = del; self.rejected = rejected
+        immediateLengths = Set(imm.keys.map(\.count)).sorted(by: >)
+        delimitedLengths = Set(del.keys.map(\.count)).sorted(by: >)
+        longestShortcut = max(immediateLengths.first ?? 0, delimitedLengths.first ?? 0)
+    }
 
-    /// Returns the longest shortcut that the buffer ends with.
-    public func match(_ buffer: TypingBuffer) -> (shortcut: String, expansion: String)? {
-        for length in lengthsLongestFirst where length <= buffer.count {
-            let key = buffer.suffix(length)
-            if let body = expansions[key] { return (key, body) }
+    /// Convenience for immediate-only snippets.
+    public init(_ shortcuts: [String: String]) {
+        self.init(shortcuts.map { Entry(shortcut: $0.key, expansion: $0.value) })
+    }
+
+    public var count: Int { immediate.count + delimited.count }
+
+    /// Buffer capacity that can hold the longest shortcut, its delimiter and the boundary character before it.
+    public var bufferCapacity: Int { longestShortcut + 2 }
+
+    /// Immediate snippets win over delimiter snippets on the same keystroke; within a kind, the longest shortcut wins.
+    public func match(_ buffer: TypingBuffer) -> Match? {
+        let n = buffer.count
+        for length in immediateLengths where length <= n {
+            let key = buffer.string(from: n - length, to: n)
+            if let body = immediate[key] { return Match(shortcut: key, expansion: body, deleteCount: length, trailing: "") }
+        }
+        guard !delimitedLengths.isEmpty, n >= 2, let last = buffer.last, SnippetRules.isDelimiter(last) else { return nil }
+        for length in delimitedLengths where length + 1 <= n {
+            let start = n - 1 - length
+            if start > 0, let before = buffer.character(at: start - 1), before.isLetter || before.isNumber { continue }
+            let key = buffer.string(from: start, to: n - 1)
+            if let body = delimited[key] {
+                return Match(shortcut: key, expansion: body, deleteCount: length + 1, trailing: String(last))
+            }
         }
         return nil
     }
@@ -49,11 +86,13 @@ public struct TypingBuffer: Sendable {
     private var chars: [Character] = []
 
     public init(capacity: Int) {
-        self.capacity = max(1, min(capacity, ShortcutIndex.maxShortcutLength))
+        self.capacity = max(1, min(capacity, ShortcutIndex.maxShortcutLength + 2))
         chars.reserveCapacity(self.capacity + 1)
     }
 
     public var count: Int { chars.count }
+    var last: Character? { chars.last }
+    func character(at i: Int) -> Character? { chars.indices.contains(i) ? chars[i] : nil }
 
     public mutating func append(_ c: Character) {
         chars.append(c)
@@ -63,7 +102,7 @@ public struct TypingBuffer: Sendable {
     public mutating func deleteLast() { _ = chars.popLast() }
     public mutating func reset() { chars.removeAll(keepingCapacity: true) }
 
-    func suffix(_ n: Int) -> String { String(chars.suffix(n)) }
+    func string(from start: Int, to end: Int) -> String { String(chars[start..<end]) }
 }
 
 /// Splits text into pieces of at most `maxUTF16` code units without splitting a grapheme cluster
