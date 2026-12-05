@@ -238,6 +238,24 @@ public final class SnippetStore {
         }
     }
 
+    /// Moves every live snippet in `folder` to `newName` (nil or blank: no folder), in one transaction. Each moved row's
+    /// revision is bumped, as for any edit. Returns the number of snippets moved.
+    @discardableResult
+    public func renameFolder(_ folder: String, to newName: String?) throws -> Int {
+        let trimmed = newName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        if let t = target, t.count > SnippetRules.maxFolderLength {
+            throw StoreError.invalid("folder is longer than \(SnippetRules.maxFolderLength) characters")
+        }
+        return try transaction {
+            try run("""
+                UPDATE snippets SET folder = ?, revision = revision + 1, modified_at = ?, device_id = ?
+                WHERE deleted = 0 AND folder = ?
+                """, [.optText(target), .int(Self.ms(Date())), .text(deviceID), .text(folder)])
+            return Int(sqlite3_changes(db))
+        }
+    }
+
     private struct DryRunRollback: Error {}
 
     /// All-or-nothing: every snippet is validated and conflict-checked (against the database and each other) before commit.

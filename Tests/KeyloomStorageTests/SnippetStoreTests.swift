@@ -219,3 +219,17 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     #expect(SnippetStore.fileStamp(url) != s1)
     #expect(SnippetStore.fileStamp(url.deletingLastPathComponent().appendingPathComponent("missing.sqlite3")) == nil)
 }
+
+@Test func renamingAndRemovingAFolderMovesOnlyItsSnippets() throws {
+    let store = try SnippetStore(url: tempDB())
+    var a = snip("/a"); a.folder = "Work"
+    var b = snip("/b"); b.folder = "Work"
+    var c = snip("/c"); c.folder = "Home"
+    for s in [a, b, c] { try store.insert(s) }
+    #expect(try store.renameFolder("Work", to: "  Office ") == 2)
+    #expect(try store.all(folder: "Office").map(\.shortcut) == ["/a", "/b"])
+    #expect(try store.find("/a")?.revision == 2)                      // counts as an edit (sync, optimistic concurrency)
+    #expect(try store.renameFolder("Office", to: "") == 2)            // "delete folder": snippets kept, unfiled
+    #expect(try store.find("/a")?.folder == nil && store.find("/c")?.folder == "Home")
+    #expect(throws: StoreError.self) { try store.renameFolder("Home", to: String(repeating: "x", count: 201)) }
+}
