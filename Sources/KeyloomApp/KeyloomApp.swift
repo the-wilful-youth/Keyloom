@@ -68,8 +68,8 @@ struct KeyloomCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(snippet?.toggleEnabled == nil)
             Divider()
+            // No key equivalent: ⌘⌫ must stay "delete to line start" in text fields. The list handles Delete itself.
             Button("Delete…") { snippet?.delete?() }
-                .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(snippet?.delete == nil)
         }
         CommandGroup(after: .appInfo) {
@@ -117,10 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard AppModel.shared.hasUnsavedChanges else { return .terminateNow }
+        guard AppModel.shared.needsQuitConfirmation else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit with unsaved changes?"
-        alert.informativeText = "The snippet you're editing hasn't been saved."
+        alert.informativeText = AppModel.shared.hasUnsavedChanges ? "The snippet you're editing hasn't been saved."
+            : "A snippet you were editing when you closed the window hasn't been saved. Open Keyloom to save it."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway")
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel

@@ -2,7 +2,8 @@
 # Assembles Keyloom.app (com.keyloom.app):
 #   Contents/MacOS/KeyloomApp                     app executable (Phase 2 shell, Phase 3 SwiftUI)
 #   Contents/MacOS/keyloom                        CLI (inside the bundle so SMAppService finds the plist)
-#   Contents/Resources/                           Resources/* (AppIcon.icns, MenuBarIconTemplate.pdf), update-public-key.txt
+#   Contents/Resources/                           Resources/* (AppIcon.icns, MenuBarIconTemplate.pdf), update-public-key.txt,
+#                                                 LICENSE, NOTICE (Apache-2.0 §4: redistributions carry both)
 #   Contents/Library/LaunchAgents/com.keyloom.agent.plist        agent job (on demand, XPC, crash restart)
 #   Contents/Library/LaunchAgents/com.keyloom.agent.login.plist  optional: starts the agent at login
 #   Contents/Library/LoginItems/KeyloomAgent.app  the agent, unchanged (com.keyloom.agent keeps its TCC identity)
@@ -43,7 +44,8 @@ cp Configuration/Keyloom-Info.plist "$APP/Contents/Info.plist"
 cp "$BIN/KeyloomApp" "$APP/Contents/MacOS/KeyloomApp"
 cp "$BIN/keyloom" "$APP/Contents/MacOS/keyloom"
 [ -d Resources ] && cp -R Resources/. "$APP/Contents/Resources/"
-cp Packaging/update-public-key.txt "$APP/Contents/Resources/" # read by UpdateVerifier(publicKeyFile:)
+cp Packaging/update-public-key.txt "$APP/Contents/Resources/" # read by UpdateChecker.bundledPublicKey()
+cp LICENSE NOTICE "$APP/Contents/Resources/"
 cp Configuration/com.keyloom.agent.plist Configuration/com.keyloom.agent.login.plist "$APP/Contents/Library/LaunchAgents/"
 ditto "$AGENT" "$APP/Contents/Library/LoginItems/KeyloomAgent.app" # copied, not re-signed: same signature
 codesign $CS "$SIGN_ID" --identifier com.keyloom.cli "$APP/Contents/MacOS/keyloom"

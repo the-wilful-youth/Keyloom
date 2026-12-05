@@ -7,3 +7,9 @@ DerivedData/
 # Local copies of signed builds (rollback); machine-specific, never committed
 artifacts/
 Benchmarks/datasets/
+
+# Update-signing private keys must never be committed (docs/UPDATES.md); belt and braces next to the script's refusal
+*.keyloom-key
+keyloom-update-private*
+update-private-key*
+*private-key*.b64

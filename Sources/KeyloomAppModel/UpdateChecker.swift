@@ -34,20 +34,37 @@ public final class UpdateChecker {
     @ObservationIgnored private let fetch: Fetcher
     @ObservationIgnored private let downloader: Downloader
     @ObservationIgnored private var manifest: UpdateManifest?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let now: @Sendable () -> Date
+
+    /// UserDefaults keys. `lastAcceptedKey` holds JSON `[channel: UpdateRecord]` (replay/freeze floor, docs/UPDATES.md).
+    public static let lastAcceptedKey = "updateLastAcceptedManifest"
+    /// Bool, default false: also offer prereleases (`1.2.0-beta.1`). No UI yet; `defaults write com.keyloom.app …`.
+    public static let includePrereleasesKey = "updateIncludePrereleases"
 
     public init(publicKeyFile: String? = UpdateChecker.bundledPublicKey(),
                 currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
                 systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+                defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() },
                 fetch: @escaping Fetcher = UpdateChecker.urlSessionFetch, download: @escaping Downloader = UpdateChecker.urlSessionDownload) {
         self.publicKeyFile = publicKeyFile
         self.currentVersion = currentVersion
         self.systemVersion = systemVersion
+        self.defaults = defaults
+        self.now = now
         self.fetch = fetch
         self.downloader = download
     }
 
-    public nonisolated static func bundledPublicKey() -> String? {
-        Bundle.main.url(forResource: "update-public-key", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    /// The key is read only from inside the (signed) app bundle, never from Application Support or the environment
+    /// (SECURITY_REVIEW D-UP-5). Scripts/bundle-app.sh copies Packaging/update-public-key.txt to Contents/Resources.
+    public nonisolated static func bundledPublicKey(in bundle: Bundle = .main) -> String? {
+        bundle.url(forResource: "update-public-key", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    var lastAccepted: [UpdatePolicy.Channel: UpdateRecord] {
+        get { defaults.data(forKey: Self.lastAcceptedKey).flatMap { try? JSONDecoder().decode([UpdatePolicy.Channel: UpdateRecord].self, from: $0) } ?? [:] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.lastAcceptedKey) }
     }
 
     private var verifier: UpdateVerifier? { publicKeyFile.flatMap { try? UpdateVerifier(publicKeyFile: $0) } }
@@ -61,7 +78,12 @@ public final class UpdateChecker {
             let signature = try await fetch(Self.manifestURL.appendingPathExtension("sig"))
             guard data.count <= 1 << 20, signature.count <= 4096 else { throw UpdateError.malformedManifest("too large") }
             let m = try verifier.verifyManifest(data, signature: String(decoding: signature, as: UTF8.self))
-            guard try verifier.isNewer(m, than: currentVersion) else { state = .upToDate(currentVersion); return }
+            var stored = lastAccepted
+            let policy = UpdatePolicy(currentVersion: currentVersion, includePrereleases: defaults.bool(forKey: Self.includePrereleasesKey),
+                                      lastAccepted: stored, now: now())
+            let (decision, record) = try policy.evaluate(m)
+            if let record { stored[try UpdatePolicy.channel(of: m)] = record; lastAccepted = stored }
+            guard decision == .offer else { state = .upToDate(currentVersion); return }
             let min = try SemanticVersion(m.minimumSystemVersion)
             guard ProcessInfo.compare(systemVersion, min) else {
                 state = .unsupported(version: m.version, minimumSystem: m.minimumSystemVersion); return
@@ -81,9 +103,15 @@ public final class UpdateChecker {
             let temp = try await downloader(manifest.url)
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Keyloom-update-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let file = dir.appendingPathComponent(manifest.url.lastPathComponent.isEmpty ? "Keyloom.zip" : manifest.url.lastPathComponent)
+            // Name from the validated version, never from the URL's last path component ("..", odd characters).
+            let ext = manifest.url.pathExtension.lowercased() == "dmg" ? "dmg" : "zip"
+            let file = dir.appendingPathComponent("Keyloom-\(try SemanticVersion(manifest.version)).\(ext)")
             try FileManager.default.moveItem(at: temp, to: file)
-            do { try verifier.verifyArtifact(at: file, against: manifest) } catch {
+            // Verify the exact file the user is shown, then make it read-only so it isn't edited in place afterwards.
+            do {
+                try verifier.verifyArtifact(at: file, against: manifest)
+                try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+            } catch {
                 try? FileManager.default.removeItem(at: dir)
                 throw error
             }
@@ -100,6 +128,8 @@ public final class UpdateChecker {
         case .badSignature?, .invalidSignatureEncoding?: return "The update information isn't signed by Keyloom's key. Nothing was downloaded."
         case .hashMismatch?, .sizeMismatch?: return "The download doesn't match the signed checksum and was deleted."
         case .insecureURL?: return "The update points to an insecure address. Nothing was downloaded."
+        case .expired?: return "The update information has expired (possibly an old copy replayed). Nothing was downloaded."
+        case .staleManifest?: return "The update information is older than what this Mac has already seen (possibly an old copy replayed). Nothing was downloaded."
         case let e?: return "The update information is invalid (\(e))."
         case nil: return error.localizedDescription
         }

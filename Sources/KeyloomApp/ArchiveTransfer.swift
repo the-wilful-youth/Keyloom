@@ -38,7 +38,7 @@ enum ArchiveTransfer {
             try ArchiveService.commitImport(plan, includeVariables: variables.state == .on, includeCounters: counters.state == .on)
             inform("Imported \(plan.snippets.count) snippet(s).")
         } catch {
-            inform("Nothing was imported.", detail: String(describing: error), style: .warning)
+            inform("Nothing was imported.", detail: UserMessage.withDetails(error), style: .warning)
         }
     }
 
@@ -53,7 +53,7 @@ enum ArchiveTransfer {
                                               includeCounters: format == .json && counters)
             inform("Exported \(n) snippet(s).")
         } catch {
-            inform("Export failed.", detail: String(describing: error), style: .warning)
+            inform("Export failed.", detail: UserMessage.withDetails(error), style: .warning)
         }
     }
 
@@ -72,7 +72,7 @@ enum ArchiveTransfer {
             try ArchiveService.backup(to: url, includeSensitiveVariables: includeSensitive)
             inform("Backup saved.", detail: url.path)
         } catch {
-            inform("Backup failed.", detail: String(describing: error), style: .warning)
+            inform("Backup failed.", detail: UserMessage.withDetails(error), style: .warning)
         }
     }
 
@@ -97,7 +97,7 @@ enum ArchiveTransfer {
             let kept = try ArchiveService.restore(from: url)
             inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
         } catch {
-            inform("Nothing was restored.", detail: String(describing: error), style: .warning)
+            inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
         }
     }
 

@@ -42,7 +42,7 @@ The menu bar doesn't show Secure Input or input-method states; expansion is simp
 
 A snippet has a **shortcut** (what you type), **content** (what appears), a name, an optional description and folder, a trigger and an **Enabled** switch.
 
-- **New Snippet** ⌘N, **New Folder…** ⇧⌘N, **Save** ⌘S, **Duplicate** ⌘D, **Enable / Disable** ⇧⌘E, **Delete…** ⌘⌫, **Find Snippets** ⌘F (also in the Snippet menu and the toolbar).
+- **New Snippet** ⌘N, **New Folder…** ⇧⌘N, **Save** ⌘S, **Duplicate** ⌘D, **Enable / Disable** ⇧⌘E, **Delete…** (Snippet menu, or press Delete with a snippet selected in the list), **Find Snippets** ⌘F (also in the Snippet menu and the toolbar).
 - The sidebar filters: All Snippets, Enabled, Disabled, Templates, Unfiled, and your folders. **Search Snippets…** in the menu bar opens the main window with the search field focused.
 - Shortcuts are case-sensitive and up to 64 characters. A prefix such as `;` or `/` avoids accidental expansions (`;addr`, not `addr`). Keyloom refuses shortcuts that would conflict.
 - Content can be multiline and contain any Unicode, including emoji.

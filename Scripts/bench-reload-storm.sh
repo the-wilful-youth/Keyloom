@@ -6,7 +6,8 @@ set -eu
 cd "$(dirname "$0")/.."
 ITER=$1; INTERVAL=$2
 : "${KEYLOOM_DB:?set KEYLOOM_DB to the dataset database the agent is running on}"
-K="$(swift build --show-bin-path)/keyloom"
+K=${KEYLOOM_CLI:-"$(swift build --show-bin-path)/keyloom"}
+pgrep -x KeyloomAgent >/dev/null || { echo "KeyloomAgent is not running"; exit 1; }
 STOP=$(mktemp -u); n0=$("$K" status | awk -F'reload #' '/agent:/{print $2+0}')
 ( i=0; while [ ! -e "$STOP" ]; do i=$((i+1)); "$K" edit ';g00011' --content "storm edit $i" >/dev/null; perl -e "select(undef,undef,undef,$INTERVAL)"; done ) & L=$!
 Scripts/bench-expansion.sh "$ITER" 40 | grep -E 'Agent (before|after|CPU)|EDGE|^RESULT|LATENCY|ABORT|Report' || true

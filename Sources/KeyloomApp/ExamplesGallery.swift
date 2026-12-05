@@ -35,7 +35,7 @@ struct ExamplesGallery: View {
                     }
                     Section {
                         TextField("Shortcut", text: $shortcut).font(.body.monospaced())
-                        if let message = error ?? problem { Text(message).foregroundStyle(.orange).font(.caption) }
+                        if let message = error ?? problem { Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption) }
                     } footer: {
                         Text("Added disabled: enable it in the editor when you're ready.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -47,9 +47,9 @@ struct ExamplesGallery: View {
         }
         .frame(width: 760, height: 520)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Add Snippet") { add() }.disabled(example == nil || problem != nil)
+                Button("Add Snippet") { add() }.keyboardShortcut(.defaultAction).disabled(example == nil || problem != nil)
             }
         }
         .onChange(of: selection) { _, _ in shortcut = example?.shortcut ?? ""; error = nil }
@@ -59,7 +59,9 @@ struct ExamplesGallery: View {
         let s = shortcut.trimmingCharacters(in: .whitespaces)
         if s.isEmpty { return "Choose a shortcut." }
         if let p = SnippetRules.shortcutProblem(s) { return p }
-        return library.snippets.contains { $0.shortcut == s } ? "\(s) is already used." : nil
+        // Same rule as the editor and the store: duplicates, and immediate shortcuts that fire inside another one.
+        let others = library.snippets.map { (shortcut: $0.shortcut, trigger: $0.trigger) }
+        return SnippetRules.conflicts(in: others + [(s, .immediate)], focus: [s]).first.map { "\($0)." }
     }
 
     private func add() {
@@ -69,7 +71,7 @@ struct ExamplesGallery: View {
             dismiss()
             onAdded(saved.id)
         } catch {
-            self.error = String(describing: error)
+            self.error = UserMessage.text(for: error)
         }
     }
 }

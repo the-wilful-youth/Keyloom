@@ -108,6 +108,10 @@ public enum TemplateCompiler {
         var done: Set<String> = []
         func visit(_ name: String, _ path: [String]) throws {
             if done.contains(name) { return }
+            guard path.count < TemplateLimits.fieldConditionDepth else {
+                throw TemplateError("field conditions are chained more than \(TemplateLimits.fieldConditionDepth) fields deep",
+                                    at: info.fieldPositions[path[0]])
+            }
             if let start = path.firstIndex(of: name) {
                 throw TemplateError("circular field conditions: \((path[start...] + [name]).joined(separator: " → "))",
                                     at: info.fieldPositions[path[start]])

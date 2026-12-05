@@ -78,6 +78,9 @@ func cancelPendingForm(_ id: String) -> Bool {
 /// Any failed verification rolls back (before commit) and replies `.contextLost` with the text; the agent never
 /// touches the clipboard.
 func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String?, String?) -> Void) {
+    guard values.count <= AgentIPC.maxPayloadBytes else { // also enforced at the XPC entry; kept here for direct callers (S10-09)
+        reply(FormOutcome.invalid.rawValue, "the form values are too large", nil); return
+    }
     guard let job = pendingForm.claim(id, now: monotonicNs()) else {
         reply(FormOutcome.unknownRequest.rawValue, nil, nil); return
     }
@@ -116,6 +119,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
                 let insert = {
                     let left = out.cursorFromEnd.map { $0 + job.hit.trailing.count } ?? 0
                     expand(deleting: job.hit.deleteCount, insert: out.text + job.hit.trailing, cursorLeft: left)
+                    log.info("form expansion inserted") // content-free; lets `log stream` time forms (BENCHMARK_PLAN §6)
                     finish(.inserted)
                 }
                 guard let store else { insert(); return }

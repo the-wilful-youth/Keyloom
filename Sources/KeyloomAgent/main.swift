@@ -114,7 +114,7 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
             case .success(let o): out = o
             case .failure(let error): // evaluateTemplate already rolled back and closed
                 log.error("template expansion failed: \(error.message, privacy: .private)")
-                say("template expansion failed: \(error.message)")
+                say("template expansion failed") // detail only in the .private log line: messages can quote clipboard/field text (S10-04)
                 return
             }
             let type = {

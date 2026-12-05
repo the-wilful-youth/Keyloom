@@ -7,7 +7,7 @@
 #   NOTARY_PROFILE  optional: a `xcrun notarytool store-credentials` keychain profile. When set (and the app is
 #                   signed with Developer ID), the ZIP and DMG are notarised and stapled. Skipped by default.
 #
-# LICENSE is included in the DMG and copied next to the artifacts only if the repo has one.
+# LICENSE and NOTICE (required) are in Contents/Resources of the app, at the DMG root and next to the artifacts.
 # Uploading is the maintainer's job; this script never publishes anything.
 set -eu
 cd "$(dirname "$0")/.."
@@ -47,12 +47,15 @@ fi
 rm -f "$OUT/$NAME.zip" "$OUT/$NAME.dmg"
 ditto -c -k --keepParent "$APP" "$OUT/$NAME.zip"
 
-# DMG: app + /Applications symlink (+ LICENSE), compressed read-only.
+# DMG: app + /Applications symlink + LICENSE + NOTICE, compressed read-only.
 STAGE="$WORK/$NAME"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Keyloom.app"
 ln -s /Applications "$STAGE/Applications"
-if [ -f LICENSE ]; then cp LICENSE "$STAGE/"; cp LICENSE "$OUT/"; else echo "note: no LICENSE in repo; none included (maintainer decision pending)" >&2; fi
+for f in LICENSE NOTICE; do
+  [ -f "$f" ] && [ -f "$APP/Contents/Resources/$f" ] || { echo "error: $f missing in the repo or in the app bundle" >&2; exit 1; }
+  cp "$f" "$STAGE/"; cp "$f" "$OUT/"
+done
 hdiutil create -quiet -volname "Keyloom $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT/$NAME.dmg"
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   codesign --force --timestamp --sign "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)" "$OUT/$NAME.dmg"

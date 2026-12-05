@@ -1,21 +1,25 @@
 #!/bin/sh
-# Per-dataset benchmark on the real (granted) KeyloomAgent.app. Usage: Scripts/bench-dataset.sh N [iterations=1000]
+# Per-dataset benchmark on the real (granted) KeyloomAgent.app.
+# Usage: Scripts/bench-dataset.sh N [iterations=1000] [templates=0] [extra KeyloomBench args]
+# Env: KEYLOOM_AGENT_APP (bundle to launch), KEYLOOM_CLI (keyloom binary; default: debug build), KEYLOOM_AGENT_STDERR
+# (keep the agent's stderr at this path instead of a temp file; later steps read its "index #" lines).
 # Builds Benchmarks/datasets/db-N from a generated dataset (never touches your real database), restarts the agent
 # on it via `open --env KEYLOOM_DB=…`, records startup/index/reload/memory, then runs the expansion bench.
 # Leaves the agent running on the dataset; restart it normally afterwards (see output).
 set -eu
 cd "$(dirname "$0")/.."
-N=$1; ITER=${2:-1000}
-APP=.build/arm64-apple-macosx/release/KeyloomAgent.app
-K="$(swift build --show-bin-path)/keyloom"
+N=$1; ITER=${2:-1000}; TPL=${3:-0}; [ $# -ge 3 ] && shift 3 || shift $#
+APP=${KEYLOOM_AGENT_APP:-.build/arm64-apple-macosx/release/KeyloomAgent.app}
+K=${KEYLOOM_CLI:-"$(swift build --show-bin-path)/keyloom"}
 DS=Benchmarks/datasets; DB="$PWD/$DS/db-$N/keyloom.sqlite3"; mkdir -p "$DS" Benchmarks/results
-STAMP=$(date +%Y%m%d-%H%M%S); OUT=Benchmarks/results/dataset-$N-$STAMP.md; ERR=$(mktemp)
-swift build --product keyloom >/dev/null
-STATS=$(Scripts/gen-dataset.py "$N" "$DS/ds-$N.json" 2>&1)
+STAMP=$(date +%Y%m%d-%H%M%S); OUT=Benchmarks/results/dataset-$N-$STAMP.md; ERR=${KEYLOOM_AGENT_STDERR:-$(mktemp)}; : > "$ERR"
+[ -n "${KEYLOOM_CLI:-}" ] || swift build --product keyloom >/dev/null
+STATS=$(Scripts/gen-dataset.py "$N" "$DS/ds-$N.json" "$TPL" 2>&1)
 rm -rf "$DS/db-$N"; KEYLOOM_DB="$DB" "$K" import "$DS/ds-$N.json" >/dev/null
 
 pkill -x KeyloomAgent 2>/dev/null || true
-perl -e 'select(undef,undef,undef,0.5)'
+# wait until the old agent is gone (it holds the single-instance lock)
+for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x KeyloomAgent >/dev/null || break; perl -e 'select(undef,undef,undef,0.3)'; done
 open -n --env KEYLOOM_DB="$DB" --stderr "$ERR" "$APP"
 for i in 1 2 3 4 5 6 7 8 9 10; do grep -q "event tap created" "$ERR" 2>/dev/null && break; perl -e 'select(undef,undef,undef,0.3)'; done
 grep -q "event tap created" "$ERR" || { cat "$ERR"; echo "agent did not start"; exit 1; }
@@ -40,7 +44,7 @@ DBSIZE=$(stat -f %z "$DB")
   echo
 } > "$OUT"
 cat "$OUT"
-Scripts/bench-expansion.sh "$ITER" 40 | tee -a "$OUT" | grep -E "Agent|EDGE|RESULT|LATENCY|ABORT"
-rm -f "$ERR"
+Scripts/bench-expansion.sh "$ITER" 40 "$@" | tee -a "$OUT" | grep -E "Agent|EDGE|RESULT|LATENCY|ABORT"
+[ -n "${KEYLOOM_AGENT_STDERR:-}" ] || rm -f "$ERR"
 echo "Report: $OUT"
 echo "Agent still running on the dataset database. To return to your own snippets: pkill -x KeyloomAgent; open -n $APP"

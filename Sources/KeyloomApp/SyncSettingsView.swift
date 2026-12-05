@@ -34,7 +34,7 @@ struct SyncSettingsView: View {
                     }
                     HStack {
                         Button("Sync Now") { sync.requestSync() }.disabled(sync.isRunning)
-                        if sync.isRunning { ProgressView().controlSize(.small) }
+                        if sync.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Syncing") }
                     }
                 }
                 Section {
@@ -43,6 +43,7 @@ struct SyncSettingsView: View {
                         LabeledContent {
                             if peer.removed { Text("Removed").foregroundStyle(.secondary) } else {
                                 Button("Remove…", role: .destructive) { deviceToRemove = peer }.buttonStyle(.borderless)
+                                    .accessibilityLabel("Remove \(peer.name)…")
                             }
                         } label: {
                             Text(peer.name)
@@ -74,7 +75,7 @@ struct SyncSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
-            if let e = sync.error { Text(e).foregroundStyle(.red).font(.caption) }
+            if let e = sync.error { Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption) }
         }
         .formStyle(.grouped)
         .task { sync.refresh() }
@@ -96,17 +97,21 @@ struct SyncSettingsView: View {
             Text("Its changes are ignored from now on, and a new recovery code is created. Enter it on every Mac you keep.")
         }
         .confirmationDialog("Turn off sync?", isPresented: $confirmDisable) {
-            Button("Turn Off, Keep Key") { try? sync.disable(forgetKey: false) }
-            Button("Turn Off and Forget Key", role: .destructive) { try? sync.disable(forgetKey: true) }
+            Button("Turn Off, Keep Key") { turnOff(forgetKey: false) }
+            Button("Turn Off and Forget Key", role: .destructive) { turnOff(forgetKey: true) }
         } message: {
             Text("Your snippets stay on this Mac. Keeping the key lets you turn sync back on without the recovery code.")
         }
     }
 
+    private func turnOff(forgetKey: Bool) {
+        do { try model.sync.disable(forgetKey: forgetKey) } catch { model.sync.error = UserMessage.text(for: error) }
+    }
+
     private func keyOperation(_ op: @escaping () async throws -> String) {
         busy = true
         Task {
-            do { code = try await op() } catch { model.sync.error = String(describing: error) }
+            do { code = try await op() } catch { model.sync.error = UserMessage.text(for: error) }
             busy = false
         }
     }
@@ -136,14 +141,14 @@ private struct SyncJoinSheet: View {
                 SecureField("Recovery code", text: $recovery)
                 Text("Find it on the other Mac in Settings → Sync → Show Recovery Code.").font(.caption).foregroundStyle(.secondary)
             }
-            if let error { Text(error).foregroundStyle(.red).font(.caption) }
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption) }
         }
         .formStyle(.grouped)
         .frame(width: 440)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
-                Button(join ? "Join" : "Set Up") { submit() }.disabled(folder == nil || (join && recovery.isEmpty))
+                Button(join ? "Join" : "Set Up") { submit() }.keyboardShortcut(.defaultAction).disabled(folder == nil || (join && recovery.isEmpty))
             }
         }
     }
@@ -164,7 +169,7 @@ private struct SyncJoinSheet: View {
             else { let code = try model.sync.setUp(folder: folder, deviceName: name); dismiss(); onCode(code); return }
             dismiss()
         } catch {
-            self.error = String(describing: error)
+            self.error = UserMessage.text(for: error)
         }
     }
 }
@@ -193,6 +198,7 @@ private struct RecoveryCodeSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+        .onExitCommand { dismiss() } // Esc closes it too
     }
 }
 
@@ -227,12 +233,13 @@ private struct ConflictSheet: View {
                     .padding(.vertical, 6)
                 }
             }
-            if let e = sync.error { Text(e).foregroundStyle(.red).font(.caption).padding(.horizontal) }
+            if let e = sync.error { Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption).padding(.horizontal) }
             Text("Keep Both keeps your version and adds theirs as a disabled snippet with a conflict-… shortcut.")
                 .font(.caption).foregroundStyle(.secondary).padding()
         }
         .frame(width: 640, height: 460)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) } }
+        .onExitCommand { dismiss() }
     }
 
     private func side(_ heading: String, _ s: ConflictItem.Side?) -> some View {

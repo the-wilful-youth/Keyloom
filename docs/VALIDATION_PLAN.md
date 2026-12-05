@@ -51,43 +51,41 @@ Record: pass/fail and test counts in the RC section of docs/BENCHMARKS.md; failu
 
 ## 2. Manual session (maintainer)
 
+The step-by-step session, with commands, expected results, "confirm before synthetic typing" checkpoints, grants and a results table, is **[MANUAL_SESSION.md](MANUAL_SESSION.md)**. Lifecycle status and guided steps: `Scripts/validate-lifecycle.sh` (read-only by default). This section only summarises it.
+
 ### 2.1 Grants (once)
 
 | App | Grant | Where |
 |---|---|---|
 | KeyloomAgent (inside Keyloom.app) | Input Monitoring | System Settings → Privacy & Security → Input Monitoring |
-| KeyloomAgent | Post keyboard events | on macOS 27: *System & App Protection Override* (or Accessibility, depending on the version; docs/PERMISSIONS.md) |
-| Keyloom (login items) | Approve | System Settings → General → Login Items |
-| KeyloomBench, **only if benchmarking** | Input Monitoring + post events | same panes |
+| KeyloomAgent | Post keyboard events | Accessibility on macOS 14–26; on 27.x reported under *System & App Protection Override*. Whichever list shows KeyloomAgent (MANUAL_SESSION.md §1) |
+| Keyloom (two background items) | Approve | System Settings → General → Login Items (& Extensions) |
+| KeyloomBench, **only for the probe and benchmarks** | Input Monitoring + post events | same panes; removed at the end |
 
-**No Accessibility grant** for anything unless a feature under test needs it (none does in this RC). Never grant Terminal. Never `tccutil reset`.
+**No Accessibility API grant and no Screen Recording** (verify that no Screen Recording prompt appears, P8-6). The hardened-runtime RC needs one re-grant (P8-7). Never grant Terminal. Never `tccutil reset`.
 
-### 2.2 Ordered checklist
+### 2.2 Order
 
-Run in this order: the early steps can invalidate later ones.
+The session runs in this order (MANUAL_SESSION.md §2); the early steps can invalidate later ones.
 
-| # | Area | Rows | What to do |
-|---|---|---|---|
-| 1 | Install, onboarding | P9-2, P3-1, P2-1 | Install from the DMG (or ZIP) with quarantine: "Open Anyway", onboarding, Login Items approval, the two grants. `keyloom agent status`; `open -n -W --stderr /tmp/k.err …/KeyloomAgent.app --args --diagnose; cat /tmp/k.err` (preflight values, never prompts; run through `open`, not from Terminal, so Terminal doesn't become the responsible process). |
-| 2 | Hardened runtime | P8-7 | Confirm the runtime flag; `open -n --env DYLD_INSERT_LIBRARIES=/path/to/test.dylib …/KeyloomAgent.app` must not load it. Note that this RC needed one re-grant. |
-| 3 | **Forms target pid** | **P5-1** | Create a form template, expand it in TextEdit, fill the form **by clicking and typing**, press Insert. Inserted → pid present. Always "Copy" → record which input caused it (keystroke vs click; test a keyboard-only fill). Stop and report to the lead if forms can't insert. |
-| 4 | Lifecycle | P2-2…P2-10, P3-5, P3-10…P3-14, P8-10 | Logout/login, `kill -9`, `agent stop`, start without Input Monitoring, second instance, login start on/off, pause persists, update-path restart. |
-| 5 | Plain expansion across apps | P0-1, P1-12, P4-4 | The app list below: single-line, multiline, Unicode/emoji, delimiter trigger. |
-| 6 | Templates | P4-1, P4-2, P4-3, P4-5, P4-6, P4-7, P4-11 | Dates, variables, counters, clipboard (text, image-only, empty, large), cursor per app, failure cases. |
-| 7 | Forms | P5-2…P5-9 | App running and not running, focus return per app, submit timing, context lost → Copy, expiry/replacement, workflow examples, keyboard-only and VoiceOver. |
-| 8 | Safety guards | P0-2, P0-6, P0-7, P8-1…P8-6, P8-8, P8-9, P8-12 | Password fields, revoke PostEvent, IME (Pinyin, Kotoeri Romaji/Kana, 2-Set Korean, Vietnamese Telex), sleep/wake mid-shortcut, screen lock, exclusions, foreign XPC client, Space switch during a slow template, huge clipboard. |
-| 9 | Keyboard layouts | P0-3 | German (`/` = ⇧7), French AZERTY, US International dead keys (⌥e e). |
-| 10 | App UI | P3-2…P3-4, P3-6, P3-7, P3-9, P3-15, P3-16, P4-9 | CRUD, folders, conflicts with CLI edits, import/export, accessibility audit, editor. |
-| 11 | Import, backup | P7-1…P7-5, P7-7…P7-11 | Real Espanso config, real macOS Text Replacements export, large CSV, backup/restore incl. **restore while the agent runs** and the interactive `restore` prompt, Delete All Local Data (on a test account). |
-| 12 | Sync, two Macs | P6-1…P6-10 | iCloud Drive first, then Syncthing and Dropbox: pairing with the recovery code, offline edits on both, conflicts and their resolution, rotation and device removal, 30 min idle with watchers armed, `nettop -p <agent pid>` empty throughout. |
-| 13 | Updates, packaging | P9-4…P9-8, P9-1, P9-3 | Update check with the placeholder key (unverifiable), then with the real key; upgrade over the previous build; uninstall; icons; Intel Mac if in scope; notarisation only if Developer ID was chosen. |
-| 14 | Benchmarks | RC-1, P1-1…P1-8, P1-13, P3-8, P4-8, P2-8 | `Scripts/bench-dataset.sh 1000` (and 10/100/10000), `Scripts/bench-expansion.sh 10000 40`, `Scripts/bench-reload-storm.sh 500 0.1` then the 5,000-reload variants, `Scripts/measure-idle.sh 1800 30` (app closed, on battery and on AC), template/form latency, app footprint. |
-| 15 | Long runs | P0-8, P0-9, P0-10 | `sudo powermetrics` energy, ≥ 8 h normal use, `sudo fs_usage` for agent writes. |
-| 16 | Clean-up | – | Remove KeyloomBench grants; restore the real library if the session used the main account. |
+| # | Session step | Rows |
+|---|---|---|
+| 1 | Install from the DMG, onboarding, all grants at once (incl. KeyloomBench) | P9-2, P9-8, P2-1, P3-1, P8-7 (static) |
+| 2 | **Click/key target-pid probe** (KeyloomBench `--probe-targets`); decides forms behaviour, stop and report if forms can't insert | **P5-1**, P1-9 |
+| 3 | Agent `--diagnose`, core correctness in the test document, bench edge cases and templates | P1-4, P1-12, P4-1, P4-2, P4-5 |
+| 4 | Interactive forms (keyboard fill, click fill, click-back, context lost, cancel, expiry, app running/not running) | P5-2, P5-3, P5-5, P5-6, P5-7 |
+| 5 | Lifecycle: manual start, login start on/off, pause persistence, stop/restart/`kill -9`, second instance, crash-loop (`kill -SEGV`), sleep/wake, lock, layouts, dead keys, IME, PostEvent and Input Monitoring revocation | P2-2…P2-6, P2-9, P2-10, P3-5, P3-11, P3-12, P0-3…P0-6, P8-1…P8-3 |
+| 6 | Security runtime: Secure Input (local test page, optional Terminal Secure Keyboard Entry), exclusions, unauthorized XPC caller (`Scripts/xpc-probe.swift`), injection | P0-2, P8-12, P8-4, P8-5, P3-6, P8-7 |
+| 7 | App UI walkthrough (docs/UI_WALKTHROUGH.md) | P3-2…P3-4, P3-9, P3-15, P3-16, P4-9, P5-9, P5-10 |
+| 8 | Compatibility spot checks in installed apps (§2.3) | P0-1, P4-5, P5-3 |
+| 9 | Benchmarks, sequential (`Scripts/run-benchmarks.sh`) | RC-1, P1-1…P1-8, P1-13, P2-8, P3-8, P4-8 |
+| 10 | Cleanup with approval (KeyloomBench grants, `KEYLOOM_DB`, temp data, optional `agent uninstall`) | – |
+
+Separate runs, not in that session: import and backup with real files (P7-*, including the dummy Text Replacements export described in MANUAL_SESSION.md), two-Mac sync (P6-*), updates and packaging upgrades (P9-4…P9-7, P9-9, P3-13, P3-14), Intel (P9-1), long runs and energy (P0-8…P0-10), remaining P4/P5/P8 rows (P4-3, P4-6, P4-7, P4-11, P5-4, P5-8, P8-8…P8-11).
 
 ### 2.3 Apps to test
 
-Record each in docs/COMPATIBILITY.md (expected behaviour there is a hypothesis until this run).
+Full list for the campaign; the session's step 8 covers the installed subset. Record each in docs/COMPATIBILITY.md (expected behaviour there is a hypothesis until this run).
 
 | Category | Apps |
 |---|---|

@@ -2,7 +2,7 @@
 
 Thanks for helping. Keyloom is a small, local-first macOS text expander whose background agent can see keystrokes, so the bar for privacy, performance and honesty in docs is high.
 
-> **License:** the repository has no license yet (maintainer decision pending). Until one is chosen, please ask before contributing substantial code.
+> **License:** Keyloom is licensed under the [Apache License, Version 2.0](LICENSE) (copyright "The Keyloom Authors", see [NOTICE](NOTICE)). Contributions are accepted under the same license (inbound = outbound, as in section 5 of the license): by submitting a pull request you agree that your contribution is licensed under Apache-2.0. No contributor license agreement (CLA) is required unless the maintainer decides otherwise and announces it here.
 
 Security issues: don't open a public issue; see [SECURITY.md](SECURITY.md).
 

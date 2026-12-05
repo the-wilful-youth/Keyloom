@@ -122,6 +122,8 @@ AES-GCM: nonce (12, random) | ciphertext | tag (16)
    - **Missing or unreadable manifest.** If the own manifest is missing, unreadable, or ahead of the local database
      (wiped folder, new folder, another database), the engine exports everything again. Peers skip bundles at or below
      what they already applied. Bundles may overlap (`previous < lastSequence`), which is harmless.
+   - **Own newest bundle missing.** If the manifest names a bundle that is no longer in the device's own folder
+     (provider loss, manual cleanup), peers would wait at a `gap` forever, so the engine exports everything again.
 
 **Why pull comes before push:** after a push, `markSynced` records "this revision is shared" (S = L). If a device
 pushed first, a remote edit made concurrently would be compared against a local copy that already looks synced, and the
@@ -144,6 +146,11 @@ only carries records and counts outcomes.
 - `revision` (L on the receiving side) is bumped by every local edit.
 - `baseRevision` is the sender's synced revision S for that record when it was exported: the last version the author
   knew was shared. It travels inside the encrypted bundle JSON and is `nil` for a record that had never been synced.
+- `baseHash` is the content hash of that base version. Revision numbers are per-record counters, so two Macs can each
+  make a different "revision 3". `baseRevision == L` therefore counts as "the author saw our version" only when
+  `baseHash` matches too: the synced hash when L == S, the current local content when L != S. After a conflict is
+  resolved, the next export acknowledges both versions of the fork (`baseHash` is then a comma-separated list), so
+  devices holding either version apply the resolution. A nil `baseHash` (older senders) falls back to the revision.
 
 **What `applyRemote` does on the receiving side,** checked in order:
 
@@ -151,12 +158,17 @@ only carries records and counts outcomes.
 2. **No local copy:** returns `applied`.
 3. **L == S (unchanged since the last sync):**
    - a lower revision is `olderIgnored`;
-   - a newer remote whose author saw our version or a later one (`baseRevision >= L`) is `applied`;
+   - a newer remote whose author saw our version (`baseRevision == L` and a matching `baseHash`) or a later one
+     (`baseRevision > L`) is `applied`;
    - anything else (the same revision with different content, `baseRevision < L`, or a nil base) is a `conflict`.
 4. **L != S (changed since the last sync):**
-   - `remote.baseRevision == L` (the author saw our version) is `applied`;
+   - `remote.baseRevision == L` with a matching `baseHash` (the author saw our version) is `applied`;
    - a remote revision ≤ S is `olderIgnored`;
    - anything else, including a nil `baseRevision`, is a `conflict`.
+
+Why the hash matters (found in Phase 10, P0): A has two unpushed edits (revision 3). C makes its own revision 3, B
+builds revision 4 on C's. When B's record reached A, `baseRevision == L` alone made A apply it and A's edits were lost
+on every device (`unpushedLocalEditsAreNeverOverwrittenByACollidingRevision`).
 
 On a conflict the local copy is kept and the remote one is stored for the user. Conflicts are deduplicated, so
 re-delivery doesn't create duplicates. The engine calls `markSynced` for `applied` and `unchanged` records, never for
@@ -172,6 +184,16 @@ revision 2.
 
 **No relaying:** remote-applied records aren't re-journaled, so each device's own bundles stay in the folder as the
 only source of its edits.
+
+**Resolving:** `resolveConflict` marks the remote version as seen (synced revision raised to it, both hashes
+acknowledged), so the author of the other version applies the resolution instead of reporting a new conflict. A
+device that resolves while another device resolves the same conflict differently gets a new conflict (nothing is lost).
+A bystander that still lists a conflict resolved elsewhere keeps it until the user dismisses it.
+
+**Restore and repair:** a restored backup gets a new device id (its journal was rolled back, and reusing the old id
+would reuse sequence numbers peers already passed). Its old device folder is then treated as a peer, so with sync on,
+records changed after the backup come back from it and from the other Macs: pause sync if the goal is to roll back.
+`doctor --repair` creates a new database (new device id) the same way.
 
 ## What is and isn't protected
 
@@ -198,6 +220,15 @@ only source of its edits.
   already exists locally with different content.
 - **Journal compaction:** re-export into a new folder relies on `localChanges(after: 0)` still returning every live
   record (at least its latest journal entry), tombstones included.
+- **Same-named folders before pairing:** two libraries that each created "Work" (different ids) before pairing get a
+  folder conflict that neither "keep mine" nor "keep theirs" merges; the other Mac's snippets arrive unfiled there.
+  No snippet is lost (`sameNamedFoldersCreatedBeforePairingLoseNoSnippets`). Merging same-named folders is not
+  implemented.
+- **A bundle copied under a valid newer name** (`9.klsb` holding sequence 5) stops that peer at `sequenceMismatch`
+  until the file is removed or overwritten by the author's real bundle 9. Providers name their copies differently
+  (`5 2.klsb`), which is ignored.
+- **Joining with a valid code from another group** isn't detected locally: that Mac writes files nobody else can read
+  (reported as `authenticationFailed` on the others) and reads nothing. Mistyped codes fail the checksum.
 - **Pruning:** old key epochs are never pruned, and history isn't re-encrypted.
 - **Removing old data:** device folders and bundles are never garbage-collected. Deleting old bundles from the folder
   is safe only once every peer has applied them.

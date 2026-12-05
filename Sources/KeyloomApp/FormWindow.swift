@@ -51,7 +51,7 @@ struct FormView: View {
         HStack {
             switch session.phase {
             case .editing, .submitting:
-                if session.phase == .submitting { ProgressView().controlSize(.small) }
+                if session.phase == .submitting { ProgressView().controlSize(.small).accessibilityLabel("Inserting") }
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
                 Button("Insert", action: onSubmit).keyboardShortcut(.defaultAction).disabled(session.phase == .submitting)
@@ -69,6 +69,7 @@ private struct FieldRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             control
+                .accessibilityHint(session.isRequired(field) ? "Required" : "") // VoiceOver reads " *" as "star"
             if let help = field.help { Text(help).font(.caption).foregroundStyle(.secondary) }
             if let error = session.error(for: field.name) {
                 Label(error, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
@@ -255,6 +256,7 @@ private struct FormPanelContent: View {
         }
         .padding(20)
         .frame(width: 420)
+        .onExitCommand(perform: cancel) // Esc closes the outcome too
     }
 }
 

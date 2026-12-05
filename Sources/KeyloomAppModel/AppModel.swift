@@ -18,6 +18,8 @@ public final class AppModel {
     public var hasUnsavedChanges = false
     /// An unsaved draft kept in memory when the main window closes, restored when it reopens. Never written to disk.
     public var stashedDraft: EditorModel?
+    /// Quitting would lose edits: in the open editor, or a draft stashed when the window closed (memory only).
+    public var needsQuitConfirmation: Bool { hasUnsavedChanges || stashedDraft?.isDirty == true }
 
     /// Interactive forms requested by the agent (IPC v2).
     public let forms: FormCoordinator
@@ -41,7 +43,7 @@ public final class AppModel {
     /// login items (optional) or just stops the agent, then removes the support folder. Returns problems, if any.
     public func deleteAllLocalData(removeSyncKey: Bool, removeLoginItems: Bool, directory: URL = LocalData.supportDirectory) -> [String] {
         var problems: [String] = []
-        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(error)") }
+        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(UserMessage.text(for: error))") }
         if removeLoginItems, AgentService.isInsideAppBundle {
             do { try AgentService.uninstall() } catch { problems.append("Login items: \(error.localizedDescription)") } // launchd stops the agent
             settings.refreshOpenAtLogin()
@@ -51,7 +53,7 @@ public final class AppModel {
             agent.refreshRegistration()
         }
         if agent.isRunning { agent.stop() }
-        do { try LocalData.erase(directory: directory) } catch { problems.append(String(describing: error)) }
+        do { try LocalData.erase(directory: directory) } catch { problems.append(UserMessage.text(for: error)) }
         return problems
     }
 }

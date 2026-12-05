@@ -646,6 +646,59 @@ public final class SnippetStore {
         return found.values.sorted { $0.shortcut < $1.shortcut }
     }
 
+    /// What `salvage` leaves out: live folder names (empty ones too), variables with their flags, counters. Best effort,
+    /// table by table; a damaged table yields what was read before the damage. Without counters a repaired database
+    /// would restart invoice-style numbers at 1, so `doctor --repair` must carry them over (`adoptSalvage`).
+    public static func salvageExtras(from url: URL) -> (folders: [String], variables: [VariableEntry], counters: [String: Int]) {
+        var db: OpaquePointer?
+        guard let path = resolved(url)?.path, sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else {
+            sqlite3_close(db); return ([], [], [:])
+        }
+        defer { sqlite3_close(db) }
+        func rows(_ sql: String, _ body: (OpaquePointer) -> Void) -> Bool {
+            var st: OpaquePointer?
+            defer { sqlite3_finalize(st) }
+            guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { return false }
+            while sqlite3_step(st) == SQLITE_ROW { body(st) }
+            return true
+        }
+        var folders: [String] = [], variables: [VariableEntry] = [], counters: [String: Int] = [:]
+        _ = rows("SELECT name FROM folders NOT INDEXED WHERE deleted = 0") { folders.append(text($0, 0)) }
+        let v3 = rows("SELECT name, value, synced, sensitive FROM variables NOT INDEXED WHERE deleted = 0") {
+            variables.append(VariableEntry(name: text($0, 0), value: text($0, 1), synced: sqlite3_column_int64($0, 2) != 0,
+                                           sensitive: sqlite3_column_int64($0, 3) != 0))
+        }
+        if !v3 { _ = rows("SELECT name, value FROM variables NOT INDEXED") { variables.append(VariableEntry(name: text($0, 0), value: text($0, 1))) } }
+        _ = rows("SELECT name, value FROM counters NOT INDEXED") { counters[text($0, 0)] = Int(sqlite3_column_int64($0, 1)) }
+        return (Set(folders.filter { SnippetRules.folderNameProblem($0) == nil }).sorted(),
+                variables.filter { (try? checkVariable($0.name, $0.value)) != nil }, counters.filter { TemplateNames.isValid($0.key) })
+    }
+
+    /// Fills this (fresh) database with salvaged data: folders, snippets one by one (unreadable or clashing ones are
+    /// skipped, as before), variables with their flags, counters (only ever raised). Returns how many of each were restored.
+    @discardableResult
+    public func adoptSalvage(snippets: [Snippet], extras: (folders: [String], variables: [VariableEntry], counters: [String: Int]))
+        throws -> (snippets: Int, folders: Int, variables: Int, counters: Int) {
+        var out = (snippets: 0, folders: 0, variables: 0, counters: 0)
+        for name in extras.folders where (try? createFolder(name)) != nil { out.folders += 1 }
+        for s in snippets where (try? insert(s)) != nil { out.snippets += 1 }
+        for v in extras.variables {
+            try setVariable(v.name, to: v.value)
+            if v.synced || v.sensitive { try setVariableFlags(name: v.name, synced: v.synced, sensitive: v.sensitive) }
+            out.variables += 1
+        }
+        try transaction {
+            for (name, value) in extras.counters {
+                try run("""
+                    INSERT INTO counters (name, value, modified_at) VALUES (?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET value = max(value, excluded.value), modified_at = excluded.modified_at
+                    """, [.text(name), .int(Int64(value)), .int(Self.ms(Date()))])
+                out.counters += 1
+            }
+        }
+        return out
+    }
+
     // MARK: private helpers
 
     func validate(_ s: Snippet) throws {

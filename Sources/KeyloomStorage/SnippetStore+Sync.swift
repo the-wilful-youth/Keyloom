@@ -46,8 +46,7 @@ extension SnippetStore {
         var out: [(sequence: Int64, record: SyncRecord)] = []
         for (kind, id, seq) in rows {
             guard let k = SyncRecordKind(rawValue: kind), var record = try localRecord(k, id, syncableOnly: true) else { continue }
-            record.baseRevision = try scalarInt("SELECT synced_revision FROM sync_state WHERE kind = ? AND record_id = ?",
-                                                [.text(kind), .text(id)]).map(Int.init)
+            if let base = try syncState(k, id) { record.baseRevision = base.revision; record.baseHash = base.hash }
             out.append((seq, record))
         }
         return out
@@ -81,16 +80,21 @@ extension SnippetStore {
                     try setSyncState(remote.kind, remote.id, revision: max(local.revision, remote.revision), hash: remoteHash)
                     return .unchanged
                 }
-                let synced = try scalarInt("SELECT synced_revision FROM sync_state WHERE kind = ? AND record_id = ?",
-                                           [.text(remote.kind.rawValue), .text(remote.id)]).map(Int.init)
+                let state = try syncState(remote.kind, remote.id)
+                let synced = state?.revision
+                // `base == L` means "the author saw our version" only if the content matches as well: revision numbers
+                // collide across devices (P0 regression: unpushed local edits were overwritten by a colliding revision).
+                // Unchanged since sync: compare with what we agreed on; changed: with the current local content.
+                let expected = synced == local.revision ? state?.hash : try Self.contentHash(local)
+                let sawOurs = remote.baseHash.map { $0.split(separator: ",").contains { $0 == expected ?? "" } } ?? true
                 if synced == local.revision {
                     if remote.revision < local.revision { return .olderIgnored }
                     // Newer, but only safe if its author had seen our version (or a later one): a base below L or
                     // missing means a concurrent edit from another device, which must not silently replace ours.
-                    guard remote.revision > local.revision, let base = remote.baseRevision, base >= local.revision else {
+                    guard remote.revision > local.revision, let base = remote.baseRevision, base > local.revision || base == local.revision && sawOurs else {
                         return try recordConflict(local: local, remote: remote, hash: remoteHash)
                     }
-                } else if !(remote.baseRevision == local.revision && remote.revision > local.revision) {
+                } else if !(remote.baseRevision == local.revision && remote.revision > local.revision && sawOurs) {
                     // Local changed since sync: apply only a record built on our current version.
                     if let synced, remote.revision <= synced { return .olderIgnored }
                     return try recordConflict(local: local, remote: remote, hash: remoteHash)
@@ -145,6 +149,14 @@ extension SnippetStore {
                 } else {
                     try write(remote, revision: next, modifiedAt: Date(), deviceID: deviceID)
                 }
+            }
+            // The user has now seen the remote version: what we send next is built on it, so its author (and anyone
+            // holding it) applies our resolution instead of reporting a new conflict (no ping-pong between devices).
+            // Both sides of the fork are acknowledged: devices holding either version accept it (see `baseHash`).
+            if local != nil || resolution == .keepRemote {
+                let old = try syncState(remote.kind, remote.id)
+                try setSyncState(remote.kind, remote.id, revision: max(old?.revision ?? 0, remote.revision),
+                                 hash: [old?.hash, try Self.contentHash(remote)].compactMap { $0 }.joined(separator: ","))
             }
             try run("UPDATE sync_conflicts SET resolved = 1, local_json = NULL, remote_json = NULL WHERE id = ?", [.text(id.uuidString)])
         }
@@ -337,6 +349,12 @@ extension SnippetStore {
         try run("INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_applying', '1')", [])
         defer { try? run("DELETE FROM meta WHERE key = 'sync_applying'", []) }
         try body()
+    }
+
+    func syncState(_ kind: SyncRecordKind, _ id: String) throws -> (revision: Int, hash: String)? {
+        try query("SELECT synced_revision, synced_hash FROM sync_state WHERE kind = ? AND record_id = ?", [.text(kind.rawValue), .text(id)]) {
+            (Int(sqlite3_column_int64($0, 0)), Self.text($0, 1))
+        }.first
     }
 
     func setSyncState(_ kind: SyncRecordKind, _ id: String, revision: Int, hash: String) throws {

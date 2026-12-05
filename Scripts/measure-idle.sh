@@ -28,7 +28,7 @@ SUMMARY=$(awk -v pid="$PID" -v interval="$INTERVAL" '
   echo "# KeyloomAgent idle run ($STAMP)"
   echo
   echo "- Machine: $(sysctl -n hw.model), $(uname -m), macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-  echo "- Agent: pid $PID, CDHash $(codesign -dvvv .build/arm64-apple-macosx/release/KeyloomAgent.app 2>&1 | awk -F= '/^CDHash=/{print $2}')"
+  echo "- Agent: pid $PID, CDHash $(codesign -dvvv "${KEYLOOM_AGENT_APP:-.build/arm64-apple-macosx/release/KeyloomAgent.app}" 2>&1 | awk -F= '/^CDHash=/{print $2}')"
   echo "- Power source: $(pmset -g batt | head -1 | sed "s/.*'\(.*\)'.*/\1/")"
   echo "- Duration: ${DURATION}s, sample interval ${INTERVAL}s, no typing during the run"
   echo "- Start: $START"
@@ -37,3 +37,4 @@ SUMMARY=$(awk -v pid="$PID" -v interval="$INTERVAL" '
   echo '```'; echo "$SUMMARY"; echo '```'
 } > "$REPORT"
 cat "$REPORT"
+echo "Report: $REPORT"

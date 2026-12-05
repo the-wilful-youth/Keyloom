@@ -199,6 +199,8 @@ public final class SyncEngine {
             result.issues.append(SyncIssue(deviceID: me, error: wrap(error)))
         }
         if exported > (try store.latestLocalSequence()) { exported = 0 } // folder from another database: start over
+        // Our newest bundle vanished (provider loss, manual cleanup): peers would wait at a gap forever. Re-export.
+        if exported > 0, let mine = try? transport.bundleSequences(deviceID: me), !mine.contains(exported) { exported = 0 }
 
         var limit = limits.maxRecordsPerBundle
         while result.pushedBundles < limits.maxBundlesPushedPerRun {

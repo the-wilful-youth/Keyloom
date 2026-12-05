@@ -21,11 +21,11 @@ References: [DISTRIBUTION.md](DISTRIBUTION.md) (signing, packaging, updates, Hom
 2. **Hardened runtime everywhere**, so the permission-holding agent can't be injected (ADR-14).
 3. **Updates are manual and signed** (ADR-15). No background checks, no self-replacement. A placeholder key means "unverifiable": only the releases page is offered.
 4. **Intel support isn't claimed** until a universal build is tested on Intel hardware.
-5. **No license file is invented.** Choosing one is the maintainer's decision; `package-dist.sh` includes `LICENSE` only if it exists.
+5. **No license file is invented.** Choosing one was the maintainer's decision; Apache-2.0 has since been adopted (`LICENSE`, `NOTICE`, copyright "The Keyloom Authors"). `package-dist.sh` includes `LICENSE` only if it exists; whether `NOTICE` ships too is checked in P9-9.
 
 ## Limitations and open items
 
-- **License missing** (maintainer decision). Without one the code isn't legally open source.
+- License: Apache-2.0 adopted after this phase; inclusion of `LICENSE` and `NOTICE` in the ZIP/DMG not yet verified (P9-9).
 - **Update public key is `PLACEHOLDER`** (maintainer action).
 - Universal build: built and the x86_64 CLI ran `--help` under Rosetta; app and agent never ran as x86_64; nothing tested on Intel hardware. The SDK warns x86_64 is deprecated for the macOS 27.2 target.
 - Not notarised: users go through "Open Anyway" once per downloaded version. Ad-hoc releases need the permissions granted again after every upgrade.

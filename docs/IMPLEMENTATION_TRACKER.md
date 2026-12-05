@@ -135,3 +135,37 @@ See `docs/VALIDATION_BACKLOG.md`. New rows are added per phase.
 |---|---|---|---|
 | After Wave 2 (E task 1, before sync UI) | ✅ all targets | 215 passed (Update 7, Templates 34, Sync 28, Storage 49, Migration 20, Core 55, AppModel 22) | 160/160 |
 | Final (all waves) | ✅ debug + release | 221 passed (Update 7, Templates 34, Sync 28, Storage 49, Migration 20, Core 55, AppModel 28) | 160/160 |
+
+## Phase 10 validation — ownership (wave V1, permission-free)
+
+| Owner | Writes | Scope |
+|---|---|---|
+| Lead | Package.swift, plists, LICENSE, NOTICE, README.md, Sources/KeyloomIPC/*, Sources/KeyloomAgent/* (fixes after the manual session), tracker | license, coordination, manual session |
+| P Packaging & updates | Sources/KeyloomUpdate/*, Tests/KeyloomUpdateTests/*, Sources/KeyloomAppModel/UpdateChecker.swift, Scripts/{bundle,package,release}-*, Scripts/make-icon.swift, Packaging/*, Resources/*, docs/DISTRIBUTION.md, docs/INSTALL.md, docs/UPDATES.md | signing-script review, replay/downgrade protection, key docs, Homebrew tap, RC packaging validation |
+| D Data integrity | Sources/KeyloomStorage/*, Sources/KeyloomSync/*, Tests/KeyloomStorageTests/*, Tests/KeyloomSyncTests/*, docs/SYNC.md | simulated multi-device sync, migrations, backup/restore, corruption, counters |
+| S Security | Sources/KeyloomTemplates/*, Sources/KeyloomMigration/*, Sources/KeyloomCLI/*, their tests, Tests/KeyloomIPCTests/*, Scripts/test-cli.sh, Scripts/xpc-probe.swift, docs/SECURITY_AUDIT.md | malicious payloads, limits, 100k fuzz, log redaction, imports |
+| G Performance tooling | Benchmarks/*, Scripts/bench-*.sh, Scripts/measure-*.sh, Scripts/gen-dataset.py, Scripts/run-benchmarks.sh | bench probe for click/key target pid, template cases, sequential benchmark runner (no runs yet) |
+| B App review | Sources/KeyloomApp/*, Sources/KeyloomAppModel/* (except UpdateChecker.swift), Tests/KeyloomAppModelTests/*, docs/UI_WALKTHROUGH.md | accessibility, keyboard, unsaved changes, appearance, error texts; walkthrough checklist |
+| M Manual session & docs | docs/MANUAL_SESSION.md, Scripts/validate-*.sh, docs/VALIDATION_PLAN.md, docs/VALIDATION_BACKLOG.md, docs/COMPATIBILITY.md, docs/USER_GUIDE.md, docs/RELEASE_CHECKLIST.md, docs/PHASE9–11.md, CHANGELOG.md, CONTRIBUTING.md | consolidated session, lifecycle scripts, license mentions |
+
+Defect classes: P0 critical security/data loss · P1 release-blocking correctness/stability · P2 significant · P3 polish. Every agent reports defects with class, root cause, fix, regression test.
+
+### Wave V1 results so far
+- M: docs/MANUAL_SESSION.md (consolidated session, ⏸ CONFIRM checkpoints), Scripts/validate-lifecycle.sh, license mentions updated. Lead must fill §0.1 placeholders (RC version, CDHashes, artifact paths, bench/probe options).
+- B: P1 fixed (quit after window close silently dropped a stashed draft); P2 fixed (own writes reported as "changed elsewhere" → EditorModel.rebase; unopenable DB alert loop; raw store errors → UserMessage); P3 keyboard/accessibility fixes; 44 AppModel tests; docs/UI_WALKTHROUGH.md. Decision: ⌘⌫ removed from the menu, list-only delete (follow-up running).
+- G: probe mode (`--probe-targets`), template latency cases, flood/dbstress/memory/network/start scripts, `Scripts/run-benchmarks.sh` (sequential, YES before typing), docs/BENCHMARK_PLAN.md. Lead decisions: R2 done (content-free "form expansion inserted" log); R3 → maintainer runs `sudo leaks <pid>` once in the session instead of a get-task-allow build; KeyloomBench must be rebuilt + re-granted before the session.
+- P: UP-1 (P1) replay/freeze protection fixed (UpdatePolicy: expiresAt, publishedAt floor per channel); UP-2..UP-8 fixed; signing script hardened (17/17 selftest); LICENSE+NOTICE in bundle/ZIP/DMG; Homebrew tap in Packaging/homebrew-tap (brew style clean). Incidents: `brew style` auto-installed Homebrew dev gems into /opt/homebrew/Library/Homebrew/vendor/bundle (left in place; maintainer decides); old Packaging/homebrew/keyloom.rb.template couldn't be deleted by the agent (maintainer to delete). Open: first check has no floor; agent CFBundleShortVersionString 0.1.0 vs app 0.2.0 (lead aligns at RC bump). Lead fixed the UpdateChecker test to use an isolated defaults suite.
+- S: S10-01 (P2) FieldResolver stack overflow on 10k-deep `if=` chains → fieldConditionDepth 32; S10-02/03 (P3) shared condition budget, oversized values empty in conditions; S10-06 (P3) `var set NAME -` reads stdin; 100k template fuzz (no crash/hang, 31 s debug), ~30k import fuzz cases; macOS Text Replacements verified with real export + fixture; Scripts/xpc-probe.swift for the session; docs/SECURITY_AUDIT.md. Lead fixed S10-04 (agent stderr no longer prints template error text) and S10-09 (size guard in submitPendingForm). S10-05 residual: clipboard copied before the 1 MiB check (no public size API found).
+- D: D-1 (P0) colliding revisions could overwrite unpushed edits → `baseHash`; D-2/D-3/D-4 (P1) non-converging resolutions, lost-bundle gap, restore identity; D-5 (P2) salvage lost folders/variables/counters (lead wired into `doctor --repair`). Simulated only (same Mac). docs/DATA_INTEGRITY_REPORT.md.
+
+### RC 1.0.0 (pre-validation) — 2026-12-06
+| Check | Result |
+|---|---|
+| Release build | ✅ |
+| Unit tests | 296 passed (Update 14, Templates 40, Sync 43, Storage 58, Migration 28, IPC 14, Core 55, AppModel 44) |
+| CLI checks | 178/178 |
+| Fuzz | 100,000 templates (no crash/hang), ~30,000 import cases |
+| Artifacts | /private/tmp/claude-501/keyloom-dist/rc-1.0.0 (ZIP 4f0ea46a…, DMG 6f68ab3c…), app 1.0.0 (3) ad-hoc + runtime |
+| CDHashes | app 62d0dfd3…, agent 75baabb3…, CLI 68d5a314…, bench 9f9bbc30… |
+| Defects open (P0/P1) | none known before the session |
+| Runtime validation | pending: docs/MANUAL_SESSION.md |

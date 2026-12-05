@@ -41,8 +41,11 @@ No version has been released. Everything below is **implemented but not runtime 
 - Threat model and source security review (23 findings).
 - IME guard, buffer reset on sleep/wake and screen lock, per-app exclusions, UTF-16 size caps, owner-only file creation, sensitive variables kept out of sync, exports and backups by default.
 
+### Licensing
+- Licensed under Apache-2.0 (`LICENSE`, `NOTICE`; copyright "The Keyloom Authors").
+
 ### Phase 9: packaging
 - App icon and menu bar icon; ZIP, DMG and checksums; hardened runtime for every build; manual update check with Ed25519-signed manifests; Homebrew cask template.
 
 ### Known gaps for 1.0.0
-- License not chosen; update signing key not generated; nothing runtime validated; Intel not validated; not notarised.
+- Update signing key not generated; nothing runtime validated; Intel not validated; not notarised.
