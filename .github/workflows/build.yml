@@ -20,9 +20,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      # Manual checkout: this repository uses SHA-256 object IDs, which actions/checkout cannot fetch.
+      # Public repo, so no token is used or stored.
+      - name: Checkout
+        env:
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$REPO.git"
+          git fetch -q --depth 1 --no-tags origin "$REF"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
       - name: Toolchain
         run: swift --version
       - name: Build all targets (debug, incl. tests)

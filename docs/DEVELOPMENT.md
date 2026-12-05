@@ -13,7 +13,7 @@ Runs on every pull request and every push to `main`, on GitHub's `macos-15` runn
 2. `swift build -c release`
 3. `swift test` (unit tests: pure logic plus temporary SQLite files, about a second)
 
-CI never needs keyboard permissions, signing certificates, an Apple Developer membership or a GUI session. Benchmarks and permission-dependent tests stay manual (docs/VALIDATION_BACKLOG.md). The workflow token is read-only (`contents: read`), and checkout doesn't keep credentials.
+CI never needs keyboard permissions, signing certificates, an Apple Developer membership or a GUI session. Benchmarks and permission-dependent tests stay manual (docs/VALIDATION_BACKLOG.md). The workflow token is read-only (`contents: read`). Checkout is a plain `git fetch` with no token: the repository uses SHA-256 object IDs, which `actions/checkout` doesn't support.
 
 Why it exists: on 2026-12-05 a merge of `main` into a feature branch silently kept stale copies of 6 files. `main` then didn't compile until the files were restored (commit `8333836`). A required build check would have blocked that merge.
 
