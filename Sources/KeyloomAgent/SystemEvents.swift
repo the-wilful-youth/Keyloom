@@ -9,8 +9,8 @@ import IOKit
 import IOKit.pwr_mgt
 import KeyloomCore
 
-/// Owner pid of the frontmost normal (layer 0) on-screen window, without AppKit. Called only on template matches and
-/// before inserting their result. Window owner and layer don't need Screen Recording (window titles would).
+/// Owner pid of the frontmost normal (layer 0) on-screen window, without AppKit. Called only on matches (plain and
+/// template) and before inserting their result. Window owner and layer don't need Screen Recording (titles would).
 func frontWindowOwnerPID() -> Int32? {
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]] else { return nil }

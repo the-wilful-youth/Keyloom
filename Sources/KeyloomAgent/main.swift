@@ -77,11 +77,15 @@ private func handleKeyDown(_ event: CGEvent) {
     guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { engine.reset(); return }
     if let hit = engine.type(String(utf16CodeUnits: uniChars, count: length)) {
         if hit.isTemplate { expandTemplate(hit, keyTarget: targetPID); return }
-        // Plain text: return from the tap callback first; insertion runs on the next main-loop turn, and only if no key,
-        // click or context reset came in between and Secure Input didn't turn on (O(1), captured with `hit`, S-04).
-        let generation = typingGeneration
+        // Plain text: return from the tap callback first; insertion runs on the next main-loop turn, after the same
+        // context check as templates (typing generation, front app, pause, Secure Input, snippet unchanged; S-04).
+        var matched = currentContext(for: hit.shortcut)
+        matched.frontPID = InsertionContext.focusPID(keyTarget: targetPID, frontOwner: matched.frontPID)
         DispatchQueue.main.async {
-            guard generation == typingGeneration, !paused, !IsSecureEventInputEnabled() else { return }
+            if let reason = rejection(of: matched, shortcut: hit.shortcut) {
+                log.info("plain expansion dropped: \(reason.rawValue, privacy: .public)")
+                return
+            }
             expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing)
         }
     }

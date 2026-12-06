@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import KeyloomCore
 
@@ -111,4 +112,37 @@ private let matched = InsertionContext(typingGeneration: 7, frontPID: 100, body:
     #expect(p.pending(now: 3) == 4)
     p.finish("y")
     #expect(p.pending(now: 3) == nil)
+}
+
+// S-04: plain snippets go through the same context check as templates (KeyloomAgent `handleKeyDown`).
+
+@Test func plainExpansionChecksFrontAppBetweenMatchAndPost() {
+    func armed(keyTarget: Int64, front: Int32?) -> InsertionContext {
+        InsertionContext(typingGeneration: 3, frontPID: InsertionContext.focusPID(keyTarget: keyTarget, frontOwner: front), body: "be right back")
+    }
+    func now(_ front: Int32?, generation: UInt64 = 3) -> InsertionContext {
+        InsertionContext(typingGeneration: generation, frontPID: front, body: "be right back")
+    }
+    let known = armed(keyTarget: 100, front: 100)
+    #expect(known.rejection(now: now(100), paused: false, secureInput: false) == nil)            // unchanged
+    #expect(known.rejection(now: now(200), paused: false, secureInput: false) == .focusChanged)  // app switched
+    #expect(known.rejection(now: now(nil), paused: false, secureInput: false) == .focusChanged)  // front unreadable now
+    let unknown = armed(keyTarget: 100, front: 200)                                              // key went to a panel
+    #expect(unknown.rejection(now: now(300), paused: false, secureInput: false) == nil)          // generation only
+    #expect(unknown.rejection(now: now(300, generation: 4), paused: false, secureInput: false) == .typingContinued)
+}
+
+/// Cost of the front-owner lookup the plain path now does twice per match (same call as `frontWindowOwnerPID`).
+@Test func frontWindowOwnerLookupCost() {
+    func front() -> Int32? {
+        guard let w = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return nil }
+        return w.first { ($0[kCGWindowLayer as String] as? Int) == 0 }?[kCGWindowOwnerPID as String] as? Int32
+    }
+    _ = front()
+    let clock = ContinuousClock()
+    var samples = (0..<50).map { _ in clock.measure { _ = front() } }
+    samples.sort()
+    print("frontWindowOwnerPID: median \(samples[25]), p95 \(samples[47]), max \(samples[49])")
+    #expect(samples[47] < .milliseconds(20)) // the whole-expansion p95 budget; a lookup near it would need a rethink
 }

@@ -668,6 +668,10 @@ func agent(_ raw: ArraySlice<String>) throws {
         guard r.status == 0 else { throw Failure(.error, "launchctl failed (\(r.status)): \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))") }
         print(ok)
     }
+    // Jobs registered by an older build may be refused by launchd: re-register before relying on them.
+    // `start` also registers a fresh job here, so it is verified running before its identity is recorded.
+    // `enable` reconciles inside its verification instead, after noting whether the agent was running.
+    if ["start", "restart"].contains(action), AgentService.isInsideAppBundle { try reconcileAgentJobs(register: action == "start") }
     switch action {
     case "status":
         if AgentService.isInsideAppBundle {
@@ -681,8 +685,13 @@ func agent(_ raw: ArraySlice<String>) throws {
         if AgentService.stoppedAfterCrashLoop { print("note:       stopped itself after repeated crashes; `keyloom agent start` retries") }
     case "enable":
         try needBundle()
+        let wasRunning = AgentService.isRunning
         try AgentService.setStartAtLogin(true)
+        // Verifies the new login starter actually starts; that start is undone if the agent wasn't running.
+        let stopped = try awaitAgentService { try await AgentService.verifyLoginStart(wasRunning: wasRunning) }
         print(AgentService.startsAtLogin ? "agent starts at login" : "agent login start: \(AgentService.describe(AgentService.loginStatus))")
+        if stopped { print("the agent was started to verify login start and stopped again (it wasn't running before)") }
+        else { print(AgentService.isRunning ? "agent running" : "agent not running") }
         if AgentService.loginStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
     case "disable":
         try needBundle()
@@ -699,12 +708,44 @@ func agent(_ raw: ArraySlice<String>) throws {
     }
 }
 
+/// Blocking wrapper for AgentService.reconcile. Bounded here too: SMAppService's own unregister completion isn't.
+func reconcileAgentJobs(includeLoginStarter: Bool = true, register: Bool = false) throws {
+    try awaitAgentService { try await AgentService.reconcile(includeLoginStarter: includeLoginStarter, register: register) }
+}
+
+final class ResultBox<T>: @unchecked Sendable { var result: Result<T, Error>? }
+
+/// Runs an AgentService operation to completion, bounded.
+@discardableResult
+func awaitAgentService<T>(_ body: @escaping @Sendable () async throws -> T) throws -> T {
+    let box = ResultBox<T>()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { box.result = .success(try await body()) } catch { box.result = .failure(error) }
+        done.signal()
+    }
+    // Covers waiting for another process's reconcile (≤ 60 s lock wait) plus one launch-constraint repair cycle
+    // (~20 s, AgentService.reconcile) and the unregister waits.
+    if done.wait(timeout: .now() + 105) == .timedOut { throw Failure(.error, "background job registration timed out") }
+    switch box.result! {
+    case .success(let value): return value
+    case .failure(let error): throw Failure(.error, error.localizedDescription)
+    }
+}
+
 // MARK: main
 
 // Launched by com.keyloom.agent.login.plist at login: start the agent job and exit, nothing else.
 // The variable is only a marker anyone can set (S-11), so also require being started by launchd (parent pid 1).
 if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1" && getppid() == 1 {
-    exit(AgentService.start().status == 0 ? 0 : 1)
+    // Not the login starter itself: unregistering the job that launched us would kill this process.
+    // Start even if the update failed (an old registration may still work), but exit non-zero so launchd records it.
+    var ok = true
+    do { try reconcileAgentJobs(includeLoginStarter: false) } catch {
+        fputs("keyloom: \((error as? Failure)?.message ?? "\(error)")\n", stderr)
+        ok = false
+    }
+    exit(AgentService.start().status == 0 && ok ? 0 : 1)
 }
 
 let argv = CommandLine.arguments
