@@ -1,4 +1,6 @@
+import AppKit
 import KeyloomAppModel
+import KeyloomIPC
 import SwiftUI
 
 /// First-run guide: what Keyloom observes and stores, the two permissions (why, how to grant and revoke), and whether
@@ -10,6 +12,8 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var startAtLogin = true
     @State private var postRequestResult: String?
+    @State private var requestingAccess = false
+    @State private var checking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -30,12 +34,17 @@ struct OnboardingView: View {
                 if step < 3 {
                     Button("Continue") { advance() }.keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Done") { finish() }.keyboardShortcut(.defaultAction)
+                    Button(model.agent.postEventGranted == false ? "Finish in Limited Mode" : "Done") { finish() }
+                        .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(24)
-        .frame(width: 520, height: 400)
+        .frame(width: 520, height: 440)
+        // Returning from System Settings: show what the running agent reports now (no timers).
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.agent.recheck() }
+        }
     }
 
     private var welcome: some View {
@@ -74,24 +83,32 @@ struct OnboardingView: View {
     }
 
     private var postingStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScrollView { VStack(alignment: .leading, spacing: 12) {
             Text("Allow typing expansions").font(.title.bold())
-            Text("To replace a shortcut, KeyloomAgent types the expansion for you, which macOS treats as posting keyboard events. Without it, Keyloom recognises shortcuts but can't insert text.")
-            PermissionRow(title: "Typing expansions", detail: "System Settings → Privacy & Security (the exact section depends on your macOS version)",
-                          granted: model.agent.isRunning ? !model.agent.status.postEventDenied : nil)
+            Text("To replace a shortcut, KeyloomAgent types the expansion for you. Without this, Keyloom recognises shortcuts but can't insert text.")
+            PermissionRow(title: "Typing expansions", detail: "\(AgentMonitor.typingPermissionPane()) → KeyloomAgent",
+                          granted: model.agent.postEventGranted)
             HStack {
-                Button("Ask macOS for Access") {
+                Button(requestingAccess ? (model.agent.isRunning ? "Asking macOS…" : "Starting the Agent…") : "Ask macOS for Access") {
+                    requestingAccess = true
+                    postRequestResult = nil
                     Task {
-                        let result = await model.agent.requestPostEventAccess()
-                        postRequestResult = result == nil ? "Start the agent first, then ask again." :
-                            result == true ? "Allowed." : "Not allowed yet. Enable KeyloomAgent in System Settings, then restart the agent."
+                        postRequestResult = await model.agent.requestPostEventAccess().message
+                        requestingAccess = false
                     }
                 }
-                .disabled(!model.agent.isRunning || !model.agent.status.postEventDenied)
+                .disabled(requestingAccess || model.agent.postEventGranted == true)
                 Button("Open Privacy & Security") { SystemSettingsLink.open(SystemSettingsLink.privacy) }
+                Button(checking ? "Checking…" : "Check Again") { checking = true; Task { await model.agent.checkAgain(); checking = false } }
+                    .disabled(checking || requestingAccess)
             }
-            if let postRequestResult { Text(postRequestResult).font(.caption) }
-        }
+            if let postRequestResult { Text(postRequestResult).font(.caption).textSelection(.enabled) }
+            Text(TypingPermissionHelp.text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            if let note = AgentMonitor.limitedModeNote(postEventGranted: model.agent.postEventGranted) {
+                Text(note).font(.caption).foregroundStyle(.orange)
+            }
+        } }
+        .task { await model.agent.recheck() }
     }
 
     private var imGranted: Bool? {
@@ -111,5 +128,12 @@ struct OnboardingView: View {
     private func finish() {
         model.settings.onboardingCompleted = true
         dismiss()
+    }
+}
+
+/// The typing-permission steps for this macOS version, with this bundle's agent path for the "+" route.
+enum TypingPermissionHelp {
+    static var text: String {
+        AgentMonitor.typingPermissionHelp(agentPath: AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL).path)
     }
 }

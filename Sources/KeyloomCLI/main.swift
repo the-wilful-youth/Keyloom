@@ -7,7 +7,8 @@ import KeyloomStorage
 import KeyloomTemplates
 import notify
 
-let version = "0.2.0"
+// The bundled CLI reports its Keyloom.app's version; a bare development build has no bundle to read.
+let version = Bundle.main.object(forInfoDictionaryKey: "KeyloomVersion") as? String ?? "development build"
 
 enum ExitCode: Int32 { case ok = 0, error = 1, usage = 2, notFound = 3, invalid = 4, storage = 5 }
 

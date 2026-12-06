@@ -221,6 +221,9 @@ private struct AgentSettings: View {
 private struct PermissionSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var requestResult: String?
+    @State private var requestingAccess = false
+    @State private var checking = false
 
     var body: some View {
         let agent = model.agent
@@ -231,11 +234,22 @@ private struct PermissionSettings: View {
                 Button("Open Input Monitoring Settings") { SystemSettingsLink.open(SystemSettingsLink.inputMonitoring) }
             }
             Section {
-                PermissionRow(title: "Typing expansions", detail: "Lets the agent type the expansion for you (event posting).",
-                              granted: agent.isRunning ? !agent.status.postEventDenied : nil)
+                PermissionRow(title: "Typing expansions", detail: "Lets the agent type the expansion for you. \(AgentMonitor.typingPermissionPane()).",
+                              granted: agent.postEventGranted)
                 Button("Open Privacy & Security") { SystemSettingsLink.open(SystemSettingsLink.privacy) }
-                Button("Ask macOS for Access") { Task { _ = await agent.requestPostEventAccess() } }
-                    .disabled(!agent.canControl || !agent.status.postEventDenied)
+                Button(requestingAccess ? (agent.isRunning ? "Asking macOS…" : "Starting the Agent…") : "Ask macOS for Access") {
+                    requestingAccess = true
+                    requestResult = nil
+                    Task {
+                        requestResult = await agent.requestPostEventAccess().message
+                        requestingAccess = false
+                    }
+                }
+                .disabled(requestingAccess || agent.postEventGranted == true)
+                Button(checking ? "Checking…" : "Check Again") { checking = true; Task { await agent.checkAgain(); checking = false } }
+                    .disabled(checking || requestingAccess)
+                if let requestResult { Text(requestResult).font(.caption).textSelection(.enabled) }
+                Text(TypingPermissionHelp.text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Section {
                 Text("Both permissions belong to “KeyloomAgent”, not to this app. To revoke them, turn KeyloomAgent off in System Settings → Privacy & Security; Keyloom stops expanding immediately or at the next start.")
@@ -244,6 +258,10 @@ private struct PermissionSettings: View {
             }
         }
         .formStyle(.grouped)
+        .task { await model.agent.recheck() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.agent.recheck() }
+        }
     }
 
     private var inputMonitoringGranted: Bool? {

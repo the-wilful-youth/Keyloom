@@ -38,6 +38,9 @@ public final class AgentMonitor {
     @ObservationIgnored private var restartedForMismatch = false
     /// Bumped by every manual start, so a pending login-start verification doesn't undo a start the user asked for.
     @ObservationIgnored private var startRequests = 0
+    /// Counts status notifications; `nextStatusEvent` waiters are woken by each one (bounded waits, no polling).
+    @ObservationIgnored private var statusEvents = 0
+    @ObservationIgnored private var statusWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(observe: Bool = true) {
         if observe {
@@ -73,6 +76,45 @@ public final class AgentMonitor {
         return "Expansion active"
     }
 
+    /// Where the typing (event-posting) permission lives in System Settings. The macOS 27 pane names come from
+    /// third-party reports, not Apple documentation, so "(or Accessibility)" is always offered as a fallback.
+    public nonisolated static func typingPermissionPane(
+        _ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        let pane = v.majorVersion < 27 ? "Accessibility"
+            : v.majorVersion == 27 && v.minorVersion < 3 ? "Device Control and Data Access (or Accessibility)"
+            : "System & App Protection Override (or Accessibility)"
+        return "System Settings → Privacy & Security → \(pane)"
+    }
+
+    /// Step-by-step help for the typing permission. From 27.3 the request may add KeyloomAgent to "+ → Recently Requested"
+    /// instead of prompting (developer reports), so never promise a prompt.
+    public nonisolated static func typingPermissionHelp(
+        agentPath: String, _ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
+        let pane = typingPermissionPane(v)
+        let add = "press Command-Shift-G and enter \(agentPath)"
+        let route = v.majorVersion > 27 || (v.majorVersion == 27 && v.minorVersion >= 3)
+            ? "In \(pane), click + → Recently Requested → KeyloomAgent (or click +, \(add)), then switch it on."
+            : "In \(pane), switch KeyloomAgent on. If it isn't listed, click +, \(add), then switch it on."
+        return "Click Ask macOS for Access first (it starts the agent if needed): macOS may show a prompt, or add KeyloomAgent "
+            + "to the list. \(route) Then click Check Again, which restarts the agent so the change takes effect."
+    }
+
+    /// "Check Again" restarts a running agent that can't type: macOS applies a new grant only after a relaunch, and
+    /// repeated requests just return the previous answer (Apple DTS).
+    public nonisolated static func checkAgainRestarts(_ status: AgentStatus) -> Bool { status.running && status.postEventDenied }
+
+    /// Whether the running agent may type expansions; nil while it isn't running (unknown).
+    public var postEventGranted: Bool? { status.running ? !status.postEventDenied : nil }
+
+    /// Shown at the end of onboarding when typing isn't allowed (yet): setup isn't complete, Keyloom runs limited.
+    public nonisolated static func limitedModeNote(postEventGranted: Bool?) -> String? {
+        switch postEventGranted {
+        case true?: return nil
+        case false?: return "Limited mode: Keyloom will detect shortcuts but can't type them until you allow it. You can do that later from Settings → Permissions; the menu bar shows the status."
+        case nil: return "The expansion agent isn't running, so Keyloom can't detect or type shortcuts yet. Start it from the menu bar; Settings → Permissions shows what is still needed."
+        }
+    }
+
     // MARK: event-driven state
 
     public func readStatus() {
@@ -90,6 +132,8 @@ public final class AgentMonitor {
         if !s.running { details = nil }
         if s.running, !wasRunning { onBecameRunning?() }
         watchExit(of: s.running ? s.pid : 0)
+        statusEvents += 1
+        wakeStatusWaiters()
     }
 
     nonisolated static var pausedOnDisk: Bool {
@@ -151,9 +195,10 @@ public final class AgentMonitor {
     }
 
     public func refreshDetails() async {
-        guard canControl else { details = nil; return }
+        guard status.running else { details = nil; return } // running is enough: XPC never launches it then
         if let d = await client.status() {
             details = d
+            status = Self.applying(d, to: status)
         } else {
             await recoverFromVersionMismatch()
         }
@@ -181,9 +226,115 @@ public final class AgentMonitor {
         if let result = await client.setPaused(paused) { status.paused = result } else { await recoverFromVersionMismatch() }
     }
 
-    public func requestPostEventAccess() async -> Bool? {
-        guard canControl else { return nil }
-        return await client.requestPostEventAccess()
+    /// The agent's XPC status is live (CGPreflightPostEventAccess per call) but it republishes its notification only on
+    /// a match or restart, so a grant made in System Settings would otherwise keep showing "Not allowed".
+    nonisolated static func applying(_ d: Details, to status: AgentStatus) -> AgentStatus {
+        var s = status
+        if s.running { s.postEventDenied = !d.post }
+        return s
+    }
+
+    /// Re-reads registration, the published status and the agent's live details, e.g. when the app becomes active again
+    /// after the user changed something in System Settings.
+    public func recheck() async {
+        refreshRegistration()
+        readStatus()
+        await refreshDetails()
+    }
+
+    /// The "Check Again" button: restarts the agent if it can't type yet (bounded wait for its fresh published status),
+    /// then rechecks. Explicit click only; becoming active just rechecks.
+    public func checkAgain() async {
+        if Self.checkAgainRestarts(status) {
+            startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
+            let events = statusEvents
+            await Self.offMain { _ = AgentService.restart() }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !(statusEvents != events && isRunning), ContinuousClock.now < deadline {
+                await nextStatusEvent(until: deadline)
+            }
+        }
+        await recheck()
+    }
+
+    /// Result of the "Ask macOS for Access" button.
+    public enum PostAccessOutcome: Equatable, Sendable {
+        case granted, notGranted
+        /// The agent exited because Input Monitoring is off (exit 77).
+        case inputMonitoringNeeded
+        case needsLoginItemApproval
+        case couldNotStart(String)
+        case timedOut
+        /// The running agent didn't answer in time (a system prompt can block its reply).
+        case noReply
+
+        public var message: String {
+            switch self {
+            case .granted: return "Allowed. Keyloom can now type your expansions."
+            case .notGranted:
+                return "Not allowed yet. Turn on KeyloomAgent in \(AgentMonitor.typingPermissionPane()), then click Check Again."
+            case .inputMonitoringNeeded:
+                return "The agent can't start without Input Monitoring. Turn on KeyloomAgent in System Settings → Privacy & Security → Input Monitoring, then click Ask macOS for Access again."
+            case .needsLoginItemApproval:
+                return "macOS is waiting for you to allow Keyloom's background item. Turn on Keyloom in System Settings → General → Login Items, then click Ask macOS for Access again."
+            case .couldNotStart(let detail):
+                return "The expansion agent couldn't start (\(detail)). Click Ask macOS for Access to try again."
+            case .timedOut:
+                return "The expansion agent didn't start in time. Click Ask macOS for Access to try again."
+            case .noReply:
+                return "No answer yet. macOS may show a prompt, or add KeyloomAgent to the list in \(AgentMonitor.typingPermissionPane()). Allow it there, then click Check Again."
+            }
+        }
+    }
+
+    /// Asks the agent to request event posting (explicit user action only). Starts the agent first if it isn't running,
+    /// then re-reads the agent's live status so the row shows what macOS decided.
+    public func requestPostEventAccess() async -> PostAccessOutcome {
+        let outcome = await Self.requestPostEventAccess(isRunning: isRunning, start: { await self.startAndWait() },
+                                                        request: { await self.client.requestPostEventAccess() })
+        await recheck()
+        return outcome
+    }
+
+    /// The decision, separate from launchd/XPC so it is unit-tested: a running agent is asked directly (whatever the
+    /// job's registration state); a stopped one is started first, and never asked after a failed start.
+    static func requestPostEventAccess(isRunning: Bool, start: () async -> PostAccessOutcome?,
+                                       request: () async -> Bool?) async -> PostAccessOutcome {
+        if !isRunning, let blocker = await start() { return blocker }
+        guard let granted = await request() else { return .noReply }
+        return granted ? .granted : .notGranted
+    }
+
+    /// Starts the agent and waits, bounded and woken by status notifications, until it is verified running. nil once it
+    /// runs; otherwise why it isn't.
+    func startAndWait(timeout: Duration = .seconds(10)) async -> PostAccessOutcome? {
+        if isRunning { return nil }
+        startRequests += 1
+        let events = statusEvents
+        if let blocker = await launch() { return blocker }
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            if isRunning { return nil }
+            // Only a status published after this start counts: an older "Input Monitoring denied" may be stale.
+            if statusEvents != events, status.inputMonitoringDenied { return .inputMonitoringNeeded }
+            if ContinuousClock.now >= deadline { return .timedOut }
+            await nextStatusEvent(until: deadline)
+        }
+    }
+
+    private func nextStatusEvent(until deadline: ContinuousClock.Instant) async {
+        let timer = Task { [weak self] in
+            guard (try? await Task.sleep(until: deadline)) != nil else { return }
+            self?.wakeStatusWaiters()
+        }
+        await withCheckedContinuation { statusWaiters.append($0) }
+        timer.cancel()
+    }
+
+    private func wakeStatusWaiters() {
+        let waiters = statusWaiters
+        statusWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     /// The XPC client for interactive forms; nil unless the agent is verified running (a connection would launch it).
@@ -200,12 +351,21 @@ public final class AgentMonitor {
     /// Manual start. Installs the agent job if needed; does not turn on start at login.
     public func start() {
         startRequests += 1
-        Task {
-            let r = await Self.offMain { AgentService.start() }
-            if r.status != 0 { lastError = "Could not start the agent: \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))" }
-            refreshRegistration()
-            if installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+        Task { await launch() }
+    }
+
+    /// One launchd start; nil unless it visibly failed or the background item awaits approval.
+    @discardableResult private func launch() async -> PostAccessOutcome? {
+        let r = await Self.offMain { AgentService.start() }
+        let output = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = r.status != 0 ? (output.isEmpty ? "launchctl status \(r.status)" : output) : nil
+        if let failure { lastError = "Could not start the agent: \(failure)" }
+        refreshRegistration()
+        if installStatus == .requiresApproval {
+            AgentService.openLoginItemsSettings()
+            return .needsLoginItemApproval
         }
+        return failure.map { .couldNotStart($0) }
     }
 
     public func stop() { Task { await Self.offMain { _ = AgentService.stop() } } }
@@ -260,12 +420,16 @@ final class AgentClient {
         await call { proxy, done in proxy.setPaused(paused) { done($0) } }
     }
 
+    /// The agent calls CGRequestPostEventAccess on its main thread; a system prompt can hold the reply, so wait longer.
+    static let postEventRequestTimeout: TimeInterval = 60
+
     func requestPostEventAccess() async -> Bool? {
-        await call { proxy, done in proxy.requestPostEventAccess { done($0) } }
+        await call(timeout: Self.postEventRequestTimeout) { proxy, done in proxy.requestPostEventAccess { done($0) } }
     }
 
-    private func call<T>(_ body: @escaping (AgentXPC, @escaping (T) -> Void) -> Void) async -> T? {
-        await connect(AgentIPC.interface(), timeout: AgentIPC.requestTimeout) { (proxy: AgentXPC, done) in body(proxy, done) }
+    private func call<T>(timeout: TimeInterval = AgentIPC.requestTimeout,
+                         _ body: @escaping (AgentXPC, @escaping (T) -> Void) -> Void) async -> T? {
+        await connect(AgentIPC.interface(), timeout: timeout) { (proxy: AgentXPC, done) in body(proxy, done) }
     }
 
     /// v2 calls; nil from an agent that doesn't speak v2 (its exported interface lacks the method, so the call errors).
