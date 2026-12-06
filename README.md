@@ -1,66 +1,56 @@
+<div align="center">
+
+<img src="Resources/AppIcon.png" width="96" height="96" alt="Keyloom icon" />
+
 # Keyloom
 
-Keyloom is a native, local-first text expander for macOS. Type `;sig` to insert your signature, or use a template to fill in a date, generate a reference number, or prompt for details.
+**A fast, native, local-first text expander for macOS.**  
+Type `;sig` to insert your signature, or build dynamic templates with dates, counters, calculations, and interactive forms.
 
-**Public beta (1.0.0-beta.1, unreleased).** Validated on one Mac only: macOS 27.3 (build 26C5056a) on an Apple M1. There the beta candidate expanded 1,000 of 1,000 shortcuts in TextEdit with a p95 latency of 8.8 ms, and the background agent, forms, clipboard and cursor templates, app exclusions and upgrades passed runtime checks with a development-signed build. Validation with the release-signed build is still pending (the release keys await the maintainer's [key ceremony](docs/KEY_CEREMONY.md)). Everything else is expected but untested. Read the [release notes](docs/RELEASE_NOTES_1.0.0-beta.1.md) before installing.
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple)
+![Swift 5.10+](https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square&logo=swift&logoColor=white)
+![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f?style=flat-square)
+![License Apache-2.0](https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square)
+![Status Beta](https://img.shields.io/badge/status-1.0.0--beta.1%20(unreleased)-orange?style=flat-square)
 
-## Install a release
+[Install](#-install-a-release) · [Build from Source](#-build-from-source) · [Features](#-features) · [Architecture](#-architecture) · [Docs](#-documentation)
 
-Download the ZIP or DMG from GitHub Releases and follow the [installation guide](docs/INSTALL.md). Keyloom is **not notarised** and is signed with a self-signed release certificate that your Mac doesn't trust automatically, so you approve the first launch yourself with **Open Anyway**. Ad-hoc-signed builds are unsupported.
+</div>
 
-| System | Status |
+---
+
+> [!NOTE]
+> **Public beta (`1.0.0-beta.1`, unreleased).** Runtime-validated on one machine (`macOS 27.3` build `26C5056a`, Apple M1 `MacBookAir10,1`) with a development-signed build: `1,000 / 1,000` expansions in TextEdit (`p95 8.8 ms`, `7.4 MB` footprint at 1k snippets), `0.000%` idle CPU / `0` wakeups over `60 s` (`4.9 MB` launchd-managed), and `368/368` unit + `210/210` CLI checks passing. Release-signed validation awaits the maintainer's [key ceremony](docs/KEY_CEREMONY.md). Read the [release notes](docs/RELEASE_NOTES_1.0.0-beta.1.md) before installing.
+
+## Why Keyloom?
+
+- **Tiny & Quiet:** A listen-only `CGEventTap` + `O(distinct lengths)` hash matcher keeps idle CPU at `0.000%` with zero idle wakeups and sub-10 ms expansion latency.
+- **Privacy by Architecture:** Keystrokes stay in a bounded RAM buffer (`≤ 66` chars) inside `KeyloomAgent`, which has **no networking code** and never links `KeyloomSync` or `AppKit`.
+- **Powerful Templates & Forms:** Insert formatted dates/times with offsets and time zones, atomic counters, clipboard text, cursor placement, `Decimal` math, conditionals, `each` loops, and interactive form prompts.
+- **Zero Dependencies:** Pure SwiftPM, Apple system frameworks (`CoreGraphics`, `SwiftUI`, `ServiceManagement`, `CryptoKit`), and system `libsqlite3`.
+
+---
+
+## ✨ Features
+
+| Feature | What it does |
 |---|---|
-| macOS 27.3 (26C5056a), Apple M1 (MacBookAir10,1) | validated |
-| macOS 14.0 or later, other Apple Silicon Macs | expected, untested (14.0 is the minimum) |
-| Intel Macs | untested |
+| **Text Snippets** | Expand shortcuts immediately or after a delimiter. Organize with folders, search the library, pause expansion, or exclude specific apps. |
+| **Dynamic Templates** | Insert dates/times (offsets & zones), variables, persistent counters, clipboard content, random values, UUIDs, nested snippets, and `{cursor}` placement. |
+| **Interactive Forms** | Prompt for text, multiline, numbers, selects, radios, checkboxes, multi-selects, dates, or times at expansion time with `if=` / `requiredif=` logic and `Decimal` calculations. |
+| **Encrypted Folder Sync** | Optional end-to-end encrypted sync (AES-GCM + HKDF) via any shared folder (iCloud Drive, Syncthing, Dropbox) while the app is open. No server, no account. |
+| **Import & Backup** | Import Keyloom JSON, CSV/TSV, Espanso YAML, or macOS Text Replacements. Export selectively or create/restore full backups. |
+| **Command Line (`keyloom`)** | Scriptable CLI for managing snippets, folders, variables, counters, exclusions, templates, backups, sync, and agent lifecycle. |
 
-### Known limitations
+### Quick Example
 
-- Upgrades rely on undocumented macOS behaviour to re-register the background agent (tested on macOS 27.3 only; [background items](docs/BACKGROUND_ITEMS.md)).
-- The 30-minute idle stability test is outstanding; idle CPU was measured over 60 s.
-- **Check for Updates** runs only when you click it; beta builds are offered betas and the final release, stable builds only stable releases ([updates](docs/UPDATES.md)). Until the update key exists it only opens the releases page.
-- Only TextEdit has been tested; other apps are untested ([compatibility](docs/COMPATIBILITY.md)). Chat apps and terminals act on line breaks in expansions.
-- Not exercised yet: form cancellation with Escape, typed form values, the full UI walkthrough, logout/login, the uninstall flow. Full list: [validation backlog](docs/VALIDATION_BACKLOG.md).
-
-Found a bug? [Open an issue](https://github.com/the-wilful-youth/Keyloom/issues). Security problems: see [SECURITY.md](SECURITY.md), never a public issue.
-
-## Build from source
-
-You’ll need macOS 14 or later and Xcode or the Command Line Tools with Swift 5.10 or later.
-
-From the repository root, create a free local signing identity once, then build a local app bundle:
-
-```sh
-Scripts/dev-signing-cert.sh
-Scripts/package-app.sh --out "$HOME/Desktop/keyloom-build"
-```
-
-The identity stays in your login keychain and is trusted only on your Mac. With it, a rebuilt app can replace the installed one and Keyloom re-registers its background agent on the next launch. Without it, builds are ad-hoc signed: every rebuild needs new permissions and the background agent can't be repaired after an update ([signing](docs/SIGNING.md)).
-
-1. Move the resulting `Keyloom.app` to `/Applications` and open it.
-2. Follow the welcome guide to grant **Input Monitoring** and **Post keyboard events** to **KeyloomAgent**.
-3. Create a snippet with the shortcut `;sig` and the content `Best regards, Alex`. Save it, then type `;sig` in a TextEdit document.
-
-See the [installation guide](docs/INSTALL.md) for upgrades, rollback, and uninstalling, [troubleshooting](docs/TROUBLESHOOTING.md) if the background agent doesn't start after an update, and the [permissions guide](docs/PERMISSIONS.md) for setup and troubleshooting.
-
-## What you can do
-
-| Feature | How it works |
-| --- | --- |
-| Text snippets | Expand shortcuts immediately or after a delimiter. Organize snippets in folders, search the library, pause expansion, or exclude individual apps. |
-| Templates | Insert dates, variables, counters, or clipboard text. Reuse other snippets and control where the cursor lands. |
-| Forms | Prompt for values at expansion time and use the answers in conditional text, lists, or calculations. |
-| Import and backup | Import Keyloom JSON, CSV/TSV, Espanso, or macOS Text Replacements. Export snippets or back up and restore the library. |
-| Optional sync | Exchange encrypted changes through a shared folder while Keyloom is open. Review concurrent edits as conflicts. |
-| Command line | Manage snippets, preview templates, and work with backups or sync from the bundled `keyloom` CLI. |
-
-Choose **Dynamic template** in the snippet editor and enter this example:
+Choose **Dynamic template** in the snippet editor:
 
 ```text
 Reference INV-{date:yyyy}-{counter:invoice|4}
 ```
 
-After installing the app in `/Applications`, you can also create and list snippets in Terminal:
+Or manage snippets from Terminal after installing `Keyloom.app` in `/Applications`:
 
 ```sh
 KEYLOOM=/Applications/Keyloom.app/Contents/MacOS/keyloom
@@ -69,28 +59,127 @@ KEYLOOM=/Applications/Keyloom.app/Contents/MacOS/keyloom
 "$KEYLOOM" --help
 ```
 
-[User guide](docs/USER_GUIDE.md) · [Template language](docs/TEMPLATE_LANGUAGE.md) · [Form examples](docs/WORKFLOWS.md) · [Migration](docs/MIGRATION.md) · [Sync](docs/SYNC.md)
+---
 
-## Privacy and compatibility
+## 📦 Install a Release
 
-Snippets are stored in a local SQLite database at `~/Library/Application Support/Keyloom/keyloom.sqlite3`. The file is accessible only to the owning account and is unencrypted by Keyloom. Optional sync encrypts the files it exchanges. Local expansion works offline and requires no account.
+Download the ZIP or DMG from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases) and follow the [installation guide](docs/INSTALL.md).
 
-A separate background agent matches shortcuts and types expansions. The agent keeps a bounded buffer in memory and has no networking code. The app handles optional folder sync and user-initiated update checks. See the [privacy policy](docs/PRIVACY.md) and [architecture](ARCHITECTURE.md).
+> [!IMPORTANT]
+> Keyloom is **not notarised** and is signed with a self-signed release certificate that macOS does not trust automatically. Approve the first launch via **System Settings → Privacy & Security → Open Anyway**. Ad-hoc-signed builds are unsupported.
 
-Expansions insert plain text using synthetic keystrokes. Apps such as chat clients and terminals may treat line breaks as submission or execution. Consult the [compatibility matrix](docs/COMPATIBILITY.md) for app-specific test status and the [troubleshooting guide](docs/TROUBLESHOOTING.md) for common issues.
+| System | Status |
+|---|---|
+| `macOS 27.3 (26C5056a)`, Apple M1 (`MacBookAir10,1`) | **Validated** (dev-signed build) |
+| `macOS 14.0+`, other Apple Silicon Macs | Expected, untested (`14.0` minimum) |
+| Intel Macs | Untested |
 
-## Development
+---
 
-Keyloom uses SwiftPM, Apple system frameworks, and system SQLite. It has no third-party package dependencies.
+## 🛠 Build from Source
+
+Requires **macOS 14+** and Xcode or Command Line Tools with **Swift 5.10+**.
+
+Create a free local signing identity once (kept in your login keychain) and build `Keyloom.app`:
+
+```sh
+Scripts/dev-signing-cert.sh
+Scripts/package-app.sh --out "$HOME/Desktop/keyloom-build"
+```
+
+1. Move `Keyloom.app` to `/Applications` and open it.
+2. Follow onboarding to grant **Input Monitoring** and **Post keyboard events** to **KeyloomAgent**.
+3. Create a snippet with shortcut `;sig` and content `Best regards, Alex`, save it, and type `;sig` in TextEdit.
+
+Without a stable local certificate, builds are ad-hoc signed: every rebuild resets TCC permissions and prevents background agent repair after updates ([signing guide](docs/SIGNING.md)).
+
+---
+
+## 🏗 Architecture
+
+```text
+┌────────────────────── user GUI session ───────────────────────┐
+│                                                               │
+│  KeyloomAgent (LaunchAgent, always on)       Keyloom.app       │
+│  ├─ CGEventTap (listen-only)                 (menu bar / UI)  │
+│  ├─ TypingBuffer (≤ 66 chars, RAM only)      ├─ SwiftUI 3-col │
+│  ├─ ShortcutIndex (immutable snapshot)       ├─ form window   │
+│  ├─ Template eval (cached ASTs)              ├─ onboarding    │
+│  ├─ Inserter (CGEvent keys)                  ├─ SQLite writer │
+│  ├─ SQLite (reads; counters only write)      ├─ folder sync   │
+│  └─ XPC listener (code-sign checked) ◄──XPC──┤ update check   │
+│        no network, no AppKit                 └─ examples      │
+│                                                               │
+│  keyloom CLI ──XPC/notify──► agent (status/pause/reload)      │
+│                          └─ SQLite writer for CLI & import    │
+└───────────────────────────────────────────────────────────────┘
+        ~/Library/Application Support/Keyloom/keyloom.sqlite3
+```
+
+<details>
+<summary><strong>13 SwiftPM Targets (zero third-party dependencies)</strong></summary>
+
+| Target | Responsibility |
+|---|---|
+| `KeyloomCore` | Pure Foundation logic: `ShortcutIndex`, `TypingBuffer`, `KeystrokeEngine`, `InsertionContext`, `AppExclusions`, `PendingForm`, `Snippet` rules, `InstanceLock` |
+| `KeyloomTemplates` | Lexer, parser, validator, evaluator, interactive `TemplateField`s, `Decimal` math, `each` loops, bundled workflow examples |
+| `KeyloomStorage` | System `libsqlite3` wrapper, schema v3 migrations, folders, variables, counters, exclusions, backup/restore, sync journal & conflicts |
+| `KeyloomSync` | Encrypted folder sync (`SyncEngine`, `FolderTransport`, AES-GCM, HKDF key epochs, `SyncKeyStore`) — never linked by the agent |
+| `KeyloomMigration` | Importers for Keyloom JSON, CSV/TSV, Espanso YAML subset, and macOS Text Replacements |
+| `KeyloomUpdate` | Ed25519-signed update manifest verification and SemVer channel comparison |
+| `KeyloomService` | `SMAppService` and `launchctl` lifecycle management |
+| `KeyloomIPC` | Code-sign-checked `NSXPCConnection` protocols (`AgentXPC`, `InteractiveXPC`) |
+| `KeyloomAppModel` | Unit-tested non-UI app state (library, editor, form sessions, sync coordinator, update checker) |
+| `KeyloomApp` | SwiftUI views, menu bar, onboarding, settings, and form window |
+| `KeyloomAgent` | Background LaunchAgent (no AppKit, SwiftUI, ServiceManagement, or networking) |
+| `keyloom` | Bundled CLI tool (`Sources/KeyloomCLI`) |
+| `KeyloomBench` | Black-box benchmark harness (`Benchmarks/KeyloomBench`, not shipped) |
+
+</details>
+
+---
+
+## 🔒 Privacy, Security & Compatibility
+
+- **Local-First Storage:** Snippets live in `~/Library/Application Support/Keyloom/keyloom.sqlite3` with owner-only (`0600`) permissions, unencrypted by Keyloom. Optional folder sync encrypts exchanged bundles end-to-end.
+- **Context Safety:** Respects macOS Secure Input, pauses during IME composition, resets buffers on sleep/wake, screen lock, focus change, and app switches, and honors per-app exclusions.
+- **Plain-Text Insertion:** Expansions use synthetic `CGEvent` keystrokes. Chat clients and terminals may treat `\n` as send/execute — see the [compatibility matrix](docs/COMPATIBILITY.md) and [troubleshooting guide](docs/TROUBLESHOOTING.md).
+
+### Known Limitations (`1.0.0-beta.1`)
+
+- Background agent upgrades rely on undocumented macOS `launchd` reconciliation behavior (tested on `macOS 27.3` only; [background items](docs/BACKGROUND_ITEMS.md)).
+- The 30-minute idle stability test is outstanding on the beta candidate (idle CPU was measured over `60 s`).
+- **Check for Updates** is manual-only and opens GitHub Releases until the release update key is generated ([updates](docs/UPDATES.md)).
+- Only TextEdit has been runtime-tested; other apps, Escape form cancellation, typed form values, logout/login, and uninstall flows remain in the [validation backlog](docs/VALIDATION_BACKLOG.md).
+
+---
+
+## 🧪 Development
 
 ```sh
 swift build
-Scripts/test.sh
-Scripts/test-cli.sh
+Scripts/test.sh       # Swift Testing unit suites
+Scripts/test-cli.sh   # CLI integration checks
 ```
 
-See [Contributing](CONTRIBUTING.md) for repository rules, the [development guide](docs/DEVELOPMENT.md) for the build workflow, and the [benchmark report](docs/BENCHMARKS.md) for historical measurements and their test conditions.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-## License
+---
 
-[Apache License 2.0](LICENSE) · [Attribution](NOTICE)
+## 📚 Documentation
+
+| Guides & Reference | Operations, Security & Release |
+|---|---|
+| [User Guide](docs/USER_GUIDE.md) | [Architecture](ARCHITECTURE.md) |
+| [Template Language](docs/TEMPLATE_LANGUAGE.md) | [Privacy Policy](docs/PRIVACY.md) · [Security](SECURITY.md) |
+| [Form Workflows](docs/WORKFLOWS.md) | [Threat Model](docs/THREAT_MODEL.md) · [Security Audit](docs/SECURITY_AUDIT.md) |
+| [Migration & Import](docs/MIGRATION.md) | [Signing](docs/SIGNING.md) · [Release Signing](docs/RELEASE_SIGNING.md) |
+| [Encrypted Folder Sync](docs/SYNC.md) | [Benchmarks](docs/BENCHMARKS.md) · [Validation Backlog](docs/VALIDATION_BACKLOG.md) |
+| [Permissions](docs/PERMISSIONS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) | [Changelog](CHANGELOG.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) |
+
+---
+
+## 📄 License
+
+[Apache License 2.0](LICENSE) · [Attribution](NOTICE)  
+Found a bug? [Open an issue](https://github.com/the-wilful-youth/Keyloom/issues). For security issues, see [SECURITY.md](SECURITY.md).
