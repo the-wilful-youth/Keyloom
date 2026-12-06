@@ -13,3 +13,15 @@ Benchmarks/datasets/
 keyloom-update-private*
 update-private-key*
 *private-key*.b64
+
+# Signing material never belongs in the repo (docs/SIGNING.md)
+*.p12
+*.pem
+*.cer
+*.key
+*.keychain-db
+*.keychain
+# Encrypted key containers (docs/KEY_CEREMONY.md): keep them off the repo even if created next to it
+*.dmg
+*.sparsebundle
+*.sparseimage
