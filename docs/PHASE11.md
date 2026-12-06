@@ -22,12 +22,12 @@ Gate list: [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Planned contents: [CHAN
 | **Text Blaze sample export** | maintainer (user) | Adapter blocked; refuse-with-message ships unless a sample arrives |
 | **macOS Text Replacements real export** | maintainer (user) | Format assumed; one real export confirms it (P7-5) |
 | **Open security findings** | owners per SECURITY_REVIEW.md | S-01 fixed in scripts, needs the re-grant and injection test; S-04 partial; S-12 open; most others fixed in code, not runtime validated (docs/PHASE8.md) |
-| **Security contact** | maintainer | SECURITY.md still has a placeholder email |
+| **Security contact** | done | GitHub private vulnerability reporting is enabled; SECURITY.md links to it (no email) |
 | **Distribution decision** | maintainer | Ad-hoc / self-signed vs Developer ID + notarisation; Homebrew tap or not |
 
 ## What a 1.0.0 release would contain
 
-Summarised in CHANGELOG.md "Unreleased". Nothing there is a promise until the release checklist passes.
+Summarised in CHANGELOG.md "1.0.0 (unreleased)". Nothing there is a promise until the release checklist passes.
 
 ## Not in 1.0 (known, documented)
 

@@ -74,3 +74,21 @@ Tests: `Tests/KeyloomSyncTests/DataIntegrityTests.swift` (sync), `Tests/KeyloomS
   The tests simulate crashes with throwing fakes at each step boundary.
 - The Keychain-backed key store (P6-1).
 - CLI `doctor --repair` end to end with the new salvage extras (blocked on the CLI change above).
+
+## RC re-verification (2026-12-07)
+
+Agent D, code reading plus `swift test` (330/330) and `Scripts/test-cli.sh` (210/210) in a separate scratch path. Throwaway databases only.
+
+| Item | Status | Evidence |
+|---|---|---|
+| I-1 (P1) counter reuse via form Copy fallback | fixed: counters commit in `FormCompletion.settle` before the focus wait. `.contextLost` carries only committed text, and a failed commit exposes nothing (`Forms.swift` `submitPendingForm`) | `contextLostFormTextIsCommittedSoTheNextExpansionGetsANewNumber`, `commitFailureExposesNothingAndRollsBack`, `focusNeverReturningStillExposesOnlyCommittedText`, `noWriteLockIsHeldDuringTheFocusWait` (I-2) |
+| Non-interactive templates | commit before typing, roll back on the first rejected check (no gap) | `nonInteractiveDropBeforeCommitRollsBackWithoutGap`, `concurrentReservationWhileLockedIsBusyNotDuplicate` |
+| Read-only commands migrated the DB (sprint P3) | fixed: `OpenMode.readOnly` (SQLITE_OPEN_READONLY, snapshot migrated in memory, `query_only`). `scratchCopy` is used for dry runs | `readOnlyOpenLeavesAnOldDatabaseUntouched(1,2)`, `readOnlyNeverCreatesAMissingDatabase`, `readOnlyRefusesANewerSchemaWithoutChangingIt`, CLI "read-only on v1: …" ×19 (hash + mtime + dir listing) |
+| Migration safety | the write path keeps `before-v3-*` (0600, never deleted) | `migrationOnWriteKeepsTheOriginal(1,2)`, CLI "migration kept the v1 original (0600)" |
+| Backup/restore, doctor --repair | live file kept as a `before-restore-*` hard link, atomic rename, refuses with a pending journal. Repair keeps the damaged file | `backupAndRestoreRoundTripEveryRecordKind`, `restoredDatabaseGetsAFreshSyncIdentity` (D-4), CLI "damaged file kept aside", "usable after repair" |
+| Sync D-1…D-4 | fixed, tests pass | as in the table above |
+| I-6 comma-joined `synced_hash` | fixed in code (`SnippetStore+Sync.swift:88-90` splits both lists). **No dedicated regression test found** | suggest: keepRemote on a remote tombstone, then a remote edit on that tombstone must apply, not conflict |
+| User preferences across reconcile | `requiresApproval` returns before any change. With no record and no job, login start stays off. The paused file isn't touched by reconcile | `loginItemTurnedOffByUserIsNotReenabled`, `loginStarterDisabledByPreferenceStaysOff`, `enabledLoginStarterIsPreservedAcrossUpdate` |
+| Preference edge (P3) | `setStartAtLogin(false)` unregisters, then deletes the record with `try?` (`AgentService.swift:81-83`). If the delete fails, the leftover record makes the first reconcile after the next app update re-register the login starter, turning the preference back on | delete the record first, or make the removal `try` |
+
+> 2026-12-07: I-6 regression test exists: Tests/KeyloomStorageTests/StorageV3Tests.swift `keepRemoteOfADeletedRecordThenAnEditOnItAppliesWithoutAConflict` (fails if the hash split is reverted).

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Phase 0 (§§1–10) is validated and tagged `phase0-validated`. Phase 1 results are in §11 (real agent: §11.4; Phase 0 vs Phase 1: §11.5).
+Phase 0 (§§1–10) is validated and tagged `phase0-validated`. Phase 1 results are in §11 (real agent: §11.4; Phase 0 vs Phase 1: §11.5). Phase 10 automated measurements are in §12, the RC 1.0.0 direct-execution run in §13, the launchd-managed, certificate-signed idle run in §14, the beta candidate's targeted run in §15. No benchmark has been run on a release-signed build yet.
 
 ## Phase 0
 
@@ -350,3 +350,66 @@ Within run-to-run noise of Phase 1: the template flag in the index didn't measur
 The agent links ApplicationServices, IOKit, Security and libsqlite3 (no AppKit, SwiftUI, ServiceManagement, CryptoKit
 or networking symbols). Its larger binary (templates, forms, IPC v2, input-source and power observers) has an
 **unmeasured** effect on resident memory; the < 10 MiB at 1k snippets budget must be re-measured (backlog RC-1).
+
+## 13. RC 1.0.0 (4): direct-execution run (2026-12-06 23:40–23:43)
+
+Measured, one run. The agent (`KeyloomAgent`, CDHash `c21faa32…`, ad-hoc + hardened runtime) was started directly
+(`open`), not by launchd, against a 1k test database. MacBookAir10,1 (M1), macOS 27.3 (26C5056a), on battery.
+Raw files: `Benchmarks/results/dataset-1000-20261206-234056.md`, `stress-20261206-234100.{md,log,cpu.raw}`,
+`idle-20261206-234257.{md,raw}`. The leaks result (0) is from the session record (docs/IMPLEMENTATION_TRACKER.md);
+no raw file is committed for it.
+
+| Metric | Budget | RC 1.0.0 (4) | Status |
+|---|---|---|---|
+| Expanded | 100 % | 1,000 / 1,000; edge cases 17/17; templates 0 failures; counter 20/20 strictly increasing | ✅ |
+| Plain expansion latency | p95 < 20 ms | p50 4.22, **p95 7.64**, p99 10.32, max 11.74 ms | ✅ |
+| Template latency (n = 20 each) | – | p95 11.1 (`/kdate`), 15.4 (`/kcnt`), 10.6 (`/kmlu`) ms | recorded |
+| Footprint, 1k dataset (960 enabled, 103 templates) | < 10 MiB | 5.5 MB after start; 6.8 MB after 5 reloads; **7.0 MB** after 1,000 expansions | ✅ |
+| Idle CPU / wakeups | < 0.1 % / 0 | 0.000 % / 0, **60 s only** (2 × 30 s) | ✅ for 60 s; 30 min not run |
+| Leaks | 0 | 0 (reported, see above) | ✅ |
+| Cold start / index load | – | 73.7 ms after exec; index of 960 snippets 7.6 ms | recorded |
+| `reload --wait` | – | 7.9–9.1 ms (5 runs) | recorded |
+
+Compared with Phase 1 (§11.4.1, 1k dataset from the same generator, which now adds templates): p95 5.76 → 7.64 ms and footprint after 1,000
+expansions 6,177 KB → 7,025 KB. Different days, power sources and a larger agent (templates, forms, IPC v2); don't
+read it as a regression or a trend.
+
+Not measured on the RC: a 30-minute idle run, multi-hour or multi-day stability (no long-term claim is made), form
+latency, launchd-started expansion latency (idle under launchd: §14), energy in watts, apps other than TextEdit (backlog RC-1).
+
+
+## 14. Launchd-managed agent, certificate-signed (2026-12-07)
+
+Measured, one run (2026-12-07 01:25, AC power). Raw files: `Benchmarks/results/idle-20261207-012510.{md,raw}`
+(footprint 4,896 KB at start and end, CPU time unchanged). The leaks result is from the session record
+(docs/IMPLEMENTATION_TRACKER.md, 2026-12-07 01:00–01:27); no raw file is committed for it. The agent was build b9, signed with the local development certificate (`Keyloom Local
+Development`, hardened runtime) and started by launchd (`com.keyloom.agent`), against a session test database (not the 1k dataset; its size was not recorded for this run).
+MacBookAir10,1 (M1), macOS 27.3 (26C5056a). The agent sources were unchanged since the §13 build, so the §13
+expansion latency numbers still describe this agent; they were not re-measured under launchd.
+
+| Metric | Budget | Launchd agent b9 | Status |
+|---|---|---|---|
+| Idle CPU / wakeups | < 0.1 % / 0 | 0.000 % / 0, **60 s only** | ✅ for 60 s; 30 min **outstanding** |
+| Footprint (session test database) | < 10 MiB at 1k snippets | 4.9 MB | recorded (not the 1k dataset; see §13 for 1k) |
+| Leaks | 0 | 1 root leak: `OS_xpc_rich_error`, 368 bytes, inside Apple's libxpc; one-time, unchanged after ~2 min | P3, not Keyloom code; investigate only if it grows |
+
+The **30-minute idle run is outstanding** (backlog RC-1), so idle CPU, wakeups and leak growth are claimed for
+the measured 60 s / ~2 min only.
+
+## 15. Beta candidate after S-04 (2026-12-07 01:59–02:02)
+
+Measured, one run, because S-04 added a front-app check to the plain expansion path. Agent CDHash `d0c08eb2…`
+(development certificate), pid 51561, started directly (not by launchd), 1k dataset (956 enabled snippets).
+MacBookAir10,1 (M1), macOS 27.3 (26C5056a), AC power. Raw files: `Benchmarks/results/dataset-1000-20261207-015943.md`,
+`stress-20261207-015947.{md,log,cpu.raw}`, `idle-20261207-020146.{md,raw}`. Latency percentiles and the leaks result
+(0) are from the session record (docs/IMPLEMENTATION_TRACKER.md, 2026-12-07 01:30).
+
+| Metric | Budget | Beta candidate | Status |
+|---|---|---|---|
+| Expanded | 100 % | 1,000 / 1,000; edge cases 17/17; counters strictly increasing | ✅ |
+| Plain expansion latency | p95 < 20 ms | p50 6.13, **p95 8.76**, p99 11.07, max 14.33 ms (§13 RC: p95 7.64) | ✅ |
+| Footprint, 1k dataset | < 10 MiB | 5.7 MB after start; 6.8 MB after reloads; **7.4 MB** after 1,000 expansions | ✅ |
+| CPU during the run | – | 1.65 % mean, 5.8 % max (1 s samples) | recorded |
+| Idle CPU / wakeups | < 0.1 % / 0 | 0.000 % / 0, **60 s only** | ✅ for 60 s; 30 min outstanding |
+
++1.1 ms p95 against §13 is one run each on different builds; don't read it as a trend.

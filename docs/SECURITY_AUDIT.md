@@ -96,3 +96,56 @@ Outside `KeyloomAgent` and `KeyloomCLI`, no module logs or prints (no `Logger`, 
 3. **L-2**: `log stream --level debug --predicate 'subsystem == "com.keyloom.agent"'`, expand a template that fails on a field/clipboard value; the message must show `<private>`.
 4. **C-5**: copy ~5 MB of text, expand `{clipboard:fallback}`: expect `fallback`; agent footprint back to baseline afterwards.
 5. **M-6**: if a Finder export ever comes out as a binary plist, import it with `--dry-run` and compare.
+
+## RC re-verification (2026-12-07)
+
+Agent D, branch `fix/launchd-lifecycle-signing` (uncommitted tree). Code reading plus the existing suites, run in a separate scratch path: `swift test` **330/330 passed** (Update 14, Templates 40, Sync 43, Storage 65, Migration 28, IPC 14, Core 65, AppModel 61). `Scripts/test-cli.sh` **210/210 passed**. Nothing was launched, and launchd, TCC, the Keychain and the real database were not touched. Runtime LC-1 checks belong to another agent and aren't repeated here.
+
+| # | Sev | Finding | Fix (suggested, not applied) |
+|---|---|---|---|
+| RC-S1 | P2 | `Scripts/dev-signing-cert.sh:47` imports the key with `-T /usr/bin/codesign`, so any same-user process can run `codesign -s "Keyloom Local Development" --identifier com.keyloom.agent` with no prompt. The TCC DR is only `identifier + certificate leaf`, so the result inherits the agent's Input Monitoring and PostEvent grants (a silent keylogger). It also passes the agent's peer check as `com.keyloom.app` (`AgentXPC.swift:56-62`) and BTM's stored DR. Without the key, a same-user attacker can't get those grants. docs/SIGNING.md §2 calls this "acceptable" without naming the TCC consequence, and §6 sets no key-protection rules for a release key. A leaked release key would do the same on every user's Mac. | Dev: keep the identity in a separate keychain with a password and auto-lock, unlocked only by `bundle-app.sh` (or import without `-T` and click "Allow", never "Always Allow"). Docs: state the TCC impact; the release key stays off any daily-use keychain, offline backup |
+| RC-S2 | P2 | `AgentService.spawnRejected` (`AgentService.swift:177-197`) returns `false` ("accepted") when `kickstart` never succeeds or `runs` never increases within 3 s. Reconcile then writes the record (`:151-152`) without verifying anything. The next `reconcile` and `agent start` see `upToDate`, so an LC-1-killed job is never repaired for that build | Return three states (rejected/accepted/unverified). Unverified: throw or leave the record stale. Add a parser test for `launchctl print` samples |
+| RC-S3 | P3 | `keyloom agent enable` (`KeyloomCLI/main.swift:673`) runs the verifying reconcile, which kickstarts the agent and leaves it running. The app stops it (`AgentMonitor.swift:140`), but the CLI does not | After a `.reregistered` from `enable`, stop the agent unless it was running before |
+| RC-S4 | P3 | `AgentService.launchctl` (`:276-287`) has no timeout. The CLI is bounded at 45 s, but an app reconcile task could hang forever (off main, no UI freeze) | Add a terminate-after deadline |
+| RC-S5 | P3 | `UpdateChecker.check` (`:77-79`) checks the 1 MiB / 4 KiB caps after `URLSession.data` has buffered the whole body | Check `expectedContentLength`, or stream with a cap |
+| RC-S6 | P3 | `.gitignore` covers update keys but not `*.p12`, `*.pem` or `*.cer` | Add them |
+
+**No finding:** XPC requirements (team, leaf+identifier and ad-hoc branches; app side pins the agent DR; requirement applied before the delegate). launchctl invocation (fixed `/bin/launchctl`, argv array, constant label, numeric uid: no injection). Record files: a same-user writer can only force a re-registration or a skipped repair, nothing they couldn't do with launchctl already. Atomic writes replace symlinks rather than following them. Installed-copy guard. Hardened runtime on all three bundles, verified in `bundle-app.sh`, with no entitlements. A corrupt build is rejected without writing a record (`persistentLaunchConstraintKillThrowsAndKeepsRecordStale`). Ed25519 manifest, expiry and replay floor tests pass. No private key, PEM or p12 anywhere in the tree, untracked files included. `release-sign-manifest.swift` refuses git work trees, uses O_EXCL with 0600, and never prints the key. Network: only `UpdateChecker` (`URLSession`), on the explicit "Check for Updates…" action, and none without a public key. No network code in the agent, CLI, sync or storage.
+
+> Count update 2026-12-07 01:27: after the D1/D2/RC-S2 fixes the suite is **332/332** (AppModel 63).
+
+> 2026-12-07 (beta hardening): RC-S3 and RC-S4 fixed in code with unit tests (AgentLifecycleTests: hungToolIsKilledAndReportedAsTimedOut, timedOutLaunchctlIsNeverAcceptedAsAStart, enablingLoginStartRestoresTheAgentsPriorState; cross-process reconcile lock: concurrentReconcilesReregisterExactlyOnce), not yet re-validated live.
+
+> 2026-12-07: RC-S1 **release side resolved by design** (docs/RELEASE_SIGNING.md: separate locked keychain, non-extractable key, codesign-only ACL, lock on exit; verified with disposable keychains). Development side remains open by choice (login-keychain dev key; same-user processes can sign as com.keyloom.agent on the developer Mac). Not a defence against a compromised account.
+> 2026-12-07: RC-S5 **fixed** (UpdateDownloadTests). Open P3s from the final audit: `AgentService.run` reads pipe data after a 1 s reader timeout (rare race/thread leak if a child keeps the pipe open); `AgentMonitor.setStartAtLogin` calls launchctl synchronously on the main actor (≤ 5 s UI stall if launchctl hangs).
+
+## Beta re-audit (2026-12-07, agent 5)
+
+Read-only review of the changes since the RC re-verification: `UpdateChecker` channels, `AgentService.run`,
+`AgentMonitor.offMain`, `AppModel.deleteAllLocalData`, `Scripts/release-signing-setup.sh`, `Scripts/release-sign.sh`,
+`.gitignore`. Suites in a separate scratch path: `swift test` **368/368 passed**, `Scripts/test-cli.sh` **210/210
+passed**, `sh -n Scripts/*.sh` clean. Nothing was launched; launchd, TCC, the Keychain and the real database were not
+touched. Release-signed runtime validation is **pending** and not covered here.
+
+The two open P3s from the previous note are **closed in code**: `run` collects output with a readability handler into
+an `NSLock`-guarded buffer and snapshots it only after exit + EOF (bounded 1 s), with a 5 s kill deadline
+(`runReturnsLargeOutputWithoutPipeDeadlock`, `runTimesOutWhenAGrandchildKeepsThePipeOpen`); `start/stop/restart` and
+the `setStartAtLogin` registration run on one serial queue off the main actor, in issue order.
+
+| # | Sev | Finding | Fix (suggested, not applied) |
+|---|---|---|---|
+| B5-1 | P3 | `AppModel.swift:56`: `AgentService.stop()` is `launchctl kill SIGTERM`, which returns once the signal is sent, not when the agent has exited. The erase can run while the agent is still shutting down. Its SIGTERM handler writes no files (`main.swift:549-560`), so the practical risk is low; also, a stale `agent.isRunning` skips the stop | After the stop, wait (bounded, e.g. the plist's 5 s `ExitTimeOut`) until `launchctl print` no longer reports `state = running` before erasing |
+| B5-2 | P3 | `AgentMonitor.swift:146` and `:234`: `reconcile()` / `verifyLoginStart` run on the cooperative pool, not on `serviceQueue`, so they block pool threads on launchctl semaphores and can interleave with a queued user Stop/Start. Off the main actor today (tools 5.10); adopting `NonisolatedNonsendingByDefault` later would move them onto the main actor | Run them through the same serial queue (or an actor), or document the ordering exception |
+| B5-3 | P3 / info | `UpdateChecker.swift:173-174` checks the asset host only on the API-supplied URL; `URLSession` follows redirects (`:230`) without re-checking. The manifest is signature-checked and the artifact URL comes from the signed manifest, so impact is limited to fetching from an unexpected host. GitHub currently redirects downloads to `release-assets.githubusercontent.com`, which is not in `assetHosts`: enforcing the allowlist on redirects would need that host | Accept and document, or add a `URLSessionTaskDelegate` redirect check with the current GitHub hosts |
+
+**No finding:** channel selection (drafts skipped; stable builds skip both pre-release flags and SemVer-prerelease
+tags; highest tag across all pages, bounded at 5 × 30; stop on a short page); every page and the manifest pass through
+the 1 MiB streaming cap, the signature through 4 KiB; the version-vs-tag check runs after signature verification and
+before the replay floor is written; no fallback to an older release. `run`: lock-protected buffer, handler cleared on
+every path, timeout kills with SIGKILL. `offMain`: one serial queue, enqueued synchronously from main-actor tasks, so
+order follows issue order; UI state is touched only after the hop back. Signing scripts: EXIT trap plus HUP/INT/TERM
+mapped to exits; keychain locked right after import and on exit; an incomplete keychain or backup is removed; secrets
+only at tool prompts; `release-sign.sh` sets its lock trap before unlocking. `.gitignore` covers `*.p12`, `*.pem`,
+`*.cer`, `*.key`, keychains, `*.dmg` and sparse images; `Packaging/update-public-key.txt` and
+`Packaging/release-signing-sha1.txt` are not ignored (`git check-ignore`), and no key material is tracked.
+

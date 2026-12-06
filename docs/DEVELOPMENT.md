@@ -1,5 +1,21 @@
 # Development workflow
 
+## Build and test
+
+Requires macOS 14+ and Xcode or the Command Line Tools with Swift 5.10+. No third-party dependencies, no paid Apple membership.
+
+```sh
+swift build                    # every target (debug)
+swift build -c release
+Scripts/test.sh                # unit tests (Swift Testing; also works with Command Line Tools only)
+Scripts/test-cli.sh            # CLI end to end against a throwaway database (never the real one)
+Scripts/dev-signing-cert.sh    # once: local self-signed signing identity (below)
+Scripts/bundle-app.sh          # assembles Keyloom.app from .build (signs with Scripts/sign-id.sh's identity)
+Scripts/package-app.sh --out DIR   # isolated release build of Keyloom.app into DIR
+```
+
+Bundling re-signs the app, and an ad-hoc signature change invalidates permission grants; rebuild bundles only when needed.
+
 ## Branches and commits
 
 - Branch from `main` with a conventional prefix: `feat/…`, `fix/…`, `chore/…`, `docs/…`, `test/…`, `refactor/…`.
@@ -16,6 +32,13 @@ Runs on every pull request and every push to `main`, on GitHub's `macos-15` runn
 CI never needs keyboard permissions, signing certificates, an Apple Developer membership or a GUI session. Benchmarks and permission-dependent tests stay manual (docs/VALIDATION_BACKLOG.md). The workflow token is read-only (`contents: read`). Checkout is a plain `git fetch` with no token: the repository uses SHA-256 object IDs, which `actions/checkout` doesn't support.
 
 Why it exists: on 2026-12-05 a merge of `main` into a feature branch silently kept stale copies of 6 files. `main` then didn't compile until the files were restored (commit `8333836`). A required build check would have blocked that merge.
+
+## Local signing and bundles
+
+- Run `Scripts/dev-signing-cert.sh` once: `Scripts/sign-id.sh` then signs every bundle with the free self-signed `Keyloom Local Development` identity instead of ad-hoc, so the designated requirement survives rebuilds ([SIGNING.md](SIGNING.md)). It's for this Mac only; releases follow [DISTRIBUTION.md](DISTRIBUTION.md).
+- Keep one installed copy that holds the permissions. `bundle-app.sh` and the `package-*.sh` scripts unregister their own build and scratch copies from LaunchServices after verification; opening a copy (`open -n …`) registers it again.
+- Replacing an installed, certificate-signed app with a rebuild: the next app launch or `keyloom agent start` re-registers and verifies the background agent (about 15–25 s once; ARCHITECTURE.md ADR-9c). Ad-hoc rebuilds can't be repaired that way: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) "Background agent won't start".
+- The local identity is never used for releases: `package-dist.sh` refuses it ([DISTRIBUTION.md](DISTRIBUTION.md)).
 
 ## Recommended branch protection for `main`
 

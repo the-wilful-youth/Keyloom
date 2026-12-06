@@ -2,6 +2,8 @@
 
 Date: 2026-12-06. Scope: whether the nested LoginItems agent + `SMAppService` design gives reliable TCC attribution, and what the alternatives would change. Read-only review: nothing was built, launched, registered or granted. Root-cause diagnostics belong to Agent A. This document only says which checks would decide between the options.
 
+**Outcome (added 2026-12-07).** §§1–4 are the review as written on 2026-12-06. The architecture was kept. The TCC failure was environmental: TCC used the code requirement of another LaunchServices registration of `com.keyloom.agent` (stale ad-hoc copies); with one registration and a re-add, the agent's preflight was true (docs/PERMISSION_INVESTIGATION.md, docs/IMPLEMENTATION_TRACKER.md). TCC attribution of the **launchd-started** agent and grant persistence across an update are still pending RC validation. §5 describes the shipped update reconcile.
+
 Notation: **[doc]** means documented Apple API or behaviour that this reviewer is confident about. ***verify*** means an expectation or community knowledge (DTS forum posts, observed behaviour) that has not been confirmed on this Mac or in Apple's documentation.
 
 ## 1. The symptom and the evidence
@@ -62,3 +64,16 @@ Recommended order:
 - docs/PERMISSIONS.md "Signing identity and Keyloom.app": mark "launched by launchd … is its own responsible process" as *verify* until the tccd check above confirms it.
 - docs/PERMISSIONS.md "Identity": note that `package-app.sh` re-signs the agent (new CDHash), unlike `bundle-app.sh`. An ad-hoc packaged build always needs a fresh grant for the copy in `/Applications`.
 - docs/VALIDATION_BACKLOG.md: add an item "TCC attribution of the launchd-started agent (tccd responsible identity) matches the `open`-started agent" next to P2-7 and P8-7.
+
+## 5. Re-registration after an app update (implemented)
+
+launchd/BTM pins a registered job to the code it was registered with (an LWCR that lists the executable's CDHash, because there is no Team ID). A replaced Keyloom.app then sees its agent killed at spawn (`AMFI: Launch Constraint Violation c[5]p[1]m[1]e[0]`). `AgentService.reconcile` runs on app launch (`AgentMonitor.reconcileRegistration`), before `keyloom agent start|restart|enable`, and for the agent job only from the login starter:
+
+- Only from an installed copy: `/Applications` or `~/Applications`, not App Translocation. A DMG, Downloads or build-folder copy never moves the registration.
+- Each job's identity is its executable's CDHash (`KeyloomAgent.app` for `com.keyloom.agent`, `Contents/MacOS/keyloom` for `com.keyloom.agent.login`) plus its plist's SHA-256. The record `~/Library/Application Support/Keyloom/registered-<plist>` is written **only after a verified start**.
+- Same identity: nothing happens. Different identity, or no/unreadable record while the job is enabled (or `agent start` of a never-registered job): unregister, wait at most 10 s for the status to leave `enabled`, register, then kickstart and watch the spawn for 3 s.
+- If the system killed the spawn: wait 11 s (launchd's throttle), kickstart once more (launchd's repair spawn makes BTM replace its stale record), wait 1 s, re-register, verify again. Plain re-registration alone is not enough: BTM re-enables its stored record (docs/SIGNING.md §7). At most one repair cycle, about 15–25 s.
+- A failure throws, leaves the old record, and is shown by the app (`lastError`) or the CLI (whose wait is bounded at 45 s); the next run retries. Verification starts the new agent; the app keeps it running only if it was running before or login start is on.
+- The login starter is reconciled only while the user has it on, and is re-registered but **not** spawn-verified. `requiresApproval` (turned off in Login Items) is reported, never re-enabled.
+
+Evidence: 5/5 consecutive upgrades of a test identity and two upgrades of Keyloom on the maintainer's Mac (self-signed, macOS 27.3), plus `AgentLifecycleTests` with a fake service. Limits: the repair path is undocumented launchd/BTM behaviour; ad-hoc builds are not recovered; a real logout/login after an update and other macOS versions are untested.

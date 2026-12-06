@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom is pre-release and not yet validated on real hardware, so some answers below describe expected behaviour. Permission details: [PERMISSIONS.md](PERMISSIONS.md). If something here turns out wrong, please report it.
+Keyloom 1.0.0-beta.1 is a public beta, validated on one Mac (macOS 27.3, Apple M1; [release notes](RELEASE_NOTES_1.0.0-beta.1.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [PERMISSIONS.md](PERMISSIONS.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
@@ -21,7 +21,7 @@ And the menu bar icon: is expansion running, paused or stopped?
 | Paused | Menu bar → Resume Expansion. Pause persists across restarts |
 | No Input Monitoring | System Settings → Privacy & Security → Input Monitoring → turn on **KeyloomAgent**. Without it the agent exits and isn't restarted automatically; start it again after granting |
 | Granted the wrong app | Grants belong to **KeyloomAgent**, not Keyloom, Terminal or your editor |
-| Permission lost after an upgrade or rebuild | Releases and ad-hoc builds get a new signature each time. Remove the old KeyloomAgent entry with "−", add the new one, then restart the agent |
+| Permission lost after an upgrade or rebuild | Ad-hoc builds get a new identity every time (unsupported). With one stable certificate, grants held across three upgrades on the tested Mac (development certificate; not yet checked with the release certificate). Remove the old KeyloomAgent entry with "−", add the new one, then restart the agent. Shown on but still not working: see *Permissions are on but not working* |
 | App is excluded | Settings → Expansion (or `keyloom exclude list`) |
 | Password field / Secure Input | By design. Some terminals keep Secure Keyboard Entry on; turn it off in the terminal's menu if you want expansion there |
 | Input method selected (Japanese, Chinese, Korean…) | By design: matching pauses while an IME is active. Switch to a keyboard layout |
@@ -41,6 +41,36 @@ open -n -W --stderr /tmp/k.err /Applications/Keyloom.app/Contents/Library/LoginI
 
 Trust the `preflight` values; "tap created=true" alone doesn't mean keystrokes arrive.
 
+## Permissions are on but not working
+
+System Settings shows KeyloomAgent ON, yet nothing expands or `--diagnose` reports `preflight=false`. Usual cause: several copies of `KeyloomAgent.app` are known to macOS (old builds, a build folder, a second download), and the permission was recorded for another copy than the one that runs ([PERMISSION_INVESTIGATION.md](PERMISSION_INVESTIGATION.md)).
+
+1. List the copies macOS knows:
+   ```sh
+   LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+   $LSR -dump | grep -E '^path:.*Keyloom(Agent)?\.app'
+   ```
+2. Delete every copy except the one in Applications, or unregister it: `$LSR -u /path/to/old/Keyloom.app` (and its `…/Contents/Library/LoginItems/KeyloomAgent.app`). Never unregister the copy in Applications.
+3. In System Settings → Privacy & Security → Input Monitoring and Accessibility (or *System & App Protection Override*): remove the KeyloomAgent row with "−", add `/Applications/Keyloom.app/Contents/Library/LoginItems/KeyloomAgent.app` with "+", turn it on, then restart the agent.
+
+## Background agent won't start (after an update)
+
+Symptom: after replacing `Keyloom.app`, expansion doesn't start, `keyloom agent status` shows the job but no process, or Console shows `Launch Constraint Violation` for KeyloomAgent. Cause: macOS still holds the launch constraint of the previous build ([BACKGROUND_ITEMS.md](BACKGROUND_ITEMS.md)). Keyloom repairs this itself when the installed app opens or `keyloom agent start` runs: it re-registers the agent, checks that it starts, and if macOS kills it, waits for launchd's repair and registers once more. That takes about 15–25 s, once, after an update.
+
+1. Open Keyloom from `/Applications` (or `~/Applications`) and wait about 30 seconds. Or run `/Applications/Keyloom.app/Contents/MacOS/keyloom agent start` (waits up to 45 s).
+2. If it says "macOS refused to start the updated background agent", wait a minute and run `keyloom agent start` again.
+3. Make sure you opened the installed copy. A copy run from the DMG, from Downloads (App Translocation) or from a build folder never changes the registration. Keep one copy.
+4. Check the signature: `codesign -dvv /Applications/Keyloom.app 2>&1 | grep -E 'Signature=adhoc|Authority'`. **Ad-hoc builds can't be repaired** this way (macOS pins them to the exact build). Remove Keyloom's background item record with the Keyloom-only procedure in [BACKGROUND_ITEMS.md](BACKGROUND_ITEMS.md) §3.2 (uninstall the agent, trash every Keyloom copy, empty the Trash, reopen Login Items), then install and open the current build. A fresh registration works; an ad-hoc build hits this again at its next update, so prefer a certificate-signed build (from source: [INSTALL.md](INSTALL.md) "Build from source"). That procedure relies on undocumented macOS behaviour and is untested on Keyloom's own records.
+5. Still failing: please report it with your macOS version, the output of `keyloom agent status`, and `/usr/bin/log show --last 15m --predicate 'eventMessage CONTAINS "Launch Constraint"'`.
+
+Not needed and not recommended: turning Keyloom off and on in **Allow in the Background** (observed not to replace the record), `sfltool resetbtm` (resets background items for **every** app; Apple documents it for testing only), and never SIP or AMFI changes.
+
+The repair relies on undocumented launchd behaviour, tested on macOS 27.3 with a self-signed build ([SIGNING.md](SIGNING.md) §7). A future macOS may change it.
+
+## Keyloom is switched off in Login Items
+
+Symptom: Settings → Startup & Agent says "Approve Keyloom in System Settings → General → Login Items", or `keyloom agent status` shows "waiting for approval in System Settings → General → Login Items". You (or a cleanup tool) turned Keyloom off under System Settings → General → **Login Items & Extensions** → *Allow in the Background*. Turn it back on, then start the agent from the menu bar or with `keyloom agent start`. This path is unit-tested; it hasn't been exercised by switching the setting off on a real Mac yet.
+
 ## A template didn't expand
 
 When a template can't be evaluated, nothing is typed and the shortcut stays. Common reasons: a `{var:…}` without a value or default, `{clipboard}` with no text and no fallback, a referenced snippet that was deleted, an output over the limits, or the database busy for a counter. Also: if you keep typing or click while a slow template evaluates, Keyloom drops the expansion rather than risk typing into the wrong place.
@@ -49,7 +79,7 @@ Check the template: `keyloom template check REF`. The editor's preview shows err
 
 ## A form says "Copy to Clipboard" instead of inserting
 
-Keyloom couldn't confirm it was back in the same app and place after the form closed (you switched apps, typed there, or focus didn't return within about 1.5 seconds). Copy the text and paste it yourself. If this happens **every** time, please report your macOS version: it may be the open validation question P5-1 (docs/VALIDATION_BACKLOG.md).
+Keyloom couldn't confirm it was back in the same app and place after the form closed (you switched apps, typed there, or focus didn't return within about 1.5 seconds). Copy the text and paste it yourself. If this happens **every** time, please report your macOS version and the app (forms were validated in TextEdit only; [VALIDATION_BACKLOG.md](VALIDATION_BACKLOG.md)).
 
 ## Counter skipped a number
 
@@ -57,7 +87,7 @@ Expected occasionally: a number is saved before the text is typed, so an expansi
 
 ## Text lands wrong in some apps
 
-Some apps (terminals, Electron apps, web editors) handle synthetic keystrokes, multiline text or ← cursor moves differently. See [COMPATIBILITY.md](COMPATIBILITY.md); per-app results will be filled in during validation. Workarounds: avoid `{cursor}` in that app, use a single-line snippet, or exclude the app.
+Some apps (terminals, Electron apps, web editors) handle synthetic keystrokes, multiline text or ← cursor moves differently. See [COMPATIBILITY.md](COMPATIBILITY.md); apps other than TextEdit are untested, so reports are welcome. Workarounds: avoid `{cursor}` in that app, use a single-line snippet, or exclude the app.
 
 ## Import refused
 
@@ -80,18 +110,31 @@ The agent keeps its last good snippets in memory. Run `keyloom doctor --repair`:
 - **Command line:** `keyloom sync status` shows the folder, last sync and issues; `keyloom sync now` runs once without the app.
 - **"Unknown key":** another Mac rotated the key (a device was removed). Enter the new recovery code.
 - **Conflicts:** resolve them in the app (keep mine, keep theirs, keep both). Nothing is overwritten silently.
-- **Keychain prompt** after updating Keyloom: macOS asks because the app's signature changed; allow it for Keyloom.
+- **Keychain prompt** after updating Keyloom: macOS asks when the app's signing identity changed (always with ad-hoc builds); allow it for Keyloom.
 
 ## Update check says updates can't be verified
 
-This build has no update signing key yet. Use **Open Releases Page** and follow [INSTALL.md](INSTALL.md) "Upgrade".
+This build has no update signing key yet (pending the maintainer's key ceremony). Use **Open Releases Page** and follow [INSTALL.md](INSTALL.md) "Upgrade".
+
+## Other update check messages
+
+Check for Updates runs only when you click it ([UPDATES.md](UPDATES.md) "Channels and release discovery").
+
+- **"GitHub's limit for update checks was reached"**: the unauthenticated GitHub API allows about 60 requests per hour per network address. Try again later.
+- **"…incomplete (manifest or signature missing)"** or **"doesn't match release …"**: the newest release is published wrongly. Keyloom refuses it rather than offering an older one. Download manually from the releases page and report it.
+- **"points outside GitHub"** or **"isn't signed by Keyloom's key"**: nothing was downloaded. Report it.
+- **Up to date, but a newer beta exists**: stable builds ignore pre-releases. Opt in with `defaults write com.keyloom.app updateIncludePrereleases -bool true`.
 
 ## macOS says Keyloom can't be opened
 
 Keyloom isn't notarised. Use System Settings → Privacy & Security → **Open Anyway**, once per downloaded version. Never disable Gatekeeper. See [INSTALL.md](INSTALL.md).
 
+## Reporting a problem
+
+Open an issue at <https://github.com/the-wilful-youth/Keyloom/issues> with `keyloom version`, your macOS version and build, Mac model, the app you typed into, and the output of `keyloom agent status`. Don't paste real snippet content or secrets. Security problems go through private vulnerability reporting instead ([SECURITY.md](../SECURITY.md)).
+
 ## Don't
 
-- `tccutil reset`, edit `TCC.db` or disable SIP: none of these are needed.
+- `tccutil reset`, edit `TCC.db`, `sfltool resetbtm`, or disable SIP/AMFI: none of these are needed.
 - Grant Input Monitoring to Terminal to run the agent from there.
 - Put the Keyloom support folder inside a cloud-synced folder: the database isn't encrypted. Use Keyloom's own sync instead.

@@ -4,21 +4,18 @@ Keyloom is a local-first macOS text expander. Its background agent holds the **I
 
 ## Supported versions
 
-Keyloom is **pre-1.0**. Only the latest release, and the `main` branch, get security fixes. Older pre-releases don't get backports: please update.
+Keyloom is in public beta. Only the latest beta (or, later, the latest release) and the `main` branch get security fixes. There are no backports: please update.
 
 | Version | Supported |
 |---|---|
-| latest 0.x release / `main` | ✅ |
-| older 0.x releases | ❌ |
-
-When 1.0 ships, this table will list which minor versions get fixes.
+| latest release or beta (currently 1.0.0-beta.1) / `main` | ✅ |
+| older betas, 1.0.0 release candidates, 0.x builds | ❌ |
 
 ## Reporting a vulnerability
 
 **Please don't open a public issue for security problems.**
 
-- **GitHub private vulnerability reporting**, if it is enabled for this repository: go to the repository's **Security** tab → **Report a vulnerability**.
-- Or email **`<SECURITY CONTACT: maintainer to fill in>`**. If you want to encrypt the report, ask for a key in your first message.
+Use **GitHub private vulnerability reporting**: open the repository's **Security** tab → **Report a vulnerability**, or go directly to <https://github.com/the-wilful-youth/Keyloom/security/advisories/new>. The report is visible only to you and the maintainers. There is no security email address.
 
 Please include:
 - the Keyloom version or commit, the macOS version and the Mac model (Apple Silicon or Intel);
@@ -62,8 +59,22 @@ Out of scope (see `docs/THREAT_MODEL.md` §6 for the reasoning):
 - Vulnerabilities in macOS itself. Please report those to Apple.
 - Social engineering of the maintainer, and physical access to an unlocked Mac.
 
+## Signing, updates and network use
+
+These facts describe the code in this repository; check them against the release notes of the build you run.
+
+- **Code signing.** Public releases are signed with one persistent, self-signed Keyloom release certificate (docs/RELEASE_SIGNING.md). They are **not notarised**, and macOS requires explicit approval of the first launch ("Open Anyway"). Other Macs don't trust the certificate automatically, so the signature identifies builds made with the same key, not a verified developer. Ad-hoc-signed builds are unsupported. The release certificate and the update key are pending the maintainer's key ceremony (docs/KEY_CEREMONY.md). Every build has the hardened runtime and no entitlements. The local development identity (`Scripts/dev-signing-cert.sh`) has its key only in the developer's login keychain, never in the repository, and `package-dist.sh` refuses to package an app signed with it.
+- **Downloads.** Each release lists SHA-256 checksums (`SHA256SUMS.txt`); see docs/INSTALL.md.
+- **Updates.** Keyloom never updates itself and never checks in the background. Only when you click **Check for Updates** does the app list releases through the GitHub Releases API (`api.github.com`, unauthenticated; drafts ignored; beta builds see pre-releases, stable builds don't; nothing equal or older is offered), fetch the newest eligible release's `manifest.json` and its detached Ed25519 signature over HTTPS from GitHub, verify the signature with the public key bundled in the app before decoding, require the signed version to equal the release tag, apply expiry, replay and channel rules, and, if you confirm, download the ZIP, check its size and SHA-256, and show it in Finder. You replace the app yourself. While the bundled key is a placeholder, the app treats updates as unverifiable and only opens the releases page. Key handling and the manifest format: docs/UPDATES.md.
+- **Network.** The update check above is the only network code (`URLSession` in `UpdateChecker`, app only; hosts `api.github.com`, `github.com` and GitHub's download redirects). The background agent has no network code. Sync exchanges encrypted files through a folder you choose; Keyloom itself opens no network connection for it. No accounts, analytics or telemetry.
+
 ## Security documentation
 
 - `docs/THREAT_MODEL.md`: assets, trust boundaries, threats and residual risks.
 - `docs/SECURITY_REVIEW.md`: source-level review findings and their status.
 - `docs/PERMISSIONS.md`: what each macOS permission is used for.
+- `docs/SECURITY_AUDIT.md`: Phase 10 security testing (payloads, limits, fuzzing).
+- `docs/SIGNING.md`: development signing and why one stable identity is needed.
+- `docs/RELEASE_SIGNING.md`: the release certificate and how releases are signed.
+- `docs/KEY_CEREMONY.md`: creating and backing up the release and update keys.
+- `docs/UPDATES.md`: the update signature scheme and key handling.
