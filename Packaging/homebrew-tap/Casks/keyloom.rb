@@ -33,8 +33,8 @@ cask "keyloom" do
       System Settings -> Privacy & Security -> "Open Anyway".
     Do not disable Gatekeeper globally.
 
-    Grant Input Monitoring and keyboard-event permission to "KeyloomAgent" when asked. Builds are ad-hoc
-    signed, so after every upgrade (including `brew upgrade`) these permissions must be granted again;
-    remove the stale "KeyloomAgent" entry first if one is listed.
+    Grant Input Monitoring and keyboard-event permission to "KeyloomAgent" when asked. After an upgrade
+    (including `brew upgrade`), open Keyloom once so it re-registers its background agent (15-25 s).
+    If the permissions stop working, remove the stale "KeyloomAgent" entry and grant them again.
   EOS
 end

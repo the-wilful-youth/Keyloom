@@ -6,9 +6,10 @@
 #     --out DIR      where Keyloom.app is copied (default /private/tmp/claude-501/keyloom-dist)
 #     --scratch DIR  SwiftPM scratch path (default /private/tmp/claude-501/keyloom-build-package); no spaces
 #     --universal    arm64 + x86_64. Fails loudly if the toolchain can't build x86_64; never silently falls back.
-#   SIGN_ID        signing identity (see Scripts/sign-id.sh): ad-hoc by default, or Apple Development / Developer ID.
+#   SIGN_ID        signing identity (see Scripts/sign-id.sh): Apple Development, else "Keyloom Local Development", else ad-hoc.
+#                  Public releases: Scripts/release-sign.sh (release identity in its own keychain, KEYLOOM_KEYCHAIN).
 #
-# Never installs, launches, or registers anything.
+# Never installs, launches, or registers anything; the output is unregistered from LaunchServices after verification.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=/private/tmp/claude-501/keyloom-dist
@@ -20,7 +21,7 @@ while [ $# -gt 0 ]; do
     --out) OUT=$2; shift 2 ;;
     --scratch) SCRATCH=$2; shift 2 ;;
     --universal) UNIVERSAL=1; ARCHS="arm64 x86_64"; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -51,6 +52,10 @@ APP="$OUT/Keyloom.app"
 
 # Verify: signature (strict, deep, nested agent included), plists, and that every Mach-O has the expected arches.
 codesign --verify --strict --deep --verbose=1 "$APP" >&2
+# A stale KeyloomVersion (e.g. "-beta.1" left in a final build) would make the app offer its own version to itself.
+SHORT=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
+SEMVER=$(plutil -extract KeyloomVersion raw "$APP/Contents/Info.plist" 2>/dev/null || echo "$SHORT")
+[ "${SEMVER%%-*}" = "$SHORT" ] || { echo "error: KeyloomVersion $SEMVER does not match CFBundleShortVersionString $SHORT" >&2; exit 1; }
 plutil -lint -s "$APP/Contents/Info.plist" "$APP"/Contents/Library/LaunchAgents/*.plist "$APP/Contents/Library/LoginItems/KeyloomAgent.app/Contents/Info.plist"
 for bin in "$APP/Contents/MacOS/KeyloomApp" "$APP/Contents/MacOS/keyloom" "$APP/Contents/Library/LoginItems/KeyloomAgent.app/Contents/MacOS/KeyloomAgent"; do
   have=$(lipo -archs "$bin")
@@ -62,5 +67,10 @@ done
 [ -f "$APP/Contents/Resources/AppIcon.icns" ] || echo "warning: no AppIcon.icns in the bundle (run: swift Scripts/make-icon.swift)" >&2
 [ "$(plutil -extract CFBundleIconFile raw "$APP/Contents/Info.plist" 2>/dev/null)" = AppIcon ] ||
   echo "warning: Info.plist has no CFBundleIconFile=AppIcon; Finder will show a generic icon" >&2
-codesign -dv "$APP" 2>&1 | grep -E '^(Identifier|Authority|Signature|TeamIdentifier)' >&2 || true
+codesign -dvv "$APP" 2>&1 | grep -E '^(Identifier|Authority|Signature|TeamIdentifier)' >&2 || true
+# A built-but-not-installed copy must not be the one TCC resolves com.keyloom.agent to (see bundle-app.sh).
+case "$APP" in /Applications/*|"$HOME"/Applications/*) ;; *)
+  LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  for b in "$APP/Contents/Library/LoginItems/KeyloomAgent.app" "$APP"; do "$LSREGISTER" -u "$b" >/dev/null 2>&1 || true; done ;;
+esac
 echo "$APP"

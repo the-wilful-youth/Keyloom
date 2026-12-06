@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds KeyloomAgent.app (bundle ID com.keyloom.agent) so it can run as its own TCC-responsible app.
-# Signing: ad-hoc by default (SIGN_ID=-). Ad-hoc grants are bound to the binary's hash, so every rebuild
+# Signing: Scripts/sign-id.sh. Ad-hoc grants are bound to the binary's hash, so every rebuild
 # needs the permissions re-granted; set SIGN_ID to a stable certificate to keep grants across builds.
 set -eu
 cd "$(dirname "$0")/.."
