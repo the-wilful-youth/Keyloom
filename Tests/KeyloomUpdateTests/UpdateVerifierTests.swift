@@ -88,10 +88,13 @@ private func sign(_ data: Data, _ key: Curve25519.Signing.PrivateKey) throws -> 
 }
 
 @Test func publicKeyFile() throws {
-    let placeholder = try String(contentsOf: URL(fileURLWithPath: #filePath)
+    let shipped = try String(contentsOf: URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().appendingPathComponent("../../Packaging/update-public-key.txt").standardized,
         encoding: .utf8)
-    #expect(throws: UpdateError.noPublicKey) { try UpdateVerifier(publicKeyFile: placeholder) }
+    // The shipped file carries the production key from the 2026-12-07 key ceremony (docs/KEY_CEREMONY.md).
+    #expect(try UpdateVerifier(publicKeyFile: shipped).publicKey.rawRepresentation.base64EncodedString()
+            == "ISyX3cFZ7SkGMeh4fJbLNwNRNOMb5LMGOlRcuWH3KaI=")
+    #expect(throws: UpdateError.noPublicKey) { try UpdateVerifier(publicKeyFile: "# comment\nPLACEHOLDER\n") }
     #expect(throws: UpdateError.invalidPublicKey) { try UpdateVerifier(publicKeyFile: "# c\nAAAA\n") }
     let key = Curve25519.Signing.PrivateKey()
     let v = try UpdateVerifier(publicKeyFile: "# comment\n\(key.publicKey.rawRepresentation.base64EncodedString())\n")

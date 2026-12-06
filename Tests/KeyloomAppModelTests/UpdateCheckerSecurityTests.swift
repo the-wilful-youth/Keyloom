@@ -28,7 +28,7 @@ private func checker(_ served: (Data, Data), defaults: UserDefaults, keyFile: St
     UpdateChecker(publicKeyFile: keyFile, currentVersion: "1.0.0",
                   systemVersion: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0),
                   defaults: defaults, now: { now },
-                  fetch: { url in url.pathExtension == "sig" ? served.1 : served.0 },
+                  fetch: singleRelease(manifest: served.0, signature: served.1),
                   download: { _ in
                       let f = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)")
                       try zip.write(to: f)

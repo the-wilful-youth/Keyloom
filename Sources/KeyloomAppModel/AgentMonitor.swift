@@ -36,6 +36,8 @@ public final class AgentMonitor {
     @ObservationIgnored private var exitSource: DispatchSourceProcess?
     @ObservationIgnored private let client = AgentClient()
     @ObservationIgnored private var restartedForMismatch = false
+    /// Bumped by every manual start, so a pending login-start verification doesn't undo a start the user asked for.
+    @ObservationIgnored private var startRequests = 0
 
     public init(observe: Bool = true) {
         if observe {
@@ -45,6 +47,7 @@ public final class AgentMonitor {
             readStatus()
             refreshRegistration()
             migratePhase3Registration()
+            Task { await reconcileRegistration() }
         }
     }
 
@@ -129,6 +132,24 @@ public final class AgentMonitor {
         if isInstalled && !startsAtLogin { setStartAtLogin(true) }
     }
 
+    /// After an app update, re-registers jobs registered by an older build (AgentService.reconcile). Re-registering
+    /// stops the old agent, so start the new one if it was running or the user wants it running from login.
+    func reconcileRegistration() async {
+        guard AgentService.isInsideAppBundle else { return }
+        // An agent replaced on disk fails the identity check in readStatus, but it was running: keep expansion on.
+        var state: UInt64 = 0
+        notify_get_state(token, &state)
+        let published = AgentStatus(state: state)
+        let wanted = (published.running && published.pid > 0 && kill(published.pid, 0) == 0) || startsAtLogin
+        do {
+            // Verification kickstarts the new agent: keep it only if the user had it running or starts it at login.
+            if try await AgentService.reconcile() == .reregistered { if wanted { start() } else { stop() } }
+        } catch {
+            lastError = "Background agent update failed: \(error.localizedDescription)"
+        }
+        refreshRegistration()
+    }
+
     public func refreshDetails() async {
         guard canControl else { details = nil; return }
         if let d = await client.status() {
@@ -146,7 +167,7 @@ public final class AgentMonitor {
         if AgentIdentity.check(pid: status.pid) == .otherKeyloomAgent {
             restartedForMismatch = true
             lastError = "Restarted the expansion agent: it was from an older version of Keyloom."
-            AgentService.restart()
+            restart()
         }
     }
 
@@ -168,25 +189,54 @@ public final class AgentMonitor {
     /// The XPC client for interactive forms; nil unless the agent is verified running (a connection would launch it).
     public var formTransport: FormTransport? { canControl ? client : nil }
 
-    /// Manual start. Installs the agent job if needed; does not turn on start at login.
-    public func start() {
-        let r = AgentService.start()
-        if r.status != 0 { lastError = "Could not start the agent: \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))" }
-        refreshRegistration()
-        if installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+    /// launchctl can block for up to its 5 s timeout, so AgentService's launchd calls run here, off the main actor.
+    /// Serial, so they keep the order in which the UI issued them (e.g. onboarding: start at login, then start).
+    private nonisolated static let serviceQueue = DispatchQueue(label: "com.keyloom.app.agent-service")
+
+    nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { c in serviceQueue.async { c.resume(returning: work()) } }
     }
 
-    public func stop() { AgentService.stop() }
-
-    public func restart() { AgentService.restart() }
-
-    /// The user's choice; independent of starting or stopping the agent now.
-    public func setStartAtLogin(_ on: Bool) {
-        do { try AgentService.setStartAtLogin(on) } catch {
-            lastError = "Login item change failed: \(error.localizedDescription)"
+    /// Manual start. Installs the agent job if needed; does not turn on start at login.
+    public func start() {
+        startRequests += 1
+        Task {
+            let r = await Self.offMain { AgentService.start() }
+            if r.status != 0 { lastError = "Could not start the agent: \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))" }
+            refreshRegistration()
+            if installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
         }
-        refreshRegistration()
-        if loginStatus == .requiresApproval || installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+    }
+
+    public func stop() { Task { await Self.offMain { _ = AgentService.stop() } } }
+
+    public func restart() { Task { await Self.offMain { _ = AgentService.restart() } } }
+
+    /// The user's choice; independent of starting or stopping the agent now. Turning it on verifies the login starter,
+    /// then undoes the agent start that registering and verifying it cause (AgentService.verifyLoginStart).
+    public func setStartAtLogin(_ on: Bool) {
+        let starts = startRequests
+        Task {
+            let result: Result<Bool, Error> = await Self.offMain {
+                let wasRunning = AgentService.isInsideAppBundle && AgentService.isRunning
+                do { try AgentService.setStartAtLogin(on) } catch { return .failure(error) }
+                return .success(wasRunning)
+            }
+            guard case .success(let wasRunning) = result else {
+                if case .failure(let error) = result { lastError = "Login item change failed: \(error.localizedDescription)" }
+                refreshRegistration()
+                return
+            }
+            refreshRegistration()
+            if loginStatus == .requiresApproval || installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
+            guard on, AgentService.isInsideAppBundle else { return }
+            do {
+                _ = try await AgentService.verifyLoginStart(wasRunning: wasRunning, keepRunning: { @MainActor in self.startRequests != starts })
+            } catch {
+                lastError = "Start at login: \(error.localizedDescription)"
+            }
+            refreshRegistration()
+        }
     }
 }
 

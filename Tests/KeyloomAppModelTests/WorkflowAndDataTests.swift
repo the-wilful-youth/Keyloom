@@ -296,7 +296,7 @@ private func checker(_ keyFile: String?, manifest: Data, signature: Data, artifa
                      fetched: @escaping @Sendable (URL) -> Void = { _ in }) -> UpdateChecker {
     UpdateChecker(publicKeyFile: keyFile, currentVersion: "1.0.0", systemVersion: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0),
                   defaults: UserDefaults(suiteName: "keyloom-test-\(UUID().uuidString)")!, // isolated replay floor
-                  fetch: { url in fetched(url); return url.pathExtension == "sig" ? signature : manifest },
+                  fetch: { [api = singleRelease(manifest: manifest, signature: signature)] url in fetched(url); return try await api(url) },
                   download: { _ in
                       let f = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)")
                       try artifact.write(to: f)

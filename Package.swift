@@ -38,7 +38,7 @@ let package = Package(
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
         .testTarget(name: "KeyloomTemplatesTests", dependencies: ["KeyloomTemplates", "KeyloomCore"]),
         .testTarget(name: "KeyloomAppModelTests", dependencies: ["KeyloomAppModel", "KeyloomCore", "KeyloomStorage", "KeyloomTemplates",
-                                                              "KeyloomIPC", "KeyloomSync"]),
+                                                              "KeyloomIPC", "KeyloomSync", "KeyloomService"]),
         .testTarget(name: "KeyloomStorageTests", dependencies: ["KeyloomCore", "KeyloomStorage"]),
         .testTarget(name: "KeyloomSyncTests", dependencies: ["KeyloomSync", "KeyloomCore", "KeyloomStorage"]),
         .testTarget(name: "KeyloomUpdateTests", dependencies: ["KeyloomUpdate"]),

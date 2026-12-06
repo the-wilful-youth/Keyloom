@@ -21,32 +21,54 @@ public final class UpdateChecker {
 
     /// Fetches the bytes at a URL. Injected so tests never touch the network.
     public typealias Fetcher = @Sendable (URL) async throws -> Data
-    /// Downloads to a temporary file and returns its location.
+    /// Test seam: returns a local file holding the artifact. nil (default) streams it from the network.
     public typealias Downloader = @Sendable (URL) async throws -> URL
 
-    public static let releasesPage = URL(string: "https://github.com/the-wilful-youth/Keyloom/releases/latest")!
-    public static let manifestURL = URL(string: "https://github.com/the-wilful-youth/Keyloom/releases/latest/download/manifest.json")!
+    public static let releasesPage = URL(string: "https://github.com/the-wilful-youth/Keyloom/releases")!
+    /// Releases are discovered through the GitHub REST API (unauthenticated, only from `check()`) because
+    /// `releases/latest` never resolves to a GitHub pre-release, so beta builds couldn't see betas (docs/UPDATES.md).
+    public static let releasesAPI = URL(string: "https://api.github.com/repos/the-wilful-youth/Keyloom/releases")!
+    static let perPage = 30, maxPages = 5
+    /// Exact asset names on every release (docs/UPDATES.md "Signing a release manifest").
+    static let manifestAsset = "manifest.json", signatureAsset = "manifest.json.sig"
+    /// Hosts allowed for the (unsigned) asset URLs the API returns. The manifest is then signature-checked anyway.
+    static let assetHosts: Set<String> = ["github.com", "objects.githubusercontent.com"]
+
+    /// Release discovery failures (the signed-manifest failures stay `UpdateError`).
+    enum ReleaseError: Error, Equatable {
+        case http(Int)                   // non-200 answer; 403/429 is GitHub's rate limit
+        case malformedReleaseList
+        case incomplete(String)          // newest eligible release lacks manifest.json or manifest.json.sig
+        case untrustedAssetURL
+        case versionMismatch(tag: String, manifest: String)
+    }
+
+    /// The fields of a GitHub release this checker reads (snake_case keys converted).
+    struct Release: Decodable {
+        struct Asset: Decodable { let name: String; let browserDownloadUrl: URL }
+        let tagName: String, draft: Bool, prerelease: Bool, assets: [Asset]
+    }
 
     public private(set) var state: State = .idle
     @ObservationIgnored private let publicKeyFile: String?
     @ObservationIgnored private let currentVersion: String
     @ObservationIgnored private let systemVersion: OperatingSystemVersion
     @ObservationIgnored private let fetch: Fetcher
-    @ObservationIgnored private let downloader: Downloader
+    @ObservationIgnored private let downloader: Downloader?
     @ObservationIgnored private var manifest: UpdateManifest?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: @Sendable () -> Date
 
     /// UserDefaults keys. `lastAcceptedKey` holds JSON `[channel: UpdateRecord]` (replay/freeze floor, docs/UPDATES.md).
     public static let lastAcceptedKey = "updateLastAcceptedManifest"
-    /// Bool, default false: also offer prereleases (`1.2.0-beta.1`). No UI yet; `defaults write com.keyloom.app …`.
+    /// Bool, default false (true on a prerelease build): also offer prereleases (`1.2.0-beta.1`). No UI yet; `defaults write com.keyloom.app …`.
     public static let includePrereleasesKey = "updateIncludePrereleases"
 
     public init(publicKeyFile: String? = UpdateChecker.bundledPublicKey(),
-                currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
+                currentVersion: String = UpdateChecker.bundleVersion(),
                 systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
                 defaults: UserDefaults = .standard, now: @escaping @Sendable () -> Date = { Date() },
-                fetch: @escaping Fetcher = UpdateChecker.urlSessionFetch, download: @escaping Downloader = UpdateChecker.urlSessionDownload) {
+                fetch: @escaping Fetcher = UpdateChecker.urlSessionFetch, download: Downloader? = nil) {
         self.publicKeyFile = publicKeyFile
         self.currentVersion = currentVersion
         self.systemVersion = systemVersion
@@ -62,9 +84,21 @@ public final class UpdateChecker {
         bundle.url(forResource: "update-public-key", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 
+    /// `KeyloomVersion` (full SemVer, e.g. `1.0.0-beta.1`) when present, since CFBundleShortVersionString must stay
+    /// numeric; otherwise CFBundleShortVersionString. A beta must know it is one, or the final release isn't offered.
+    public nonisolated static func bundleVersion(in bundle: Bundle = .main) -> String {
+        bundle.object(forInfoDictionaryKey: "KeyloomVersion") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
     var lastAccepted: [UpdatePolicy.Channel: UpdateRecord] {
         get { defaults.data(forKey: Self.lastAcceptedKey).flatMap { try? JSONDecoder().decode([UpdatePolicy.Channel: UpdateRecord].self, from: $0) } ?? [:] }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.lastAcceptedKey) }
+    }
+
+    /// The user's setting if set; otherwise on when the running build is itself a prerelease (beta.1 → beta.2).
+    var includePrereleases: Bool {
+        defaults.object(forKey: Self.includePrereleasesKey) as? Bool ?? ((try? SemanticVersion(currentVersion))?.isPrerelease ?? false)
     }
 
     private var verifier: UpdateVerifier? { publicKeyFile.flatMap { try? UpdateVerifier(publicKeyFile: $0) } }
@@ -74,12 +108,22 @@ public final class UpdateChecker {
         guard let verifier else { state = .unverifiable; return } // no network at all without a key
         state = .checking
         do {
-            let data = try await fetch(Self.manifestURL)
-            let signature = try await fetch(Self.manifestURL.appendingPathExtension("sig"))
+            guard let found = try await newestEligibleRelease() else { state = .upToDate(currentVersion); return }
+            let (release, tagVersion) = found
+            // No fallback to an older release when the newest eligible one has no usable manifest: silently offering
+            // the older one would hide the newest (possibly security) release, which is what the floor guards against.
+            let manifestURL = try Self.assetURL(release, Self.manifestAsset)
+            let signatureURL = try Self.assetURL(release, Self.signatureAsset)
+            let data = try await fetch(manifestURL)
+            let signature = try await fetch(signatureURL)
             guard data.count <= 1 << 20, signature.count <= 4096 else { throw UpdateError.malformedManifest("too large") }
             let m = try verifier.verifyManifest(data, signature: String(decoding: signature, as: UTF8.self))
+            // A validly signed older manifest attached to a newer tag must not pass (checked before the floor records it).
+            guard try SemanticVersion(m.version) == tagVersion else {
+                throw ReleaseError.versionMismatch(tag: tagVersion.description, manifest: m.version)
+            }
             var stored = lastAccepted
-            let policy = UpdatePolicy(currentVersion: currentVersion, includePrereleases: defaults.bool(forKey: Self.includePrereleasesKey),
+            let policy = UpdatePolicy(currentVersion: currentVersion, includePrereleases: includePrereleases,
                                       lastAccepted: stored, now: now())
             let (decision, record) = try policy.evaluate(m)
             if let record { stored[try UpdatePolicy.channel(of: m)] = record; lastAccepted = stored }
@@ -95,28 +139,64 @@ public final class UpdateChecker {
         }
     }
 
-    /// Downloads the artifact of the verified manifest and checks its size and SHA-256; a mismatch deletes it.
+    /// The highest eligible release newer than the running version (nil: up to date). Drafts are always ignored;
+    /// stable builds see only stable releases, beta builds (or the opt-in) also GitHub pre-releases. All pages are read
+    /// because the API sorts by creation date, not version.
+    func newestEligibleRelease() async throws -> (Release, SemanticVersion)? {
+        let running = try SemanticVersion(currentVersion)
+        let prereleases = includePrereleases
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var best: (Release, SemanticVersion)?
+        // shortcut: reads at most maxPages × perPage (150) releases, raise maxPages if the project ever has more.
+        for page in 1...Self.maxPages {
+            var c = URLComponents(url: Self.releasesAPI, resolvingAgainstBaseURL: false)!
+            c.queryItems = [URLQueryItem(name: "per_page", value: "\(Self.perPage)"), URLQueryItem(name: "page", value: "\(page)")]
+            let data = try await fetch(c.url!)
+            guard data.count <= 1 << 20, let list = try? decoder.decode([Release].self, from: data) else {
+                throw ReleaseError.malformedReleaseList
+            }
+            for r in list where !r.draft {
+                // Unparseable tags are skipped; a stable build also skips a SemVer-prerelease tag not flagged as one.
+                guard let v = try? SemanticVersion(r.tagName), prereleases || (!r.prerelease && !v.isPrerelease) else { continue }
+                if v > running, best.map({ v > $0.1 }) ?? true { best = (r, v) }
+            }
+            if list.count < Self.perPage { break }
+        }
+        return best
+    }
+
+    static func assetURL(_ release: Release, _ name: String) throws -> URL {
+        guard let url = release.assets.first(where: { $0.name == name })?.browserDownloadUrl else {
+            throw ReleaseError.incomplete(release.tagName)
+        }
+        guard url.scheme?.lowercased() == "https", url.port == nil, url.user == nil,
+              let host = url.host?.lowercased(), assetHosts.contains(host) else { throw ReleaseError.untrustedAssetURL }
+        return url
+    }
+
+    /// Streams the artifact of the verified manifest into a private directory, aborting once it exceeds the signed
+    /// size, then checks size and SHA-256. Any failure, cancellation included, deletes the directory.
     public func download() async {
         guard case .available = state, let manifest, let verifier else { return }
         state = .downloading
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Keyloom-update-\(UUID().uuidString)")
         do {
-            let temp = try await downloader(manifest.url)
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Keyloom-update-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             // Name from the validated version, never from the URL's last path component ("..", odd characters).
             let ext = manifest.url.pathExtension.lowercased() == "dmg" ? "dmg" : "zip"
             let file = dir.appendingPathComponent("Keyloom-\(try SemanticVersion(manifest.version)).\(ext)")
-            try FileManager.default.moveItem(at: temp, to: file)
-            // Verify the exact file the user is shown, then make it read-only so it isn't edited in place afterwards.
-            do {
-                try verifier.verifyArtifact(at: file, against: manifest)
-                try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
-            } catch {
-                try? FileManager.default.removeItem(at: dir)
-                throw error
+            // Verifies the exact file the user is shown and makes it read-only (0400).
+            if let downloader {
+                let local = try await downloader(manifest.url)
+                defer { try? FileManager.default.removeItem(at: local) }
+                try await verifier.receiveArtifact(FileHandle(forReadingFrom: local).bytes, to: file, against: manifest)
+            } else {
+                try await Self.streamArtifact(manifest, to: file, verifier: verifier)
             }
             state = .downloaded(file)
         } catch {
+            try? FileManager.default.removeItem(at: dir)
             state = .failed(Self.describe(error))
         }
     }
@@ -124,27 +204,42 @@ public final class UpdateChecker {
     public func reset() { state = .idle; manifest = nil }
 
     static func describe(_ error: Error) -> String {
+        if let e = error as? ReleaseError {
+            switch e {
+            case .http(403), .http(429): return "GitHub's limit for update checks was reached (about 60 per hour). Try again later."
+            case .http(let status): return "GitHub answered with HTTP status \(status). Try again later."
+            case .malformedReleaseList: return "GitHub's release list couldn't be read. Nothing was downloaded."
+            case .incomplete: return "The update information for the newest release is incomplete (manifest or signature missing). Nothing was downloaded."
+            case .untrustedAssetURL: return "The update information points outside GitHub. Nothing was downloaded."
+            case let .versionMismatch(tag, manifest): return "The signed update information (\(manifest)) doesn't match release \(tag). Nothing was downloaded."
+            }
+        }
         switch error as? UpdateError {
         case .badSignature?, .invalidSignatureEncoding?: return "The update information isn't signed by Keyloom's key. Nothing was downloaded."
-        case .hashMismatch?, .sizeMismatch?: return "The download doesn't match the signed checksum and was deleted."
+        case .hashMismatch?, .sizeMismatch?, .tooLarge?: return "The download doesn't match the signed checksum and was deleted."
         case .insecureURL?: return "The update points to an insecure address. Nothing was downloaded."
         case .expired?: return "The update information has expired (possibly an old copy replayed). Nothing was downloaded."
         case .staleManifest?: return "The update information is older than what this Mac has already seen (possibly an old copy replayed). Nothing was downloaded."
         case let e?: return "The update information is invalid (\(e))."
-        case nil: return error.localizedDescription
+        case nil: return error is CancellationError ? "The download was cancelled." : error.localizedDescription
         }
     }
 
+    /// Release list pages, manifest and signature: streamed with a 1 MiB cap (check() then applies the 4 KiB signature cap).
     public nonisolated static let urlSessionFetch: Fetcher = { url in
-        let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return data
+        let (bytes, response) = try await URLSession.shared.bytes(from: url)
+        defer { bytes.task.cancel() } // stops the transfer on early exit; a no-op once complete
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
+        guard status == 200 else { throw ReleaseError.http(status) }
+        do { return try await UpdateDownload.collect(bytes, limit: 1 << 20) }
+        catch UpdateError.tooLarge { throw UpdateError.malformedManifest("too large") } // same error as check()'s own cap
     }
 
-    public nonisolated static let urlSessionDownload: Downloader = { url in
-        let (file, response) = try await URLSession.shared.download(from: url)
+    nonisolated static func streamArtifact(_ manifest: UpdateManifest, to file: URL, verifier: UpdateVerifier) async throws {
+        let (bytes, response) = try await URLSession.shared.bytes(from: manifest.url)
+        defer { bytes.task.cancel() } // oversize, cancellation or error: stop the transfer
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return file
+        try await verifier.receiveArtifact(bytes, to: file, against: manifest)
     }
 }
 

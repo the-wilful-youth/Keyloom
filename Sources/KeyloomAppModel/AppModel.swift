@@ -52,7 +52,12 @@ public final class AppModel {
             }
             agent.refreshRegistration()
         }
-        if agent.isRunning { agent.stop() }
+        // Synchronous (bounded by launchctl's 5 s timeout): the agent must be gone before its folder is erased.
+        if AgentService.isInsideAppBundle, AgentService.isLoaded {
+            AgentService.stop() // returns once SIGTERM is sent: wait (bounded, ≤ 5 s) until the agent has exited
+            let deadline = Date().addingTimeInterval(5)
+            while AgentService.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        } else if agent.isRunning { AgentService.stop() }
         do { try LocalData.erase(directory: directory) } catch { problems.append(UserMessage.text(for: error)) }
         return problems
     }

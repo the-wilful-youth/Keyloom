@@ -42,6 +42,7 @@ public enum UpdateError: Error, Equatable, Sendable {
     case hashMismatch(expected: String, actual: String)
     case expired(Date)                     // signed, but past its expiresAt
     case staleManifest                     // signed, but older than a manifest accepted before (replay/rollback)
+    case tooLarge(limit: Int)              // more bytes arrived than allowed; the transfer was aborted
 }
 
 /// Semantic version (MAJOR.MINOR.PATCH, optional `-prerelease`; build metadata after `+` is ignored).
@@ -156,6 +157,72 @@ public struct UpdateVerifier: Sendable {
         let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard actual == manifest.sha256.lowercased() else {
             throw UpdateError.hashMismatch(expected: manifest.sha256.lowercased(), actual: actual)
+        }
+    }
+}
+
+extension UpdateVerifier {
+    /// Upper bound for any artifact, whatever a signed manifest declares (a release ZIP is a few MB).
+    public static let maxArtifactSize = 256 << 20
+
+    /// Streams `bytes` into the new file `file` (owner-only), aborting as soon as more than the signed size arrives,
+    /// then verifies size and SHA-256 and makes the file read-only (0400). On any failure, cancellation included,
+    /// the file is deleted.
+    public func receiveArtifact<Bytes: AsyncSequence>(_ bytes: Bytes, to file: URL, against manifest: UpdateManifest)
+        async throws where Bytes.Element == UInt8 {
+        guard manifest.size <= Self.maxArtifactSize else { throw UpdateError.tooLarge(limit: Self.maxArtifactSize) }
+        try await UpdateDownload.write(bytes, to: file, limit: manifest.size)
+        do {
+            try verifyArtifact(at: file, against: manifest)
+            guard chmod(file.path, 0o400) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            unlink(file.path)
+            throw error
+        }
+    }
+}
+
+/// Size-capped readers for update transfers: they stop pulling bytes as soon as the cap is exceeded, so an oversized
+/// body is never buffered. Generic over the byte source (URLSession.AsyncBytes in the app, fakes in tests).
+public enum UpdateDownload {
+    /// The whole body, at most `limit` bytes; one byte more throws `.tooLarge` without reading further.
+    public static func collect<Bytes: AsyncSequence>(_ bytes: Bytes, limit: Int) async throws -> Data
+        where Bytes.Element == UInt8 {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw UpdateError.tooLarge(limit: limit) }
+            data.append(byte)
+        }
+        return data
+    }
+
+    /// Writes at most `limit` bytes into the new file `file` (O_EXCL, O_NOFOLLOW, 0600). Deletes it on every failure.
+    static func write<Bytes: AsyncSequence>(_ bytes: Bytes, to file: URL, limit: Int) async throws
+        where Bytes.Element == UInt8 {
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            let chunk = 1 << 16
+            var buffer = Data(capacity: chunk)
+            var total = 0
+            for try await byte in bytes {
+                total += 1
+                guard total <= limit else { throw UpdateError.tooLarge(limit: limit) }
+                buffer.append(byte)
+                if buffer.count == chunk {
+                    try Task.checkCancellation() // for sources that don't throw on cancellation themselves
+                    try handle.write(contentsOf: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            try Task.checkCancellation()
+            try handle.write(contentsOf: buffer)
+            try handle.close()
+        } catch {
+            try? handle.close()
+            unlink(file.path)
+            throw error
         }
     }
 }
