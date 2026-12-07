@@ -1,6 +1,6 @@
 import Foundation
 
-/// Syntax tree of a template (docs/TEMPLATE_LANGUAGE.md). Immutable; built once per snippet by `TemplateCompiler`.
+/// Syntax tree of a template (docs/user-guide/templates.md). Immutable; built once per snippet by `TemplateCompiler`.
 public enum TemplateNode: Equatable, Sendable {
     case text(String)
     case call(TemplateCall)

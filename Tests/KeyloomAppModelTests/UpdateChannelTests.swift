@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import KeyloomAppModel
 
-// Release discovery through the GitHub Releases API (docs/UPDATES.md "Channels"). No real network: a fake fetcher
+// Release discovery through the GitHub Releases API (docs/development/updates.md "Channels"). No real network: a fake fetcher
 // serves the API pages and the assets.
 
 /// One release in the fake API. nil manifest/signature: that asset is missing.

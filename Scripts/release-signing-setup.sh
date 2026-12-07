@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-time creation (or restore) of the "Keyloom Release" code-signing identity in its own keychain
-# (docs/RELEASE_SIGNING.md). Release signing only; local builds keep Scripts/dev-signing-cert.sh.
+# (docs/development/release-process.md). Release signing only; local builds keep Scripts/dev-signing-cert.sh.
 #
 #   Scripts/release-signing-setup.sh --backup FILE [--keychain PATH]    create a new key, write FILE as its backup
 #   Scripts/release-signing-setup.sh --restore FILE [--keychain PATH]   re-import a key from such a backup
@@ -34,7 +34,7 @@ die() { echo "error: $*" >&2; exit 1; }
 [ -n "$MODE" ] || die "pass --backup FILE (new key) or --restore FILE (existing key); see --help"
 case "$KC" in /*) ;; *) die "--keychain must be an absolute path" ;; esac
 case "$KC" in *" "*) die "keychain path must not contain spaces (bundle-app.sh word-splits it)" ;; esac
-[ -e "$KC" ] && die "$KC already exists; refusing to touch it (rotation: docs/RELEASE_SIGNING.md)"
+[ -e "$KC" ] && die "$KC already exists; refusing to touch it (rotation: docs/development/release-process.md)"
 [ -d "$(dirname "$KC")" ] || die "directory of $KC does not exist"
 git -C "$(dirname "$KC")" rev-parse --is-inside-work-tree >/dev/null 2>&1 && die "$KC is inside a git work tree"
 [ -t 0 ] || die "run this from a terminal: you type the passwords"

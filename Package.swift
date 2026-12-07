@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         // Pure logic, no system frameworks beyond Foundation: unit-testable and shared by agent, app and CLI.
         .target(name: "KeyloomCore"),
-        // Template language: parser, validation, evaluation (docs/TEMPLATE_LANGUAGE.md). Pure Swift, no runtime eval.
+        // Template language: parser, validation, evaluation (docs/user-guide/templates.md). Pure Swift, no runtime eval.
         .target(name: "KeyloomTemplates", dependencies: ["KeyloomCore"]),
         // SQLite through the system library; no third-party wrapper.
         .target(name: "KeyloomStorage", dependencies: ["KeyloomCore", "KeyloomTemplates"], linkerSettings: [.linkedLibrary("sqlite3")]),

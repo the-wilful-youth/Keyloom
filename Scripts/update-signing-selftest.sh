@@ -1,5 +1,5 @@
 #!/bin/sh
-# End-to-end update-signing check with a DISPOSABLE Ed25519 key (docs/UPDATES.md "Self-test").
+# End-to-end update-signing check with a DISPOSABLE Ed25519 key (docs/development/updates.md "Self-test").
 # Generates a throwaway key pair and a small test ZIP (not a release), signs manifests with
 # Scripts/release-sign-manifest.swift, then verifies them with the real KeyloomUpdate code
 # (Tests/KeyloomUpdateTests/SelftestFixtureTests.swift). No network, nothing published, never the production key.

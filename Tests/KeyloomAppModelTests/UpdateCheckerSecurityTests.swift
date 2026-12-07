@@ -4,7 +4,7 @@ import Testing
 @testable import KeyloomAppModel
 import KeyloomUpdate
 
-// Replay/freeze/channel protection and bundled-key loading for UpdateChecker (docs/UPDATES.md).
+// Replay/freeze/channel protection and bundled-key loading for UpdateChecker (docs/development/updates.md).
 
 private let zip = Data("zip".utf8)
 private let key = Curve25519.Signing.PrivateKey()

@@ -1,7 +1,7 @@
 # Sourced by the bundle scripts. Picks the code-signing identity:
 #   1. $SIGN_ID if set;
 #   2. the first "Apple Development" certificate in the keychain;
-#   3. the local self-signed "Keyloom Local Development" identity (Scripts/dev-signing-cert.sh, docs/SIGNING.md);
+#   3. the local self-signed "Keyloom Local Development" identity (Scripts/dev-signing-cert.sh, docs/development/code-signing.md);
 #   4. ad-hoc ("-"): the designated requirement is the cdhash, so TCC grants must be re-given after every rebuild.
 # With 2 or 3 the requirement is "identifier + certificate leaf", which a rebuild with the same identity satisfies.
 LOCAL_SIGN_NAME="Keyloom Local Development"

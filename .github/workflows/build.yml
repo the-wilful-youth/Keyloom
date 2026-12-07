@@ -1,4 +1,4 @@
-# Compile check for every PR and every push to main. Catches merges that drop or break code (see docs/DEVELOPMENT.md).
+# Compile check for every PR and every push to main. Catches merges that drop or break code (see docs/development/building.md).
 # No keyboard permissions, signing, Apple Developer membership or benchmarks: SwiftPM build + fast unit tests only.
 # macOS runners are free for public repositories.
 name: build

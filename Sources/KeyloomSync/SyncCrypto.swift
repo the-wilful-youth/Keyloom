@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import KeyloomStorage
 
-// Keys, recovery codes and the authenticated envelope used for bundles and manifests. Format: docs/SYNC.md.
+// Keys, recovery codes and the authenticated envelope used for bundles and manifests. Format: docs/user-guide/sync.md.
 
 public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
     case noKeys

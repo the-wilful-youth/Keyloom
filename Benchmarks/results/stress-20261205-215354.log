@@ -1,3 +1,0 @@
-KeyloomBench: iterations=500 gap=40ms. Focus a TextEdit document; starting in 3 s.
-EDGE PASS plain shortcut (expanded=true agentBackspaces=3)
-ABORT: TextEdit is no longer frontmost

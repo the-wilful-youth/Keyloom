@@ -1,7 +1,7 @@
 #!/bin/sh
 # Creates a free, local, self-signed code-signing identity "Keyloom Local Development" in the login keychain.
 # With it the designated requirement of a build is `identifier "…" and certificate leaf = H"…"` instead of
-# ad-hoc `cdhash H"…"`, so a rebuild signed by the same identity satisfies the old requirement (docs/SIGNING.md).
+# ad-hoc `cdhash H"…"`, so a rebuild signed by the same identity satisfies the old requirement (docs/development/code-signing.md).
 # Local development only: nobody else trusts this certificate, and it does not notarise anything.
 # Idempotent: exits if the identity already exists. Changes no trust settings.
 # Use it with: SIGN_ID="Keyloom Local Development" Scripts/bundle-app.sh

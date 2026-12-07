@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// Maintainer tool for Keyloom's signed update manifest (Ed25519 via CryptoKit; no dependencies). docs/UPDATES.md.
+// Maintainer tool for Keyloom's signed update manifest (Ed25519 via CryptoKit; no dependencies). docs/development/updates.md.
 // This is Keyloom's own update signing, NOT Apple code signing or notarisation.
 //   swift Scripts/release-sign-manifest.swift --generate-key OUT_DIR
 //       creates OUT_DIR (0700) with keyloom-update-private-key.b64 (0600) and keyloom-update-public-key.b64.

@@ -1,0 +1,68 @@
+name: Bug report
+description: Something doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Check [troubleshooting](https://github.com/the-wilful-youth/Keyloom/blob/main/docs/user-guide/troubleshooting.md) first.
+        Don't paste real snippet content, passwords or other secrets. Security problems go through private vulnerability reporting instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a snippet with shortcut ;x
+        2. Type ;x in TextEdit
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Keyloom version
+      description: Output of `/Applications/Keyloom.app/Contents/MacOS/keyloom version`
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and build
+      placeholder: macOS 27.3 (26C5056a)
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model
+      placeholder: MacBook Air M1 (Apple Silicon) / Intel
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How was Keyloom installed?
+      options:
+        - Downloaded release (DMG or ZIP)
+        - Homebrew
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you typed into
+      placeholder: TextEdit, Safari, Slack, ...
+  - type: textarea
+    id: status
+    attributes:
+      label: keyloom agent status
+      description: Output of `/Applications/Keyloom.app/Contents/MacOS/keyloom agent status`. For background-agent problems also add `log show --last 15m --predicate 'eventMessage CONTAINS "Launch Constraint"'`.
+      render: text

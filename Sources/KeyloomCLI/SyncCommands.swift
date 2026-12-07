@@ -1,4 +1,4 @@
-// `keyloom sync …`: drives KeyloomSync (docs/SYNC.md) from the CLI. Config lives next to the database in sync.json (0600):
+// `keyloom sync …`: drives KeyloomSync (docs/user-guide/sync.md) from the CLI. Config lives next to the database in sync.json (0600):
 // the folder, whether sync is on and the last run's outcome. The keyring lives in the Keychain (KeychainKeyStore).
 import Foundation
 import KeyloomStorage

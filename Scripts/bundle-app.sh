@@ -61,7 +61,7 @@ for b in "$APP" "$APP/Contents/MacOS/keyloom" "$APP/Contents/Library/LoginItems/
 done
 plutil -lint -s "$APP/Contents/Info.plist" "$APP"/Contents/Library/LaunchAgents/*.plist
 # Build-tree copies must not stay registered: TCC resolves com.keyloom.agent through LaunchServices and stored the
-# requirement of a stale build copy instead of the installed one (docs/PERMISSION_INVESTIGATION.md). Opening a
+# requirement of a stale build copy instead of the installed one (docs/development/background-agent.md). Opening a
 # bundle (e.g. a benchmark's `open -n`) registers it again; installed copies are never touched here.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 for b in "$AGENT" "$APP/Contents/Library/LoginItems/KeyloomAgent.app" "$APP"; do "$LSREGISTER" -u "$b" >/dev/null 2>&1 || true; done

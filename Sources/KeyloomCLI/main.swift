@@ -29,7 +29,7 @@ COMMANDS
   list [--folder F]                 List snippets
   show <ref>                        Show one snippet (ref = shortcut, id or id prefix)
   edit <ref> [--shortcut S] [--content… ] [--name N] [--description D] [--folder F] [--trigger T]
-      [--template | --plain]            (templates: docs/TEMPLATE_LANGUAGE.md; --folder "" unfiles)
+      [--template | --plain]            (templates: docs/user-guide/templates.md; --folder "" unfiles)
   delete <ref>                      Delete (the content is erased; not undoable)
   enable <ref>… | disable <ref>…
   search <text>                     Case-insensitive search in all text fields
@@ -48,7 +48,7 @@ COMMANDS
                                     Apps in which snippets never expand
   import [--format auto|keyloom|csv|tsv|espanso|macos|textblaze] [--dry-run] [--skip-invalid]
       [--include-variables] [--include-counters] FILE
-                                    All-or-nothing import with warnings (docs/MIGRATION.md). Records that
+                                    All-or-nothing import with warnings (docs/user-guide/migration.md). Records that
                                     can't be imported fail the import unless --skip-invalid is given.
                                     Variables/counters in Keyloom archives are imported only when asked
   export [--format keyloom|csv] [FILE] [--snippets REF…] [--variables NAME…] [--counters]
@@ -64,7 +64,7 @@ COMMANDS
      | join FOLDER --recovery-code CODE|- [--name N] | now | conflicts
      | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID [--show-recovery-code]
      | rotate-key [--show-recovery-code] | disable [--forget-key]
-                                    Encrypted folder sync (docs/SYNC.md). The recovery code is printed only
+                                    Encrypted folder sync (docs/user-guide/sync.md). The recovery code is printed only
                                     with --show-recovery-code; `--recovery-code -` reads it from stdin
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database

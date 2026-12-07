@@ -1,5 +1,5 @@
 #!/bin/sh
-# Phase 10 benchmark campaign: ONE sequential run for the maintainer's controlled session (docs/BENCHMARK_PLAN.md).
+# Phase 10 benchmark campaign: ONE sequential run for the maintainer's controlled session (docs/development/benchmarks.md).
 # Usage: Scripts/run-benchmarks.sh [step ...]
 #   default steps: preflight probe datasets stress storm flood dbstress idle
 #   optional:      extended appmem restore      (e.g. `Scripts/run-benchmarks.sh preflight idle` re-runs only those)

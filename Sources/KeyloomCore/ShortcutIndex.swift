@@ -1,7 +1,7 @@
 /// Immutable lookup snapshot. Rebuilt and swapped whole when snippets change, so readers never see a half-updated index.
 ///
 /// Strategy: one hash lookup per distinct shortcut length (longest first). Distinct lengths are few (≤ 64),
-/// so a keystroke costs at most a handful of lookups regardless of snippet count (see docs/BENCHMARKS.md, matcher comparison).
+/// so a keystroke costs at most a handful of lookups regardless of snippet count (see docs/development/benchmarks.md, matcher microbenchmark).
 /// shortcut: bodies are held in memory (no I/O on match); switch to fetch-by-id if large libraries exceed the memory budget.
 public struct ShortcutIndex: Sendable {
     /// Hard cap on shortcut length.

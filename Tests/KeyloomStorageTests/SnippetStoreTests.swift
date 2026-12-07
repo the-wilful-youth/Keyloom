@@ -193,7 +193,7 @@ private func snip(_ shortcut: String, _ content: String = "body", trigger: Trigg
     var entries: [ShortcutIndex.Entry] = []
     let t = clock.measure { entries = (try? SnippetStore(url: url).indexEntries()) ?? [] }
     #expect(entries.count == 10_000)
-    #expect(t < .seconds(2)) // generous debug bound; real numbers in docs/BENCHMARKS.md
+    #expect(t < .seconds(2)) // generous debug bound; real numbers in docs/development/benchmarks.md
 }
 
 @Test func dryRunImportChecksEverythingAndChangesNothing() throws {

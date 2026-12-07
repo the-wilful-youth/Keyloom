@@ -1,7 +1,7 @@
 import Foundation
 import KeyloomUpdate
 
-/// Manual, verified updates (docs/DISTRIBUTION.md "Updates"). Network access happens only inside `check()` and
+/// Manual, verified updates (docs/development/updates.md). Network access happens only inside `check()` and
 /// `download()`, both started by an explicit click. Nothing is installed: the verified ZIP is handed to the user.
 @MainActor @Observable
 public final class UpdateChecker {
@@ -26,10 +26,10 @@ public final class UpdateChecker {
 
     public static let releasesPage = URL(string: "https://github.com/the-wilful-youth/Keyloom/releases")!
     /// Releases are discovered through the GitHub REST API (unauthenticated, only from `check()`) because
-    /// `releases/latest` never resolves to a GitHub pre-release, so beta builds couldn't see betas (docs/UPDATES.md).
+    /// `releases/latest` never resolves to a GitHub pre-release, so beta builds couldn't see betas (docs/development/updates.md).
     public static let releasesAPI = URL(string: "https://api.github.com/repos/the-wilful-youth/Keyloom/releases")!
     static let perPage = 30, maxPages = 5
-    /// Exact asset names on every release (docs/UPDATES.md "Signing a release manifest").
+    /// Exact asset names on every release (docs/development/updates.md "Signing a release manifest").
     static let manifestAsset = "manifest.json", signatureAsset = "manifest.json.sig"
     /// Hosts allowed for the (unsigned) asset URLs the API returns. The manifest is then signature-checked anyway.
     static let assetHosts: Set<String> = ["github.com", "objects.githubusercontent.com"]
@@ -59,7 +59,7 @@ public final class UpdateChecker {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: @Sendable () -> Date
 
-    /// UserDefaults keys. `lastAcceptedKey` holds JSON `[channel: UpdateRecord]` (replay/freeze floor, docs/UPDATES.md).
+    /// UserDefaults keys. `lastAcceptedKey` holds JSON `[channel: UpdateRecord]` (replay/freeze floor, docs/development/updates.md).
     public static let lastAcceptedKey = "updateLastAcceptedManifest"
     /// Bool, default false (true on a prerelease build): also offer prereleases (`1.2.0-beta.1`). No UI yet; `defaults write com.keyloom.app …`.
     public static let includePrereleasesKey = "updateIncludePrereleases"

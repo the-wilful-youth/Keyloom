@@ -2,7 +2,7 @@
 // Build-time generator for Keyloom's icons. Usage: swift Scripts/make-icon.swift [OUT_DIR]   (default: Resources)
 // Writes AppIcon.icns (via iconutil) and MenuBarIconTemplate.pdf (vector, monochrome; the "Template" suffix makes
 // NSImage(named:) treat it as a template image so it follows the menu bar's light/dark appearance).
-// Geometry is defined on Apple's 1024-pt macOS icon grid; see docs/DISTRIBUTION.md for the rationale.
+// Geometry is defined on Apple's 1024-pt macOS icon grid; see docs/development/release-process.md.
 import AppKit
 import CoreGraphics
 import ImageIO

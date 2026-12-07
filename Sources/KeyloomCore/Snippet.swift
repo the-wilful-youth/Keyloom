@@ -18,7 +18,7 @@ public struct Snippet: Codable, Equatable, Sendable {
     public var folder: String?
     /// Stable folder identity (schema v2). Local to one database, so archives carry `folder` (the name) instead.
     public var folderID: UUID?
-    /// Template (docs/TEMPLATE_LANGUAGE.md) rather than plain text. Plain text never touches the template engine.
+    /// Template (docs/user-guide/templates.md) rather than plain text. Plain text never touches the template engine.
     public var isTemplate: Bool
     public var trigger: Trigger
     public var enabled: Bool

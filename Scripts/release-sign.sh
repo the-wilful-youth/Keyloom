@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and signs a release Keyloom.app with the "Keyloom Release" identity (docs/RELEASE_SIGNING.md).
+# Builds and signs a release Keyloom.app with the "Keyloom Release" identity (docs/development/release-process.md).
 # Then run Scripts/package-dist.sh, which accepts only this certificate.
 #
 #   Scripts/release-sign.sh [Scripts/package-app.sh options]

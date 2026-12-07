@@ -1,6 +1,6 @@
 import Foundation
 
-/// A form field declared by a template (`{field:…}`, `{select:…}`, …). See docs/TEMPLATE_LANGUAGE.md, "Forms".
+/// A form field declared by a template (`{field:…}`, `{select:…}`, …). See docs/user-guide/templates.md, "Forms".
 public struct TemplateField: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         case text, multiline, number, select, radio, checkbox, multiselect, date, time

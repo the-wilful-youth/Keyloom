@@ -7,7 +7,7 @@
 #   NOTARY_PROFILE  optional: a `xcrun notarytool store-credentials` keychain profile. When set (and the app is
 #                   signed with Developer ID), the ZIP and DMG are notarised and stapled. Skipped by default.
 #   KEYLOOM_RELEASE_SHA1  release certificate SHA-1; default Packaging/release-signing-sha1.txt. Any other signer
-#                   (ad-hoc, "Keyloom Local Development", Apple Development, ...) is refused (docs/RELEASE_SIGNING.md).
+#                   (ad-hoc, "Keyloom Local Development", Apple Development, ...) is refused (docs/development/release-process.md).
 #
 # LICENSE and NOTICE (required) are in Contents/Resources of the app, at the DMG root and next to the artifacts.
 # Uploading is the maintainer's job; this script never publishes anything.
@@ -26,18 +26,18 @@ done
 APP=${APP:-$OUT/Keyloom.app}
 [ -d "$APP" ] || { echo "error: $APP not found; run Scripts/package-app.sh first" >&2; exit 1; }
 codesign --verify --strict --deep "$APP"
-# The local development identity is for this Mac only (docs/SIGNING.md): nobody else holds its key.
+# The local development identity is for this Mac only (docs/development/code-signing.md): nobody else holds its key.
 codesign -dvv "$APP" 2>&1 | grep -q '^Authority=Keyloom Local Development' &&
-  { echo "error: $APP is signed with the local development identity; set SIGN_ID to the project release identity (docs/SIGNING.md) and repackage" >&2; exit 1; }
-# Ad-hoc releases can't survive an update (launch constraint and TCC pinned to the CDHash, docs/SIGNING.md §6).
+  { echo "error: $APP is signed with the local development identity; set SIGN_ID to the project release identity (docs/development/code-signing.md) and repackage" >&2; exit 1; }
+# Ad-hoc releases can't survive an update (launch constraint and TCC pinned to the CDHash, docs/development/code-signing.md §6).
 codesign -dv "$APP" 2>&1 | grep -q '^Signature=adhoc' &&
-  { echo "error: $APP is ad-hoc signed; public releases need the project release identity (docs/SIGNING.md)" >&2; exit 1; }
-# Only the configured release certificate (docs/RELEASE_SIGNING.md): app, CLI and agent must all carry its leaf,
+  { echo "error: $APP is ad-hoc signed; public releases need the project release identity (docs/development/code-signing.md)" >&2; exit 1; }
+# Only the configured release certificate (docs/development/release-process.md): app, CLI and agent must all carry its leaf,
 # because TCC, BTM and the XPC peer check pin "identifier + certificate leaf" on every user's Mac.
 WANT=${KEYLOOM_RELEASE_SHA1:-$(cat Packaging/release-signing-sha1.txt 2>/dev/null || true)}
 WANT=$(printf %s "$WANT" | tr -d ' \n' | tr a-f A-F)
 case "$WANT" in *[!0-9A-F]*|"") WANT=bad ;; esac
-[ ${#WANT} -eq 40 ] || { echo "error: no valid release certificate SHA-1 (Packaging/release-signing-sha1.txt or KEYLOOM_RELEASE_SHA1; docs/RELEASE_SIGNING.md)" >&2; exit 1; }
+[ ${#WANT} -eq 40 ] || { echo "error: no valid release certificate SHA-1 (Packaging/release-signing-sha1.txt or KEYLOOM_RELEASE_SHA1; docs/development/release-process.md)" >&2; exit 1; }
 CERTS=$(mktemp -d "${TMPDIR:-/private/tmp}/keyloom-certs.XXXXXX")
 for b in "$APP" "$APP/Contents/MacOS/keyloom" "$APP/Contents/Library/LoginItems/KeyloomAgent.app"; do
   rm -f "$CERTS"/leaf*
@@ -96,7 +96,7 @@ hdiutil verify -quiet "$OUT/$NAME.dmg"
 
 (cd "$OUT" && shasum -a 256 "$NAME.zip" "$NAME.dmg" > SHA256SUMS.txt && cat SHA256SUMS.txt) >&2
 echo "size $NAME.zip: $(stat -f %z "$OUT/$NAME.zip") bytes (for the update manifest)" >&2
-# Informational only: non-notarised builds are expected to be rejected here ("Open Anyway" path, docs/INSTALL.md).
+# Informational only: non-notarised builds are expected to be rejected here ("Open Anyway" path, docs/user-guide/installation.md).
 spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/gatekeeper: /' >&2 || true
 echo "$OUT/$NAME.zip"
 echo "$OUT/$NAME.dmg"

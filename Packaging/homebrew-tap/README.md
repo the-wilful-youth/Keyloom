@@ -12,8 +12,8 @@ brew uninstall --zap --cask keyloom    # also deletes ~/Library/Application Supp
 ```
 
 - Keyloom is **not notarized**. After installing or upgrading, open it once and allow it in System Settings → Privacy & Security → **Open Anyway**. Don't disable Gatekeeper.
-- After every upgrade, open Keyloom once so it re-registers its background agent. If permissions stop working, remove the old **KeyloomAgent** entry and grant them again (see docs/TROUBLESHOOTING.md).
-- Homebrew checks the ZIP against the cask's `sha256`. That check is independent of Keyloom's in-app signed update manifest (docs/UPDATES.md), and neither one is Apple notarization.
+- After every upgrade, open Keyloom once so it re-registers its background agent. If permissions stop working, remove the old **KeyloomAgent** entry and grant them again (see docs/user-guide/troubleshooting.md).
+- Homebrew checks the ZIP against the cask's `sha256`. That check is independent of Keyloom's in-app signed update manifest (docs/development/updates.md), and neither one is Apple notarization.
 
 ## Maintainer, per release
 

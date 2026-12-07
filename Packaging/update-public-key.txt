@@ -3,8 +3,8 @@
 # .noPublicKey and the app must treat updates as unverifiable: offer only "Open Releases Page", never download.
 #
 # This is Keyloom's own update-manifest key, unrelated to Apple code signing or notarisation.
-# Production key generated 2026-12-07 in the key ceremony (docs/KEY_CEREMONY.md); the private key lives only on the
-# encrypted offline image (KeyloomKeys.dmg, update-key/) and its backups. Rotation and loss: docs/UPDATES.md.
+# Production key generated 2026-12-07 in the key ceremony (docs/development/release-process.md); the private key lives only on the
+# encrypted offline image (KeyloomKeys.dmg, update-key/) and its backups. Rotation and loss: docs/development/updates.md.
 # The private key (keyloom-update-private-key.b64, mode 0600) must never be committed. Back it up offline: losing
 # it means shipping a new public key in a release users must install by hand.
 ISyX3cFZ7SkGMeh4fJbLNwNRNOMb5LMGOlRcuWH3KaI=

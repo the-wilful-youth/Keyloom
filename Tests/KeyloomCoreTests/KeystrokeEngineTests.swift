@@ -1,7 +1,7 @@
 import Testing
 @testable import KeyloomCore
 
-// Reload-during-typing behaviour (docs/PHASE1.md "Reload during typing"). `install` stands for a successful reload;
+// Reload-during-typing behaviour (docs/development/architecture.md §5, "Snippets edited"). `install` stands for a successful reload;
 // a failed reload calls nothing, so the engine is untouched.
 
 private func idx(_ e: [(String, String, Trigger)]) -> ShortcutIndex {

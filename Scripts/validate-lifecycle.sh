@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lifecycle helpers for the Phase 10 manual session (docs/MANUAL_SESSION.md, step 5).
+# Lifecycle helpers for the Phase 10 manual session (docs/development/testing.md).
 #
 #   Scripts/validate-lifecycle.sh [status]   read-only snapshot (default): launchd jobs, pid, last exit, login items,
 #                                            agent state files, Secure Input holder, KEYLOOM_DB, signature
@@ -138,7 +138,7 @@ pause() { printf '\n-- %s\n   Press Return when done (Ctrl-C to quit). ' "$1"; r
 
 guide() {
   cat <<EOF
-Guided lifecycle steps (docs/MANUAL_SESSION.md step 5). This script changes nothing by itself here; it shows the
+Guided lifecycle steps (docs/development/testing.md). This script changes nothing by itself here; it shows the
 status after each step. Before every expansion check, confirm that the frontmost window is the test document.
 EOF
   status
@@ -153,7 +153,7 @@ EOF
   pause "5i-5k Keyboard layout (German), dead keys (US International), input method (Japanese Romaji)"
   pause "5l Turn KeyloomAgent's Post events switch OFF: ;klt types nothing, agent keeps running; switch ON: expands"
   pause "5m Turn Input Monitoring OFF; \"$K\" agent restart ; expect last-exit 77 and runs not growing; switch ON; agent start"
-  echo "Done. Record results in docs/MANUAL_SESSION.md §3 (R-5)."
+  echo "Done. Record results in docs/development/testing.md ("Validation status")."
 }
 
 case "${1:-status}" in

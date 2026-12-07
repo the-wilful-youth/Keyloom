@@ -329,7 +329,7 @@ struct TemplateTextView: NSViewRepresentable {
     }
 }
 
-/// In-app reference, condensed from docs/TEMPLATE_LANGUAGE.md.
+/// In-app reference, condensed from docs/user-guide/templates.md.
 struct TemplateHelp: View {
     private let rows: [(String, String)] = [
         ("{date}  {date:yyyy-MM-dd}", "Today; custom format (ICU pattern) or iso"),

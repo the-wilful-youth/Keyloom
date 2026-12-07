@@ -1,6 +1,6 @@
 import Foundation
 
-/// Internal typed value of an expression (docs/TEMPLATE_LANGUAGE.md, "Values and coercion").
+/// Internal typed value of an expression (docs/user-guide/templates.md, "Values and coercion").
 /// Every expression produces one; output is always its text form.
 enum Value: Equatable {
     case text(String)

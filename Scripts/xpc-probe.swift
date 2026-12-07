@@ -1,4 +1,4 @@
-// Unauthorized-caller probe for the agent's XPC endpoint (SECURITY_AUDIT.md, check X-1). Manual session ONLY:
+// Unauthorized-caller probe for the agent's XPC endpoint (docs/security/security-review.md, S-05). Manual session ONLY:
 // run it while the real, launchd-managed KeyloomAgent is running, never in automated tests.
 //
 //   swiftc -O Scripts/xpc-probe.swift -o /tmp/xpc-probe && /tmp/xpc-probe     # unsigned (linker ad-hoc) binary

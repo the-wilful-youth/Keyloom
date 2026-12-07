@@ -1,6 +1,6 @@
 import Foundation
 
-/// A ready-made workflow template (docs/WORKFLOWS.md). Every example compiles; tests evaluate each one.
+/// A ready-made workflow template (docs/user-guide/workflows.md). Every example compiles; tests evaluate each one.
 public struct TemplateExample: Equatable, Sendable {
     public let title: String
     /// A suggested shortcut; the user may pick another.

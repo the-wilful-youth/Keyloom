@@ -3,7 +3,7 @@ import Testing
 import KeyloomCore
 @testable import KeyloomTemplates
 
-// Phase 5: forms, conditionals, calculations, iteration, examples (docs/TEMPLATE_LANGUAGE.md, docs/WORKFLOWS.md).
+// Phase 5: forms, conditionals, calculations, iteration, examples (docs/user-guide/templates.md, docs/user-guide/workflows.md).
 
 private let fixedNow = Date(timeIntervalSince1970: 1_769_854_500) // 2026-01-31 10:15:00 UTC
 

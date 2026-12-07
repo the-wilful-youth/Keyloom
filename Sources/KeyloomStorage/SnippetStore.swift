@@ -95,7 +95,7 @@ public final class SnippetStore {
             try exec("PRAGMA busy_timeout = \(max(0, busyTimeoutMs))")
             // Overwrite deleted content on disk, so deleted snippets don't linger in free pages.
             try exec("PRAGMA secure_delete = ON")
-            try exec("PRAGMA journal_mode = DELETE") // see docs/PHASE1.md: WAL brings no benefit for this access pattern
+            try exec("PRAGMA journal_mode = DELETE") // see docs/development/architecture.md ADR-4: WAL brings no benefit for this access pattern
             if checkIntegrity { try quickCheck() }
             fileSchemaVersion = try currentSchemaVersion()
             if fileSchemaVersion >= 1 && fileSchemaVersion < Self.schemaVersion { keptBeforeMigration = try keepBeforeMigration() }

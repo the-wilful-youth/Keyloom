@@ -103,7 +103,7 @@ public enum Importer {
             candidates = try macOSReplacements(data, warnings: &warnings)
         case .textblaze:
             // TODO(textblaze): Text Blaze exports JSON from its dashboard, but the schema isn't publicly documented
-            // (docs/MIGRATION.md). Implement only against a real sample export, with fixtures.
+            // (docs/user-guide/migration.md). Implement only against a real sample export, with fixtures.
             throw ImportError("""
                 Text Blaze import isn't supported yet: its export format isn't publicly documented, and Keyloom doesn't guess. \
                 Please share a sample export (with private text removed) so an adapter can be built and tested against it. \
@@ -126,7 +126,7 @@ public enum Importer {
         return s.hasPrefix("\u{FEFF}") ? String(s.dropFirst()) : s
     }
 
-    /// Policy (docs/MIGRATION.md): records failing SnippetRules or template compilation are skipped with a warning;
+    /// Policy (docs/user-guide/migration.md): records failing SnippetRules or template compilation are skipped with a warning;
     /// an unusable folder name is dropped (snippet unfiled) with a warning; shortcut conflicts are warnings here and
     /// are enforced by the store's all-or-nothing import.
     static func finalize(_ candidates: [Candidate], folders extra: [String], warnings start: [ImportWarning]) throws -> ImportPlan {
@@ -166,7 +166,7 @@ public enum Importer {
 
     /// The file System Settings → Keyboard → Text Replacements writes when entries are dragged out ("Text Substitutions.plist"
     /// or "property list.plist"): a property-list array of dictionaries with `shortcut` and `phrase` strings.
-    /// Verified against a real export (macOS 27.3, XML plist, array of {phrase, shortcut}); docs/MIGRATION.md.
+    /// Verified against a real export (macOS 27.3, XML plist, array of {phrase, shortcut}); docs/user-guide/migration.md.
     /// Binary plists (`bplist00`) take the same path, since Finder may produce either; binary is untested with a real export.
     /// Phrases are kept byte-for-byte (CRLF included), never compiled as templates.
     static func macOSReplacements(_ data: Data, warnings: inout [ImportWarning]) throws -> [Candidate] {
