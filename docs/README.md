@@ -44,3 +44,13 @@
 ## Project
 
 [Contributing](../CONTRIBUTING.md) · [Code of Conduct](../CODE_OF_CONDUCT.md) · [Rules for coding agents](../AGENTS.md) · [License](../LICENSE)
+
+## Audits and roadmap (2026-12-07)
+
+- [Product maturity audit](PRODUCT_MATURITY_AUDIT.md)
+- [Competitive analysis](COMPETITIVE_ANALYSIS.md) and [feature gap matrix](FEATURE_GAP_MATRIX.md)
+- [UX audit](UX_AUDIT.md)
+- [Security audit](SECURITY_AUDIT.md)
+- [Performance audit](PERFORMANCE_AUDIT.md)
+- [macOS compatibility matrix](MACOS_COMPATIBILITY_MATRIX.md)
+- [Stable release roadmap](STABLE_RELEASE_ROADMAP.md) and [prioritised backlog](PRIORITISED_BACKLOG.md)

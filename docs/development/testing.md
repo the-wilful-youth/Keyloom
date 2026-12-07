@@ -79,3 +79,20 @@ On macOS 27.3 (26C5056a), Apple M1 (MacBookAir10,1), with test databases:
 - **Fixed in code, not re-checked at runtime:** the `launchctl` output race, `launchctl` calls moved off the main thread, Delete All Local Data stopping the agent before erasing.
 
 When you run one of these, record the result here (what, build, macOS version, Mac model, outcome) and move it to *Verified* or *Reported*.
+
+### Deferred validation from the 2026-12-07 audits
+
+Not yet verified on hardware; see [PRIORITISED_BACKLOG.md](../PRIORITISED_BACKLOG.md) "Deferred validation":
+- app-compatibility run beyond TextEdit;
+- editor smart-quote behaviour;
+- form-panel focus and template-editor VoiceOver;
+- Indic/Thai multi-keystroke characters;
+- remote desktop/VM handling of keycode-0 events;
+- browser address-bar autocomplete;
+- permission revocation while running;
+- sleep/wake, logout/login, fast user switching;
+- hardened-runtime injection, Secure Input and pasteboard prompts;
+- macOS 14/15/26 and Intel;
+- non-US layouts and IMEs;
+- 30-minute idle;
+- end-to-end 100k snippets with the real agent.
