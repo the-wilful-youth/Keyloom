@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KeyloomCore
 import KeyloomIPC
@@ -86,17 +87,15 @@ public final class AgentMonitor {
         return "System Settings → Privacy & Security → \(pane)"
     }
 
-    /// Step-by-step help for the typing permission. From 27.3 the request may add KeyloomAgent to "+ → Recently Requested"
-    /// instead of prompting (developer reports), so never promise a prompt.
-    public nonisolated static func typingPermissionHelp(
+    /// "Need help?" text for the permission screen: where both switches live on this macOS version and the "+" route
+    /// when dragging doesn't work. macOS 27.3 neither prompts nor lists the agent under "Recently Requested" (experiment,
+    /// 2026-12-07), so never promise either.
+    public nonisolated static func permissionHelp(
         agentPath: String, _ v: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String {
-        let pane = typingPermissionPane(v)
-        let add = "press Command-Shift-G and enter \(agentPath)"
-        let route = v.majorVersion > 27 || (v.majorVersion == 27 && v.minorVersion >= 3)
-            ? "In \(pane), click + → Recently Requested → KeyloomAgent (or click +, \(add)), then switch it on."
-            : "In \(pane), switch KeyloomAgent on. If it isn't listed, click +, \(add), then switch it on."
-        return "Click Ask macOS for Access first (it starts the agent if needed): macOS may show a prompt, or add KeyloomAgent "
-            + "to the list. \(route) Then click Check Again, which restarts the agent so the change takes effect."
+        "Shortcuts: System Settings → Privacy & Security → Input Monitoring. Snippets: \(typingPermissionPane(v)). "
+            + "Drag KeyloomAgent into the list and switch it on. If dragging doesn't work, click + below the list, press "
+            + "Command-Shift-G, enter \(agentPath) and click Open. Keyloom notices the change when you come back; if it "
+            + "doesn't, click Check Again."
     }
 
     /// "Check Again" restarts a running agent that can't type: macOS applies a new grant only after a relaunch, and
@@ -106,13 +105,171 @@ public final class AgentMonitor {
     /// Whether the running agent may type expansions; nil while it isn't running (unknown).
     public var postEventGranted: Bool? { status.running ? !status.postEventDenied : nil }
 
-    /// Shown at the end of onboarding when typing isn't allowed (yet): setup isn't complete, Keyloom runs limited.
+    /// Shown on the permission screen when setup isn't complete, under "Continue in Limited Mode".
     public nonisolated static func limitedModeNote(postEventGranted: Bool?) -> String? {
         switch postEventGranted {
         case true?: return nil
-        case false?: return "Limited mode: Keyloom will detect shortcuts but can't type them until you allow it. You can do that later from Settings → Permissions; the menu bar shows the status."
-        case nil: return "The expansion agent isn't running, so Keyloom can't detect or type shortcuts yet. Start it from the menu bar; Settings → Permissions shows what is still needed."
+        case false?: return "Limited Mode: shortcuts are recognised but snippets aren't inserted. Allow access later in Settings → Permissions."
+        case nil: return "Limited Mode: shortcuts aren't recognised yet. Allow access later in Settings → Permissions."
         }
+    }
+
+    // MARK: permission screen (decisions are pure and unit-tested; see PermissionScreenTests)
+
+    /// Verified from the agent's published (and live) status only, never from the app's own permissions.
+    public nonisolated static func isVerified(_ kind: PermissionKind, _ status: AgentStatus) -> Bool {
+        guard status.running else { return false }
+        return kind == .inputMonitoring ? !status.inputMonitoringDenied : !status.postEventDenied
+    }
+
+    public func isVerified(_ kind: PermissionKind) -> Bool { Self.isVerified(kind, status) }
+
+    /// "Allow Access" is disabled while its own request is in flight (no repeated requests) and once verified.
+    public nonisolated static func allowButtonEnabled(_ kind: PermissionKind, _ status: AgentStatus, inFlight: Bool) -> Bool {
+        !inFlight && !isVerified(kind, status)
+    }
+
+    public nonisolated static func getStartedEnabled(_ status: AgentStatus) -> Bool {
+        PermissionKind.allCases.allSatisfy { isVerified($0, status) }
+    }
+
+    public enum ActivationAction: Equatable, Sendable { case none, restart, start }
+
+    /// What a fresh process sees (`--diagnose`); nil fields were missing from its output.
+    public struct FreshPermissions: Equatable, Sendable {
+        public var listen: Bool?
+        public var post: Bool?
+        public init(listen: Bool? = nil, post: Bool? = nil) { self.listen = listen; self.post = post }
+    }
+
+    /// Parses the agent's `--diagnose` report ("Input Monitoring preflight=true", "PostEvent preflight=false").
+    public nonisolated static func parseDiagnose(_ text: String) -> FreshPermissions {
+        func value(_ key: String) -> Bool? {
+            guard let line = text.split(separator: "\n").first(where: { $0.contains(key) }),
+                  let raw = line.split(separator: "=").last?.trimmingCharacters(in: .whitespaces) else { return nil }
+            return raw == "true" ? true : raw == "false" ? false : nil
+        }
+        return FreshPermissions(listen: value("Input Monitoring preflight="), post: value("PostEvent preflight="))
+    }
+
+    /// A process keeps its permission answer until it relaunches, so the running agent can't see a new grant. When a
+    /// fresh check shows a grant the agent doesn't have yet, restart it (or start it, if it stopped for lack of Input
+    /// Monitoring). At most once per request.
+    public nonisolated static func activationAction(published: AgentStatus, fresh: FreshPermissions?,
+                                                    alreadyRestarted: Bool) -> ActivationAction {
+        guard !alreadyRestarted, let fresh else { return .none }
+        if published.running, published.postEventDenied, fresh.post == true { return .restart }
+        if !published.running, fresh.listen == true { return .start }
+        return .none
+    }
+
+    /// Detection while a request is pending: the TCC change notification (debounced) plus one fallback check every
+    /// 5 s, for at most 60 s, stopping once nothing pending is unverified. Never runs otherwise.
+    public nonisolated static let permissionCheckInterval: Duration = .seconds(5)
+    public nonisolated static let permissionCheckLimit: Duration = .seconds(60)
+    public nonisolated static let permissionChangeDebounce: Duration = .milliseconds(500)
+    /// Undocumented Darwin notification posted when a privacy setting changes; the fallback covers it not firing.
+    public nonisolated static let tccChangedNotification = "com.apple.tcc.access.changed"
+
+    public nonisolated static func continueChecking(elapsed: Duration, pending: Set<PermissionKind>, _ status: AgentStatus) -> Bool {
+        elapsed < permissionCheckLimit && needsFreshCheck(pending: pending, status)
+    }
+
+    /// The fresh-process check runs only while a requested permission is still unverified.
+    public nonisolated static func needsFreshCheck(pending: Set<PermissionKind>, _ status: AgentStatus) -> Bool {
+        pending.contains { !isVerified($0, status) }
+    }
+
+    /// Rechecks the agent; while a pending permission is unverified, also runs the fresh check and applies
+    /// `activationAction` (restart off-main, bounded wait for the published status). Returns whether it restarted or
+    /// started the agent, so the caller can keep the once-per-request rule.
+    @discardableResult
+    public func refreshPermissions(pending: Set<PermissionKind>, alreadyRestarted: Bool) async -> Bool {
+        refreshRegistration()
+        readStatus()
+        let published = status
+        let fresh = Self.needsFreshCheck(pending: pending, published) && !alreadyRestarted && AgentService.isInsideAppBundle
+            ? await Self.freshPermissions(agent: AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL)) : nil
+        await refreshDetails()
+        switch Self.activationAction(published: published, fresh: fresh, alreadyRestarted: alreadyRestarted) {
+        case .none: return false
+        case .restart: await restartAndWait()
+        case .start: _ = await startAndWait()
+        }
+        await recheck()
+        return true
+    }
+
+    /// Runs the agent bundle once with `--diagnose` through LaunchServices, so macOS attributes the check to the agent,
+    /// not to Keyloom.app. Off the main actor, bounded, temp file deleted. nil if it couldn't run or timed out.
+    nonisolated static func freshPermissions(agent: URL, timeout: TimeInterval = 5) async -> FreshPermissions? {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-diagnose-\(UUID().uuidString).txt")
+        guard FileManager.default.createFile(atPath: out.path, contents: nil) else { return nil }
+        defer { try? FileManager.default.removeItem(at: out) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-n", "-g", "-W", "--stdout", "/dev/null", "--stderr", out.path, agent.path, "--args", "--diagnose"]
+        let finished: Bool? = await withCheckedContinuation { c in
+            let once = ResumeOnce(c)
+            process.terminationHandler = { _ in once.resume(true) }
+            do { try process.run() } catch { once.resume(false); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.resume(false) }
+        }
+        guard finished == true else { if process.isRunning { process.terminate() }; return nil }
+        return parseDiagnose((try? String(contentsOf: out, encoding: .utf8)) ?? "")
+    }
+
+    /// Runs `refresh` on each permission change (debounced) and on the fallback interval while `pending` has an
+    /// unverified permission; returns on success, after the limit, or when the caller's task is cancelled.
+    public func watchWhilePending(_ pending: Set<PermissionKind>, refresh: @escaping @MainActor () async -> Void) async {
+        guard Self.needsFreshCheck(pending: pending, status) else { return }
+        let start = ContinuousClock.now
+        let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { c in
+            var token: Int32 = 0
+            guard notify_register_dispatch(Self.tccChangedNotification, &token, .main, { _ in c.yield() }) == NOTIFY_STATUS_OK
+            else { c.finish(); return }
+            let registered = token
+            c.onTermination = { _ in notify_cancel(registered) }
+        }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                for await _ in changes {
+                    guard (try? await Task.sleep(for: Self.permissionChangeDebounce)) != nil else { return }
+                    await refresh()
+                    if !Self.continueChecking(elapsed: .now - start, pending: pending, self.status) { return }
+                }
+            }
+            group.addTask { @MainActor in
+                while Self.continueChecking(elapsed: .now - start, pending: pending, self.status) {
+                    guard (try? await Task.sleep(for: Self.permissionCheckInterval)) != nil else { return }
+                    await refresh()
+                }
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    /// "Allow Access". The one place that decides HOW a permission is requested, so the mechanism can change without
+    /// touching the UI. Current mechanism: make sure the agent runs (on its first start it asks macOS for Input
+    /// Monitoring itself); for text expansion ask the agent to request access over XPC (no dialog on 27.3, but it keeps
+    /// the request on the agent's identity); if still not allowed, open the matching pane, where the user drags the
+    /// agent in. Never requests anything for Keyloom.app itself: a grant goes to the requesting executable.
+    public func requestAccess(_ kind: PermissionKind) async -> PermissionRequestOutcome {
+        switch kind {
+        case .inputMonitoring:
+            if let blocker = await startAndWait(), blocker != .inputMonitoringNeeded { return .blocked(blocker) }
+            await recheck()
+            if isVerified(.inputMonitoring) { return .granted }
+        case .textExpansion:
+            switch await requestPostEventAccess() {
+            case .granted: return .granted
+            case .notGranted, .noReply: break
+            case let blocker: return .blocked(blocker)
+            }
+        }
+        SystemSettingsLink.open(SystemSettingsLink.pane(for: kind))
+        return .openedSettings
     }
 
     // MARK: event-driven state
@@ -245,16 +402,19 @@ public final class AgentMonitor {
     /// The "Check Again" button: restarts the agent if it can't type yet (bounded wait for its fresh published status),
     /// then rechecks. Explicit click only; becoming active just rechecks.
     public func checkAgain() async {
-        if Self.checkAgainRestarts(status) {
-            startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
-            let events = statusEvents
-            await Self.offMain { _ = AgentService.restart() }
-            let deadline = ContinuousClock.now + .seconds(10)
-            while !(statusEvents != events && isRunning), ContinuousClock.now < deadline {
-                await nextStatusEvent(until: deadline)
-            }
-        }
+        if Self.checkAgainRestarts(status) { await restartAndWait() }
         await recheck()
+    }
+
+    /// Restarts the agent off-main and waits (bounded, woken by status notifications) for its fresh published status.
+    private func restartAndWait() async {
+        startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
+        let events = statusEvents
+        await Self.offMain { _ = AgentService.restart() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !(statusEvents != events && isRunning), ContinuousClock.now < deadline {
+            await nextStatusEvent(until: deadline)
+        }
     }
 
     /// Result of the "Ask macOS for Access" button.
@@ -397,6 +557,45 @@ public final class AgentMonitor {
             }
             refreshRegistration()
         }
+    }
+}
+
+public enum PermissionKind: String, CaseIterable, Hashable, Sendable {
+    case inputMonitoring, textExpansion
+}
+
+/// Result of `AgentMonitor.requestAccess`.
+public enum PermissionRequestOutcome: Equatable, Sendable {
+    case granted
+    /// System Settings was opened; automatic detection shows the result.
+    case openedSettings
+    case blocked(AgentMonitor.PostAccessOutcome)
+
+    /// Short, non-technical text for the row; nil when the status icon says enough.
+    public var message: String? {
+        guard case .blocked(let reason) = self else { return nil }
+        switch reason {
+        case .inputMonitoringNeeded: return "Allow Input Monitoring first."
+        case .needsLoginItemApproval: return "Turn Keyloom on in Login Items (opened for you), then try again."
+        default: return "Keyloom's background helper didn't start. Try again."
+        }
+    }
+}
+
+/// System Settings deep links. The pane identifiers are long-standing but not formally documented (*verify* per macOS
+/// release); the Privacy & Security root always works and is the fallback.
+public enum SystemSettingsLink {
+    public static let privacy = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+    public static let inputMonitoring = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
+    public static let accessibility = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
+    /// The typing switch on every version: on 27.3 this anchor opens System & App Protection Override (user reports).
+    public static let typing = accessibility
+
+    public static func pane(for kind: PermissionKind) -> URL { kind == .inputMonitoring ? inputMonitoring : typing }
+
+    @MainActor public static func open(_ url: URL) {
+        if !NSWorkspace.shared.open(url) { NSWorkspace.shared.open(privacy) }
     }
 }
 

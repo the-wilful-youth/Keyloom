@@ -51,7 +51,7 @@ import Testing
 
     @Test func doneIsLimitedModeUnlessTypingIsAllowed() {
         #expect(AgentMonitor.limitedModeNote(postEventGranted: true) == nil)
-        #expect(AgentMonitor.limitedModeNote(postEventGranted: false)?.contains("can't type them until you allow it") == true)
+        #expect(AgentMonitor.limitedModeNote(postEventGranted: false)?.contains("snippets aren't inserted") == true)
         #expect(AgentMonitor.limitedModeNote(postEventGranted: nil) != nil)
     }
 
@@ -94,14 +94,19 @@ import Testing
 
     @Test func helpGivesThePlusRouteAndNeverPromisesAPrompt() {
         let path = "/Applications/Keyloom.app/Contents/Library/LoginItems/KeyloomAgent.app"
-        let new = AgentMonitor.typingPermissionHelp(agentPath: path, OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
-        #expect(new.contains("System & App Protection Override (or Accessibility), click + → Recently Requested → KeyloomAgent"))
-        #expect(new.contains("Command-Shift-G") && new.contains(path) && new.contains("Check Again"))
-        #expect(new.contains("macOS may show a prompt"))
-        let old = AgentMonitor.typingPermissionHelp(agentPath: path, OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0))
-        #expect(old.contains("Accessibility, switch KeyloomAgent on") && !old.contains("Recently Requested"))
-        let mid = AgentMonitor.typingPermissionHelp(agentPath: path, OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1))
+        func help(_ major: Int, _ minor: Int) -> String {
+            AgentMonitor.permissionHelp(agentPath: path, OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0))
+        }
+        let new = help(27, 3)
+        #expect(new.contains("System & App Protection Override (or Accessibility)") && new.contains("click + below the list"))
+        #expect(new.contains("Command-Shift-G") && new.contains(path) && new.contains("Check Again") && new.contains("Drag KeyloomAgent"))
+        // 27.3 neither prompts nor lists the agent: promise neither.
+        #expect(!new.localizedCaseInsensitiveContains("prompt") && !new.contains("Recently Requested"))
+        let old = help(15, 0)
+        #expect(old.contains("→ Accessibility") && old.contains("click +"))
+        let mid = help(27, 2)
         #expect(mid.contains("Device Control and Data Access (or Accessibility)"))
+        for text in [new, old, mid] { #expect(text.contains("Input Monitoring")) }
     }
 
     @Test func checkAgainRestartsOnlyARunningAgentThatCantType() {
