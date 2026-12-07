@@ -127,14 +127,16 @@ private func populatedStore() throws -> SnippetStore {
 }
 
 private func snapshot(_ s: SnippetStore) throws -> [String] {
-    try s.all().map { "\($0.id)|\($0.shortcut)|\($0.content)|\($0.folder ?? "-")|\($0.revision)|\($0.isTemplate)" }
-        + s.folders().map { "f|\($0.name)|\($0.revision)" }
-        + s.variableEntries().map { "v|\($0.name)|\($0.value)|\($0.synced)|\($0.sensitive)" }
-        + s.counters().map { "c|\($0.name)|\($0.value)" }
-        + s.excludedApps().map { "x|\($0.bundleID)" }
-        + s.peers().map { "p|\($0.deviceID)|\($0.lastSequence)" }
-        + s.conflicts().map { "k|\($0.recordID)" }
-        + ["t|\(try s.counts().tombstones)", "log|\(try s.latestLocalSequence())"]
+    // Built step by step: one long `+` chain times out in older Swift type checkers (CI).
+    var lines: [String] = try s.all().map { "\($0.id)|\($0.shortcut)|\($0.content)|\($0.folder ?? "-")|\($0.revision)|\($0.isTemplate)" }
+    lines += try s.folders().map { "f|\($0.name)|\($0.revision)" }
+    lines += try s.variableEntries().map { "v|\($0.name)|\($0.value)|\($0.synced)|\($0.sensitive)" }
+    lines += try s.counters().map { "c|\($0.name)|\($0.value)" }
+    lines += try s.excludedApps().map { "x|\($0.bundleID)" }
+    lines += try s.peers().map { "p|\($0.deviceID)|\($0.lastSequence)" }
+    lines += try s.conflicts().map { "k|\($0.recordID)" }
+    lines += ["t|\(try s.counts().tombstones)", "log|\(try s.latestLocalSequence())"]
+    return lines
 }
 
 @Test func backupAndRestoreRoundTripEveryRecordKind() throws {

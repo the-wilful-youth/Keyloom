@@ -209,10 +209,11 @@ struct Edge {
 }
 // Template fixtures from Scripts/gen-dataset.py. Each also runs --template-iterations times for a latency distribution.
 struct TemplateCase { let name, shortcut, pattern: String }
+let mluPattern: String = literal("Ünïcødé ✓\n") + "[0-9]{4}-[0-9]{2}-[0-9]{2}" + literal("\n日本語 👩🏽‍💻 end")
 let templateCases: [TemplateCase] = [
     .init(name: "date '/kdate'", shortcut: "/kdate", pattern: "Year [0-9]{4} ✓"),
     .init(name: "counter '/kcnt'", shortcut: "/kcnt", pattern: "CNT-[0-9]{6}\\."),
-    .init(name: "multiline unicode date '/kmlu'", shortcut: "/kmlu", pattern: literal("Ünïcødé ✓\n") + "[0-9]{4}-[0-9]{2}-[0-9]{2}" + literal("\n日本語 👩🏽‍💻 end")),
+    .init(name: "multiline unicode date '/kmlu'", shortcut: "/kmlu", pattern: mluPattern),
 ]
 // Split into typed parts: older Swift compilers (CI macos-15) time out type-checking one large literal + map.
 let backspaceSeq: [Key] = keys("/kx") + [Key.code(kDelete)] + keys("l")

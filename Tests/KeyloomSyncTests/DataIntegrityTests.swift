@@ -62,9 +62,10 @@ final class Mac {
     }
 
     func liveState() throws -> [String] {
-        try store.all().map { "\($0.id)|\($0.shortcut)|\($0.content)|\($0.folder ?? "-")|\($0.enabled)" }.sorted()
-            + store.folders().map { "folder|\($0.id)|\($0.name)" }.sorted()
-            + store.variableEntries().filter(\.synced).map { "var|\($0.name)|\($0.value)" }
+        var lines: [String] = try store.all().map { "\($0.id)|\($0.shortcut)|\($0.content)|\($0.folder ?? "-")|\($0.enabled)" }.sorted()
+        lines += try store.folders().map { "folder|\($0.id)|\($0.name)" }.sorted()
+        lines += try store.variableEntries().filter(\.synced).map { "var|\($0.name)|\($0.value)" }
+        return lines
     }
 }
 
@@ -568,7 +569,7 @@ final class CrashingDatabase: SyncDatabase {
     #expect(try store.variables().count == 2 * 5)
 }
 
-// MARK: known limitation (P2, documented in docs/DATA_INTEGRITY_REPORT.md)
+// MARK: known limitation (P2)
 
 @Test func sameNamedFoldersCreatedBeforePairingLoseNoSnippets() throws {
     // Two libraries that each had a "Work" folder (different ids) before pairing: the second folder is held as a
