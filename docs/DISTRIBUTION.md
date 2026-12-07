@@ -16,7 +16,7 @@ All Apple Silicon code must be signed; ad-hoc satisfies that. **None of the free
 
 ### (a) Local development
 
-Create the self-signed identity once with `Scripts/dev-signing-cert.sh`; `sign-id.sh` then picks it automatically (setup and what it does and doesn't fix: [SIGNING.md](SIGNING.md)). Keep **one** installed copy that holds the permissions. `bundle-app.sh`, `package-app.sh` and `package-dist.sh` unregister their build, scratch and output copies from LaunchServices after verifying them, because TCC resolves `com.keyloom.agent` through LaunchServices and can otherwise store the requirement of a stale copy ([PERMISSION_INVESTIGATION.md](PERMISSION_INVESTIGATION.md)). Opening a copy registers it again, so don't launch agents from `.build/`, `artifacts/` or `/private/tmp` unless you mean to.
+Create the self-signed identity once with `Scripts/dev-signing-cert.sh`; `sign-id.sh` then picks it automatically (setup and what it does and doesn't fix: [SIGNING.md](SIGNING.md)). Keep **one** installed copy that holds the permissions. `bundle-app.sh`, `package-app.sh` and `package-dist.sh` unregister their build, scratch and output copies from LaunchServices after verifying them, because TCC resolves `com.keyloom.agent` through LaunchServices and can otherwise store the requirement of a stale copy. Opening a copy registers it again, so don't launch agents from `.build/`, `artifacts/` or `/private/tmp` unless you mean to.
 
 ### (b) Public free distribution
 

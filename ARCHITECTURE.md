@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status (2026-12-06): Phases 5–9 are **implemented, not runtime validated** (code compiles; 220 unit tests and 160 CLI checks pass as of 2026-12-06; the app and CLI are feature-complete, including forms, the examples gallery, sync and the update check). Phase 10, the validation campaign, is in progress (planning: docs/VALIDATION_PLAN.md); Phase 11, release, is pending. Phase 0 is tagged `phase0-validated`; Phases 1–9 have not run with permissions on a release candidate (docs/VALIDATION_BACKLOG.md). Nothing is release-ready. Development is feature-first: Phases 2–9 build, Phase 10 validates everything at once (§12). Things marked *verify* are assumptions that have not been tested on hardware yet. Live feature status: docs/IMPLEMENTATION_TRACKER.md.
+Status (2026-12-07): Public beta `v1.0.0-beta.1` (build 15) is tagged and published as a pre-release. Phases 0–9 are implemented (391 unit tests and 210 CLI checks passing on the beta tree); runtime validation on one Mac (`macOS 27.3`, Apple M1) is recorded in `docs/LIFECYCLE_VALIDATION.md`, `docs/RUNTIME_VALIDATION_RC.md`, `docs/BENCHMARKS.md`, and `docs/RELEASE_NOTES_1.0.0-beta.1.md`. Remaining deferred items live in `docs/VALIDATION_BACKLOG.md`. Things marked *verify* are assumptions that have not been tested on hardware yet.
 
 ---
 

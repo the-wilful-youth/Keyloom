@@ -43,7 +43,7 @@ Trust the `preflight` values; "tap created=true" alone doesn't mean keystrokes a
 
 ## Permissions are on but not working
 
-System Settings shows KeyloomAgent ON, yet nothing expands or `--diagnose` reports `preflight=false`. Usual cause: several copies of `KeyloomAgent.app` are known to macOS (old builds, a build folder, a second download), and the permission was recorded for another copy than the one that runs ([PERMISSION_INVESTIGATION.md](PERMISSION_INVESTIGATION.md)).
+System Settings shows KeyloomAgent ON, yet nothing expands or `--diagnose` reports `preflight=false`. Usual cause: several copies of `KeyloomAgent.app` are known to macOS (old builds, a build folder, a second download), and the permission was recorded for another copy than the one that runs.
 
 1. List the copies macOS knows:
    ```sh

@@ -51,14 +51,14 @@ All on the configuration above, with test databases (the maintainer's real datab
 
 | Area | Result | Evidence |
 |---|---|---|
-| Unit and CLI tests | 391/391 unit, 210/210 CLI (working tree, 2026-12-07) | [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md) |
-| Fresh-install permission onboarding (build 14) | Developer Mac (macOS 27.3) after targeted permission resets, quarantined install: both permissions granted through System Settings only, launchd agent running, expansion works: **PASS**. External Mac (macOS 27.2.1): **reported working** by the tester (no diagnostic shared) | [PERMISSION_FAILURE_REPORT.md](PERMISSION_FAILURE_REPORT.md) §9 |
+| Unit and CLI tests | 391/391 unit, 210/210 CLI (working tree, 2026-12-07) | `Scripts/test.sh`, `Scripts/test-cli.sh` |
+| Fresh-install permission onboarding (build 14) | Developer Mac (macOS 27.3) after targeted permission resets, quarantined install: both permissions granted through System Settings only, launchd agent running, expansion works: **PASS**. External Mac (macOS 27.2.1): **reported working** by the tester (no diagnostic shared) | [PERMISSIONS.md](PERMISSIONS.md) |
 | Restart and upgrade, release-signed build 14 → 15 | Developer Mac: app restart, agent restart, in-place upgrade; permissions kept without re-grant, snippets/counters/settings intact, onboarding not shown again, `;ktest` expands after upgrade: **PASS** | [VALIDATION_BACKLOG.md](VALIDATION_BACKLOG.md) |
 | Release-signed lifecycle (builds 9 → 10) | launchd start, permissions kept across the upgrade without re-grant, XPC + unauthorised probe rejected, enable keeps agent state, upgrade via CLI and app, cross-process lock, corrupted build rejected, interrupted reconcile recovered: PASS; launchctl timeout unit-tested only; defect R1 found, fixed, re-verified | [RELEASE_VALIDATION_BETA.md](RELEASE_VALIDATION_BETA.md) |
-| Plain expansion, 1k-snippet dataset (TextEdit) | 1,000/1,000; p50 6.13 / p95 8.76 / p99 11.07 ms on the beta candidate (after the S-04 front-app check; RC before it: p95 7.64 ms); 7.4 MB after 1,000 expansions; 0 leaks | [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md) 2026-12-07 01:30, `Benchmarks/results/dataset-1000-20261207-015943.md` (agent started directly, not by launchd) |
+| Plain expansion, 1k-snippet dataset (TextEdit) | 1,000/1,000; p50 6.13 / p95 8.76 / p99 11.07 ms on the beta candidate (after the S-04 front-app check; RC before it: p95 7.64 ms); 7.4 MB after 1,000 expansions; 0 leaks | `Benchmarks/results/dataset-1000-20261207-015943.md` (agent started directly, not by launchd) |
 | Idle, launchd-managed agent | 0.000 % CPU, 0 wakeups, 4.9 MB over **60 s** | [BENCHMARKS.md](BENCHMARKS.md) §14 |
 | Background lifecycle (fresh install, launchd start, XPC authentication, pause/resume, stop/restart, crash recovery, duplicate prevention, app quit, interrupted and corrupted upgrades) | PASS; 7/7 upgrades recovered; defects D1 and D2 found, fixed and re-verified | [LIFECYCLE_VALIDATION.md](LIFECYCLE_VALIDATION.md) |
-| Permissions across upgrades (stable certificate) | Input Monitoring/PostEvent grant held across 3 upgrades (b6 → b9) | [IMPLEMENTATION_TRACKER.md](IMPLEMENTATION_TRACKER.md) 2026-12-07 |
+| Permissions across upgrades (stable certificate) | Input Monitoring/PostEvent grant held across 3 upgrades (b6 → b9) | [LIFECYCLE_VALIDATION.md](LIFECYCLE_VALIDATION.md) |
 | Clipboard and cursor templates, forms (default values, Return), conditionals, calculation, rapid forms, counter uniqueness, reload during typing, app exclusion | PASS (Copy fallback: partial) | [RUNTIME_VALIDATION_RC.md](RUNTIME_VALIDATION_RC.md) |
 
 ## Known defects

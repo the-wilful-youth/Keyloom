@@ -214,11 +214,14 @@ let templateCases: [TemplateCase] = [
     .init(name: "counter '/kcnt'", shortcut: "/kcnt", pattern: "CNT-[0-9]{6}\\."),
     .init(name: "multiline unicode date '/kmlu'", shortcut: "/kmlu", pattern: literal("Ünïcødé ✓\n") + "[0-9]{4}-[0-9]{2}-[0-9]{2}" + literal("\n日本語 👩🏽‍💻 end")),
 ]
-let edges: [Edge] = [
+// Split into typed parts: older Swift compilers (CI macos-15) time out type-checking one large literal + map.
+let backspaceSeq: [Key] = keys("/kx") + [Key.code(kDelete)] + keys("l")
+let caretSeq: [Key] = keys("/k") + [Key.code(kLeft)] + keys("l")
+let plainEdges: [Edge] = [
     .init(name: "plain shortcut", seq: keys("/kl"), marker: benchMarker, expect: true),
     .init(name: "rapid burst prefix 'abc/kl'", seq: keys("abc/kl"), marker: benchMarker, expect: true),
-    .init(name: "backspace correction '/kx⌫l'", seq: keys("/kx") + [.code(kDelete)] + keys("l"), marker: benchMarker, expect: true),
-    .init(name: "caret move '/k←l' must not expand", seq: keys("/k") + [.code(kLeft)] + keys("l"), marker: benchMarker, expect: false),
+    .init(name: "backspace correction '/kx⌫l'", seq: backspaceSeq, marker: benchMarker, expect: true),
+    .init(name: "caret move '/k←l' must not expand", seq: caretSeq, marker: benchMarker, expect: false),
     .init(name: "events stamped with agent marker must be ignored (recursion guard)", seq: keys("/kl"), marker: agentMarker, expect: false),
     .init(name: "unicode prefix 'é✓日本/kl'", seq: keys(" é✓日本/kl"), marker: benchMarker, expect: true),
     // Phase 1 fixtures
@@ -231,8 +234,12 @@ let edges: [Edge] = [
     .init(name: "disabled snippet '/off' must not expand", seq: keys("/off"), marker: benchMarker, expect: false),
     // Phase 10
     .init(name: "delimiter punctuation 'brb.'", seq: keys(" brb."), marker: benchMarker, expect: true, text: "be right back.", backspaces: 4),
-] + templateCases.map { .init(name: "template \($0.name)", seq: keys($0.shortcut), marker: benchMarker, expect: true,
-                              backspaces: $0.shortcut.count, pattern: $0.pattern) }
+]
+let templateEdges: [Edge] = templateCases.map { (t: TemplateCase) -> Edge in
+    Edge(name: "template \(t.name)", seq: keys(t.shortcut), marker: benchMarker, expect: true,
+         backspaces: t.shortcut.count, pattern: t.pattern)
+}
+let edges: [Edge] = plainEdges + templateEdges
 
 var edgeFailures = 0
 var latencies: [UInt64] = []

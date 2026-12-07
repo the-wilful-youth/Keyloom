@@ -356,7 +356,7 @@ or networking symbols). Its larger binary (templates, forms, IPC v2, input-sourc
 Measured, one run. The agent (`KeyloomAgent`, CDHash `c21faa32…`, ad-hoc + hardened runtime) was started directly
 (`open`), not by launchd, against a 1k test database. MacBookAir10,1 (M1), macOS 27.3 (26C5056a), on battery.
 Raw files: `Benchmarks/results/dataset-1000-20261206-234056.md`, `stress-20261206-234100.{md,log,cpu.raw}`,
-`idle-20261206-234257.{md,raw}`. The leaks result (0) is from the session record (docs/IMPLEMENTATION_TRACKER.md);
+`idle-20261206-234257.{md,raw}`. The leaks result (0) is from the RC session record;
 no raw file is committed for it.
 
 | Metric | Budget | RC 1.0.0 (4) | Status |
@@ -382,7 +382,7 @@ latency, launchd-started expansion latency (idle under launchd: §14), energy in
 
 Measured, one run (2026-12-07 01:25, AC power). Raw files: `Benchmarks/results/idle-20261207-012510.{md,raw}`
 (footprint 4,896 KB at start and end, CPU time unchanged). The leaks result is from the session record
-(docs/IMPLEMENTATION_TRACKER.md, 2026-12-07 01:00–01:27); no raw file is committed for it. The agent was build b9, signed with the local development certificate (`Keyloom Local
+(2026-12-07 01:00–01:27); no raw file is committed for it. The agent was build b9, signed with the local development certificate (`Keyloom Local
 Development`, hardened runtime) and started by launchd (`com.keyloom.agent`), against a session test database (not the 1k dataset; its size was not recorded for this run).
 MacBookAir10,1 (M1), macOS 27.3 (26C5056a). The agent sources were unchanged since the §13 build, so the §13
 expansion latency numbers still describe this agent; they were not re-measured under launchd.
@@ -402,7 +402,7 @@ Measured, one run, because S-04 added a front-app check to the plain expansion p
 (development certificate), pid 51561, started directly (not by launchd), 1k dataset (956 enabled snippets).
 MacBookAir10,1 (M1), macOS 27.3 (26C5056a), AC power. Raw files: `Benchmarks/results/dataset-1000-20261207-015943.md`,
 `stress-20261207-015947.{md,log,cpu.raw}`, `idle-20261207-020146.{md,raw}`. Latency percentiles and the leaks result
-(0) are from the session record (docs/IMPLEMENTATION_TRACKER.md, 2026-12-07 01:30).
+(0) are from the beta candidate session record (2026-12-07 01:30).
 
 | Metric | Budget | Beta candidate | Status |
 |---|---|---|---|

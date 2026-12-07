@@ -1,6 +1,6 @@
 # Compatibility
 
-**Only TextEdit on one Mac has been tested.** Every other entry is **untested**: its "expected" columns are hypotheses based on how the agent inserts text (synthetic CGEvent keystrokes: backspaces to erase the shortcut, Unicode text in chunks of up to 20 UTF-16 units, ← presses for `{cursor}`) and on known behaviour of app categories, not results. The manual session ([MANUAL_SESSION.md](MANUAL_SESSION.md) step 8; app list in [VALIDATION_PLAN.md](VALIDATION_PLAN.md) §2.3) fills the **Observed** columns. Reports from other Macs and apps are welcome (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) "Reporting a problem").
+**Only TextEdit on one Mac has been tested.** Every other entry is **untested**: its "expected" columns are hypotheses based on how the agent inserts text (synthetic CGEvent keystrokes: backspaces to erase the shortcut, Unicode text in chunks of up to 20 UTF-16 units, ← presses for `{cursor}`) and on known behaviour of app categories, not results. The app list in [VALIDATION_PLAN.md](VALIDATION_PLAN.md) §2.3 fills the **Observed** columns. Reports from other Macs and apps are welcome (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) "Reporting a problem").
 
 ## macOS and hardware
 
