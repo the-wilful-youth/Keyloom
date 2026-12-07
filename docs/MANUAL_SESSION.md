@@ -28,7 +28,7 @@ Contents: [0 Preconditions](#0-preconditions) · [1 Grants](#1-grants) · [2 Ses
 | Signing identity (ad-hoc / Apple Development / self-signed) | ad-hoc + hardened runtime (no Apple Development certificate on this Mac) |
 | Keyloom.app CDHash | `62d0dfd31f353914e842eb8316457de5b909a7f7` (CLI `68d5a314cddc7451572c5da79449b9b4519b6ba6`) |
 | KeyloomAgent.app CDHash | `75baabb3f262b4f94a6479d5d6c09a09fc348078` |
-| KeyloomBench.app path and CDHash | `/Users/Anurag/Anurag/Projects/Keyloom/.build/arm64-apple-macosx/release/KeyloomBench.app`, `9f9bbc30993cab047838b38258bc7d82dc2fb5d5` |
+| KeyloomBench.app path and CDHash | `.build/arm64-apple-macosx/release/KeyloomBench.app`, `9f9bbc30993cab047838b38258bc7d82dc2fb5d5` |
 | RC artifacts folder (DMG, ZIP, `SHA256SUMS.txt`) | `/private/tmp/claude-501/keyloom-dist/rc-1.0.0` (ZIP `4f0ea46a…2707`, DMG `6f68ab3c…fecb4`; temp folder, rebuilt if a reboot clears it) |
 | `Scripts/run-benchmarks.sh` (Agent G) present, and it targets the RC agent, not `.build/…/KeyloomAgent.app` | yes: run with `KEYLOOM_AGENT_APP="$AGENT"` (exported below) |
 | KeyloomBench `--probe-targets SECONDS` (Agent G, in the working tree; listen-only, needs only Input Monitoring) built into the RC bench | yes (bench rebuilt from the working tree) |
@@ -51,7 +51,7 @@ export RC=/private/tmp/claude-501/keyloom-dist/rc-1.0.0
 export APP=/Applications/Keyloom.app                    # after installing from the DMG in step 1
 export AGENT="$APP/Contents/Library/LoginItems/KeyloomAgent.app"
 export K="$APP/Contents/MacOS/keyloom"                  # the bundled CLI (needed for login-item commands)
-export BENCH=/Users/Anurag/Anurag/Projects/Keyloom/.build/arm64-apple-macosx/release/KeyloomBench.app
+export BENCH=.build/arm64-apple-macosx/release/KeyloomBench.app
 export T=/private/tmp/keyloom-session                   # all session data lives here
 mkdir -p "$T/db" "$T/results" "$T/docs"
 ```

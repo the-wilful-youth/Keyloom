@@ -23,7 +23,7 @@ the prompts.
 1. Go to the repository.
 
    ```sh
-   cd /Users/Anurag/Anurag/Projects/Keyloom
+   cd /path/to/Keyloom    # your clone of the repository
    ```
 
 2. Check the OpenSSL version. It must start with `OpenSSL 3`. If it says `LibreSSL`, stop: the setup script

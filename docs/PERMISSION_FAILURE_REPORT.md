@@ -1,6 +1,6 @@
 # Permission failure report: "Allow typing expansions" (PostEvent) on a fresh Mac
 
-Status: **open P1, public-beta blocker.** Code fix implemented and unit-tested, not yet verified on a fresh Mac.
+Status: **resolved by the build-14 onboarding (2026-12-07)**: verified on the developer Mac after targeted resets; reported working on the external 27.2.1 Mac (diagnostic evidence requested). See §9.
 Date: 2026-12-07. Build: release-signed 1.0.0-beta.1 build 10 (external test kit).
 
 ## 1. What happened
@@ -112,3 +112,28 @@ Files: `Sources/KeyloomAppModel/AgentMonitor.swift`, `Sources/KeyloomApp/Onboard
 3. Re-test on the external Mac: fresh onboarding, typing, upgrade, permission persistence.
 
 **Public beta: NO-GO** until a fresh Mac completes onboarding and expands text.
+
+## 9. Resolution (2026-12-07, build 14)
+
+Foreground experiment (`/private/tmp/claude-501/keyloom-permtest/`, disposable identities `com.keyloom.permtest.*`, macOS 27.3): every request returned
+"does not allow prompting", from the main app, the nested helper, the helper in the foreground and the launchd helper alike:
+- `AXIsProcessTrustedWithOptions(prompt)`: `noShow` / `notEntitled`;
+- `CGRequestListenEventAccess` and `CGRequestPostEventAccess`: `authValue=0, authReason=5`.
+
+So no native dialog is available to these apps on 27.3; grants always go to the requesting executable.
+
+Fix (build 14):
+- a single permission screen with two rows, each with Allow Access, which opens `?Privacy_ListenEvent` or `?Privacy_Accessibility`;
+- a draggable Keyloom Agent tile, with "+" as the fallback in Need help;
+- automatic detection through a fresh agent process, triggered on app activation, on `com.apple.tcc.access.changed`, and by a bounded 5 s / 60 s fallback;
+- one automatic agent restart after a grant;
+- Get Started only when both permissions are verified, otherwise Limited Mode.
+
+Developer Mac (27.3, after targeted `tccutil reset` of ListenEvent, PostEvent and Accessibility for com.keyloom.agent and com.keyloom.app):
+- the quarantined build 14 install completed onboarding through System Settings only;
+- the launchd agent is running;
+- `--diagnose` reports Input Monitoring and PostEvent preflight true;
+- the agent logged expansions;
+- **PASS**.
+
+External Mac (27.2.1): the maintainer reports it worked; the diagnostic report is pending.
