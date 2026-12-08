@@ -2,6 +2,7 @@
 // Darwin notification. Links CoreGraphics + Carbon.HIToolbox + libsqlite3 (no AppKit/SwiftUI).
 // Idles in CFRunLoopRun with no timers and no open database connection.
 import ApplicationServices
+import AudioToolbox // the alert sound when a multi-line expansion is refused in a terminal
 import Carbon.HIToolbox
 import CoreGraphics
 import Darwin
@@ -11,6 +12,9 @@ import KeyloomStorage
 import KeyloomTemplates
 import notify
 import os
+
+// Before anything opens a database: an invalid test-isolation marker stops the agent (fail closed).
+TestIsolation.enforce("KeyloomAgent")
 
 let log = Logger(subsystem: "com.keyloom.agent", category: "agent")
 /// Stamped on every event we post so our own tap ignores it (prevents recursive expansion).
@@ -45,37 +49,42 @@ private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keyst
 /// Reuses one private-state CGEventSource for the process lifetime (see CGEventInsertion).
 private let insertion: InsertionStrategy = CGEventInsertion(source: CGEventSource(stateID: .privateState), marker: selfMarker)
 
-/// Keys that move the caret or commit text: after them the buffer no longer reflects what precedes the caret.
-private let resetKeys: Set<Int> = [
-    kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape, kVK_ForwardDelete,
-    kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
-    kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
-]
+/// Secure Input as last observed (keystroke, click, context change). Keys are withheld from the tap while it is on, so
+/// a click is often the only event that shows it; any transition drops what was typed and invalidates pending results.
+private var secureInputActive = false
 
+private func noteSecureInput() {
+    let on = IsSecureEventInputEnabled()
+    guard on != secureInputActive else { return }
+    secureInputActive = on
+    typingGeneration &+= 1
+    formGeneration &+= 1
+    engine.reset()
+    publishStatus()
+}
+
+// Synthetic keys from other processes (A-04/K-22) are deliberately treated like typing: they do change the field, so
+// ignoring them would leave a stale buffer, and resetting on them would stop remote-desktop and assistive keyboards
+// (and the bench harness). Only our own marked insertion events are skipped.
 private func handleKeyDown(_ event: CGEvent) {
     if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
     typingGeneration &+= 1
     noteFormInput(event)
+    noteSecureInput() // also while paused, so the published notice stays current
     if paused { return } // nothing is matched or buffered while paused; resume starts from an empty buffer
     // IME composition: the keys are romanised input, not the final text, so they must never complete a shortcut.
     if inputMethodActive { engine.reset(); return }
     // Secure Input (password fields etc.): never track. macOS normally withholds these events anyway.
-    if IsSecureEventInputEnabled() { engine.reset(); return }
-    // Cmd/Ctrl chords are commands, not text. Option is kept: many layouts type characters with it.
-    if !event.flags.intersection([.maskCommand, .maskControl]).isEmpty { engine.reset(); return }
+    if secureInputActive { engine.reset(); return }
     let targetPID = event.getIntegerValueField(.eventTargetUnixProcessID)
     engine.target(targetPID)
     if exclusions.isExcluded(pid: targetPID, resolve: bundleIdentifier(ofPID:)) { engine.reset(); return }
 
-    let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
-    if keyCode == kVK_Delete { engine.backspace(); return }
-    if resetKeys.contains(keyCode) { engine.reset(); return }
-
     var length = 0
     event.keyboardGetUnicodeString(maxStringLength: uniChars.count, actualStringLength: &length, unicodeString: &uniChars)
-    // length 0 = dead key / composition in progress; control chars = not text. Be conservative and reset.
-    guard length > 0, !uniChars[0..<length].contains(where: { $0 < 0x20 || $0 == 0x7F }) else { engine.reset(); return }
-    if let hit = engine.type(String(utf16CodeUnits: uniChars, count: length)) {
+    // Chords, modified Delete, caret keys, dead keys and control characters reset (KeyEffect.classify).
+    let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+    if let hit = engine.key(code: code, flags: event.flags.rawValue, text: uniChars[0..<length]) {
         if hit.isTemplate { expandTemplate(hit, keyTarget: targetPID); return }
         // Plain text: return from the tap callback first; insertion runs on the next main-loop turn, after the same
         // context check as templates (typing generation, front app, pause, Secure Input, snippet unchanged; S-04).
@@ -86,7 +95,7 @@ private func handleKeyDown(_ event: CGEvent) {
                 log.info("plain expansion dropped: \(reason.rawValue, privacy: .public)")
                 return
             }
-            expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing)
+            expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing, target: targetPID)
         }
     }
 }
@@ -121,9 +130,14 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
                 say("template expansion failed") // detail only in the .private log line: messages can quote clipboard/field text (S10-04)
                 return
             }
+            // Refused before the counter commit too, so a blocked expansion leaves no counter gap.
+            if blockedInTerminal(out.text + hit.trailing, target: keyTarget) {
+                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } }
+                return
+            }
             let type = {
                 let left = out.cursorFromEnd.map { $0 + hit.trailing.count } ?? 0
-                expand(deleting: hit.deleteCount, insert: out.text + hit.trailing, cursorLeft: left)
+                expand(deleting: hit.deleteCount, insert: out.text + hit.trailing, cursorLeft: left, target: keyTarget)
             }
             guard let store else { type(); return }
             templateQueue.async {
@@ -203,19 +217,46 @@ private func readClipboardText() -> String? {
     return String(data: data as Data, encoding: .utf8)
 }
 
+/// The last expansion was blocked by TerminalSafety (published as AgentStatus.multilineBlocked).
+private var multilineBlocked = false
+/// One-entry pid → bundle ID cache for the terminal check (main thread).
+/// shortcut: a pid reused by another app while the cache holds it keeps the old answer until the pid changes; rare.
+private var terminalCheckPID: Int64 = -1
+private var terminalCheckBundle: String?
+
+/// TerminalSafety, checked before anything is erased: multi-line text into a terminal is refused, with a beep and the
+/// published flag (the menu bar explains it). `target` is the key's target process; 0 falls back to the front window.
+func blockedInTerminal(_ text: String, target: Int64) -> Bool {
+    // Single-line text (almost every expansion) costs one scan and no process lookup.
+    guard TerminalSafety.hasLineBreak(text) else { return false }
+    let pid = target > 0 ? target : Int64(frontWindowOwnerPID() ?? 0)
+    if pid != terminalCheckPID { terminalCheckPID = pid; terminalCheckBundle = bundleIdentifier(ofPID: pid) }
+    guard TerminalSafety.blocks(text, inApp: terminalCheckBundle) else { return false }
+    engine.reset()
+    log.notice("multi-line expansion not typed: the target is a terminal") // never log shortcut or body
+    AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
+    if !multilineBlocked { multilineBlocked = true; publishStatus() }
+    return true
+}
+
 /// shortcut: synthetic-keystroke insertion only (InsertionStrategy); AX and clipboard strategies come later.
 /// `cursorLeft` presses ← that many times afterwards (grapheme clusters after the template's {cursor}).
-func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0) {
+/// Returns whether the text was typed.
+@discardableResult
+func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0, target: Int64) -> Bool {
+    if blockedInTerminal(text, target: target) { return false }
     // Checked per match (rare), not per keystroke: a later grant takes effect without a relaunch.
     let postGranted = CGPreflightPostEventAccess()
     if postGranted != lastPostGranted { lastPostGranted = postGranted; publishStatus() }
     guard postGranted else {
         log.notice("match detected; PostEvent unavailable, expansion skipped")
         fputs("KeyloomAgent: match detected; PostEvent unavailable, expansion skipped\n", stderr)
-        return
+        return false
     }
     insertion.insert(deleting: count, text: text, cursorLeft: cursorLeft)
     log.debug("expansion performed") // never log shortcut or body
+    if multilineBlocked { multilineBlocked = false; publishStatus() }
+    return true
 }
 
 private let callback: CGEventTapCallBack = { _, type, event, _ in
@@ -223,17 +264,42 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
     case .keyDown:
         handleKeyDown(event)
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
+        // Keys were missed while disabled: whatever was typed is stale.
         typingGeneration &+= 1
         formGeneration &+= 1
         engine.reset()
-        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-        log.notice("event tap re-enabled after system disabled it")
+        tapDisabled()
     default:
         typingGeneration &+= 1
         noteFormInput(event)
         engine.reset() // mouse click: caret may have moved
+        noteSecureInput()
     }
     return Unmanaged.passUnretained(event) // ignored for listen-only taps
+}
+
+private var tapBackoff = TapReenableBackoff()
+
+/// Input Monitoring revoked: stop matching for good (a re-grant needs a relaunch) and say so in the status. Otherwise
+/// re-enable, with backoff if the system keeps disabling the tap (K-29). Main thread.
+private func tapDisabled() {
+    guard let tap else { return }
+    if !CGPreflightListenEventAccess() {
+        CGEvent.tapEnable(tap: tap, enable: false)
+        log.error("Input Monitoring revoked; exiting (77) like a start without the grant")
+        engine.reset()
+        // Exit rather than linger: a later publishStatus() would drop the denial and the app would show "running".
+        // launchd doesn't restart exit 77 (KeepAlive = crashes only); a re-grant plus Start brings it back.
+        publishStatus(AgentStatus(inputMonitoringDenied: true))
+        exit(77)
+    }
+    let delay = tapBackoff.delay(now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+    let enable = {
+        engine.reset() // nothing seen while disabled may stay in the buffer
+        CGEvent.tapEnable(tap: tap, enable: true)
+        log.notice("event tap re-enabled after system disabled it")
+    }
+    if delay == 0 { enable() } else { DispatchQueue.main.asyncAfter(deadline: .now() + .nanoseconds(Int(delay)), execute: enable) }
 }
 
 // Only CoreGraphics APIs are used, so the gates are the two CG/TCC checks, not AXIsProcessTrusted().
@@ -352,7 +418,8 @@ private func requestReload() {
 
 /// Publishes the agent's state for the app (`AgentStatus`, Darwin notify state + post). Called on changes only.
 private func publishStatus(_ status: AgentStatus? = nil) {
-    let s = status ?? AgentStatus(pid: getpid(), running: true, paused: paused, postEventDenied: !lastPostGranted)
+    let s = status ?? AgentStatus(pid: getpid(), running: true, paused: paused, postEventDenied: !lastPostGranted,
+                                  secureInputActive: secureInputActive, multilineBlocked: multilineBlocked)
     notify_set_state(statusToken, s.state)
     notify_post(AgentStatus.notificationName)
 }
@@ -537,6 +604,7 @@ observeContextChanges { inputSourceChanged in
     typingGeneration &+= 1
     formGeneration &+= 1
     engine.reset()
+    noteSecureInput() // screen lock/unlock toggles Secure Input
 }
 
 // Graceful shutdown (launchd stop, `keyloom agent stop`, logout, Ctrl-C): stop listening and exit 0. Dispatch signal

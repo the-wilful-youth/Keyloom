@@ -117,7 +117,7 @@ func probeTargets(seconds: Int) -> Never {
 let probeSeconds = arg("--probe-targets", 0)
 if probeSeconds > 0 { probeTargets(seconds: probeSeconds) }
 
-enum Key { case text(String), code(CGKeyCode) }
+enum Key { case text(String), code(CGKeyCode), chord(CGKeyCode, CGEventFlags) }
 func keys(_ s: String) -> [Key] { s.map { .text(String($0)) } }
 
 func post(_ k: Key, marker: Int64) {
@@ -127,10 +127,10 @@ func post(_ k: Key, marker: Int64) {
         case .text(let s):
             e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
             let u = Array(s.utf16); e?.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
-        case .code(let c):
+        case .code(let c), .chord(let c, _):
             e = CGEvent(keyboardEventSource: nil, virtualKey: c, keyDown: down)
         }
-        e?.flags = []
+        if case .chord(_, let flags) = k { e?.flags = flags } else { e?.flags = [] }
         e?.setIntegerValueField(.eventSourceUserData, value: marker)
         e?.post(tap: .cghidEventTap)
     }
@@ -218,6 +218,7 @@ let templateCases: [TemplateCase] = [
 // Split into typed parts: older Swift compilers (CI macos-15) time out type-checking one large literal + map.
 let backspaceSeq: [Key] = keys("/kx") + [Key.code(kDelete)] + keys("l")
 let caretSeq: [Key] = keys("/k") + [Key.code(kLeft)] + keys("l")
+let wordDeleteSeq: [Key] = keys(" see you brbx") + [Key.chord(kDelete, .maskAlternate)] + keys(" ") // K-01
 let plainEdges: [Edge] = [
     .init(name: "plain shortcut", seq: keys("/kl"), marker: benchMarker, expect: true),
     .init(name: "rapid burst prefix 'abc/kl'", seq: keys("abc/kl"), marker: benchMarker, expect: true),
@@ -235,6 +236,8 @@ let plainEdges: [Edge] = [
     .init(name: "disabled snippet '/off' must not expand", seq: keys("/off"), marker: benchMarker, expect: false),
     // Phase 10
     .init(name: "delimiter punctuation 'brb.'", seq: keys(" brb."), marker: benchMarker, expect: true, text: "be right back.", backspaces: 4),
+    // beta.2
+    .init(name: "word delete 'see you brbx⌥⌫␣' must not expand", seq: wordDeleteSeq, marker: benchMarker, expect: false),
 ]
 let templateEdges: [Edge] = templateCases.map { (t: TemplateCase) -> Edge in
     Edge(name: "template \(t.name)", seq: keys(t.shortcut), marker: benchMarker, expect: true,

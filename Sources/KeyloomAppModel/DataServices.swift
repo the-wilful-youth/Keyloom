@@ -151,6 +151,10 @@ public final class ExclusionsModel {
     public func load() { perform(notify: false) { _ in } }
     public func add(_ app: App) { perform { try $0.setExcluded(bundleID: app.bundleID, name: app.name, excluded: true) } }
     public func remove(_ app: App) { perform { try $0.setExcluded(bundleID: app.bundleID, name: app.name, excluded: false) } }
+    /// The conservative defaults (password managers, Keychain Access), seeded once per database (security review A-02).
+    public nonisolated static var defaultApps: [App] { SnippetStore.defaultExcludedApps.map { App(bundleID: $0.bundleID, name: $0.name) } }
+    /// Re-adds any default the user removed; other exclusions and custom names are kept.
+    public func restoreDefaults() { perform { try $0.restoreDefaultExclusions() } }
 
     private func perform(notify: Bool = true, _ body: (SnippetStore) throws -> Void) {
         do {

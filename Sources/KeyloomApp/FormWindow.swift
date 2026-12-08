@@ -224,7 +224,7 @@ private struct FormPanelContent: View {
         case .editing, .submitting:
             FormView(session: session, onSubmit: submit, onCancel: cancel).frame(minWidth: 420, minHeight: 320)
         case .contextLost(let text):
-            outcome("Not typed", detail: "The app you were typing in couldn't be confirmed, so nothing was typed. If the snippet uses a counter, a number may have been skipped (never repeated). You can copy the result and paste it yourself.",
+            outcome("Not typed", detail: "Nothing was typed: the app you were typing in couldn't be confirmed, or the result has several lines and the app is a terminal, where each line could run as a command. If the snippet uses a counter, a number may have been skipped (never repeated). You can copy the result and paste it yourself.",
                     symbol: "doc.on.clipboard") {
                 ScrollView { Text(text).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 180)

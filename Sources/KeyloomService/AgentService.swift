@@ -247,52 +247,98 @@ public enum AgentService {
     /// ≥ 1 s or exited by itself (the agent's exit 77 without permission, the login starter's exit 0). `.unverified`:
     /// no spawn of the new registration was seen (kickstart failed, launchctl timed out or its output wasn't understood).
     static func spawnCheck(_ label: String, launchctl: ([String]) -> (status: Int32, output: String) = { launchctl($0) }) async -> SpawnCheck {
-        let target = "gui/\(getuid())/\(label)"
-        let first = launchctl(["print", target])
-        if first.status == launchctlTimedOut { return .unverified }
-        let before = spawnState(first.output).runs
-        let start = ContinuousClock.now
-        var kicked = false
-        while ContinuousClock.now - start < .seconds(3) {
-            if !kicked { // the job may take a moment to appear
-                let k = launchctl(["kickstart", target])
-                if k.status == launchctlTimedOut { return .unverified }
-                kicked = k.status == 0
-            }
-            let p = launchctl(["print", target])
-            if p.status == launchctlTimedOut { return .unverified }
-            let s = spawnState(p.output)
-            // Judge only a finished or settled spawn: right after kickstart launchd reports "spawn scheduled",
-            // "spawning" or "xpcproxy" (runs already bumped) before AMFI has had its say (R1).
-            if kicked, s.runs > before {
-                if s.exited { return s.killedBySystem ? .rejected : .accepted }
-                if s.running, ContinuousClock.now - start >= .seconds(1) { return .accepted }
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        // No new spawn seen, e.g. a RunAtLoad job (the login starter) spawned by its registration, killed and briefly
+        guard let o = observeSpawn("gui/\(getuid())/\(label)", kickstart: ["kickstart"], launchctl: launchctl) else { return .unverified }
+        // No settled spawn seen, e.g. a RunAtLoad job (the login starter) spawned by its registration, killed and briefly
         // dropped by launchd so kickstart failed. Called only right after a (re-)registration, so a spawn on record
         // belongs to the new registration: judge that one.
-        let last = launchctl(["print", target])
-        if last.status == launchctlTimedOut { return .unverified }
-        let s = spawnState(last.output)
+        let s = o.state
         if s.runs > 0, s.exited { return s.killedBySystem ? .rejected : .accepted }
         if s.runs > 0, s.running { return .accepted }
         return .unverified
     }
 
-    /// The fields of `launchctl print` the spawn check needs. Only the job's own lines (one tab deep) count: nested
-    /// endpoint and event sections have their own `state =` lines.
-    static func spawnState(_ out: String) -> (runs: Int, running: Bool, exited: Bool, killedBySystem: Bool) {
-        var runs = 0, running = false, exited = false, killed = false
+    struct SpawnObservation {
+        /// The settled spawn, or the job's state at the end of the window.
+        var state: SpawnState
+        /// A spawn after the kickstart exited or ran ≥ 1 s.
+        var settled: Bool
+        var kickstart: (status: Int32, output: String)
+    }
+
+    /// Kickstarts `target` (`kickstart` = the launchctl verb and flags) and watches its next spawn for up to `window`.
+    /// Blocking and bounded (≤ window + the launchctl timeouts); nil if launchctl timed out.
+    static func observeSpawn(_ target: String, kickstart: [String], launchctl: ([String]) -> (status: Int32, output: String),
+                             window: Duration = .seconds(3)) -> SpawnObservation? {
+        let first = launchctl(["print", target])
+        if first.status == launchctlTimedOut { return nil }
+        let before = spawnState(first.output).runs
+        let start = ContinuousClock.now
+        var kick: (status: Int32, output: String) = (-1, "")
+        while ContinuousClock.now - start < window {
+            if kick.status != 0 { // the job may take a moment to appear
+                kick = launchctl(kickstart + [target])
+                if kick.status == launchctlTimedOut { return nil }
+            }
+            let p = launchctl(["print", target])
+            if p.status == launchctlTimedOut { return nil }
+            let s = spawnState(p.output)
+            // Judge only a finished or settled spawn: right after kickstart launchd reports "spawn scheduled",
+            // "spawning" or "xpcproxy" (runs already bumped) before AMFI has had its say (R1).
+            if kick.status == 0, s.runs > before, s.exited || (s.running && ContinuousClock.now - start >= .seconds(1)) {
+                return SpawnObservation(state: s, settled: true, kickstart: kick)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let last = launchctl(["print", target])
+        if last.status == launchctlTimedOut { return nil }
+        return SpawnObservation(state: spawnState(last.output), settled: false, kickstart: kick)
+    }
+
+    /// The fields of `launchctl print` the checks need. Only the job's own lines (one tab deep) count: nested endpoint
+    /// and event sections have their own `state =` lines.
+    struct SpawnState: Equatable {
+        var runs = 0
+        var pid: Int32?
+        var running = false
+        var exited = false
+        /// Neither running nor exited: "spawn scheduled", "spawning", "xpcproxy".
+        var inProgress = false
+        var killedBySystem = false
+        var reason: String?
+        var exitCode: Int?
+        var signal: String?
+    }
+
+    static func spawnState(_ out: String) -> SpawnState {
+        var s = SpawnState()
         for line in out.split(separator: "\n") where line.hasPrefix("\t") && !line.hasPrefix("\t\t") {
             let t = line.dropFirst()
-            if t.hasPrefix("runs = ") { runs = Int(t.dropFirst(7)) ?? 0 }
-            if t == "state = running" { running = true }
-            if t == "state = not running" { exited = true }
-            if t.hasPrefix("last exit reason = OS_REASON_") { killed = true }
+            func value(_ key: String) -> Substring? { t.hasPrefix(key) ? t.dropFirst(key.count) : nil }
+            if let v = value("runs = ") { s.runs = Int(v) ?? 0 }
+            if let v = value("pid = ") { s.pid = Int32(v) }
+            if let v = value("state = ") {
+                s.running = v == "running"
+                s.exited = v == "not running"
+                s.inProgress = !s.running && !s.exited
+            }
+            if let v = value("last exit reason = "), v.hasPrefix("OS_REASON_") { s.killedBySystem = true; s.reason = String(v) }
+            if let v = value("last exit code = ") { s.exitCode = Int(v.prefix { $0 != ":" }) } // "77: EX_NOPERM", "(never exited)"
+            if let v = value("last terminating signal = ") { s.signal = String(v) }
         }
-        return (runs, running, exited, killed)
+        return s
+    }
+
+    /// The shared state model for one `launchctl print` of a job.
+    static func classify(_ s: SpawnState) -> AgentState {
+        if s.running { return .running(pid: s.pid) }
+        if s.inProgress { return .starting }
+        if s.killedBySystem { return .terminated("macOS stopped it at launch (\(s.reason ?? "system"))") }
+        if let signal = s.signal { return .terminated("crashed (\(signal))") }
+        switch s.exitCode {
+        case 77?: return .permissionDenied
+        case nil, 0?: return .stopped
+        case let code?: return .startupFailed("exited with code \(code)")
+        }
     }
 
     static func recordURL(_ plist: String) -> URL { supportDirectory.appendingPathComponent("registered-\(plist)") }
@@ -333,20 +379,76 @@ public enum AgentService {
     /// Whether launchd reports the agent job's process running.
     public static var isRunning: Bool { spawnState(launchctl(["print", target]).output).running }
 
-    /// Starts the job if it isn't running (e.g. after a permission grant, since exit 77 isn't restarted). A user start
-    /// clears the crash-loop history, so a stopped-after-crashes agent gets a fresh set of attempts.
-    @discardableResult public static func start() -> (status: Int32, output: String) {
-        clearCrashLoop()
-        if !isLoaded, isInsideAppBundle { // manual start doesn't require login start
-            do { try install() } catch { return (-1, "could not register the background agent: \(error.localizedDescription)") }
-        }
-        return launchctl(["kickstart", target])
+    /// The agent job's state according to launchd (one `launchctl print`, blocking ≤ 5 s), plus the crash-loop marker and,
+    /// inside an installed Keyloom.app, a stale registration record.
+    public static var state: AgentState {
+        state(print: launchctl(["print", target]), crashLoop: stoppedAfterCrashLoop, recordStale: registrationRecordStale)
     }
 
-    /// Kills and restarts the job.
-    @discardableResult public static func restart() -> (status: Int32, output: String) {
+    static func state(print p: (status: Int32, output: String), crashLoop: Bool, recordStale: Bool) -> AgentState {
+        if p.status == launchctlTimedOut { return .startupFailed("could not read the job state: \(p.output)") }
+        let s = p.status == 0 ? classify(spawnState(p.output)) : .stopped // not loaded = not registered
+        if s.isRunning || s == .starting { return s }
+        if recordStale {
+            return .reconciliationRequired("Keyloom.app changed since the agent was registered; run `keyloom agent start` or open Keyloom")
+        }
+        if crashLoop, s == .stopped { return .terminated("stopped itself after repeated crashes") }
+        return s
+    }
+
+    /// The enabled agent job was registered by another build than this installed Keyloom.app (reconcile pending).
+    static var registrationRecordStale: Bool {
+        guard isInsideAppBundle, isInstalledCopy(Bundle.main.bundlePath), status == .enabled, let id = identity(plistName)
+        else { return false }
+        return (try? String(contentsOf: recordURL(plistName), encoding: .utf8)) != id
+    }
+
+    /// Starts the job if it isn't running (e.g. after a permission grant, since exit 77 isn't restarted) and reports what
+    /// the start produced, not just that launchctl accepted it: blocking, at most ~3 s plus the launchctl timeouts. A user
+    /// start clears the crash-loop history, so a stopped-after-crashes agent gets a fresh set of attempts.
+    @discardableResult public static func start() -> AgentState {
         clearCrashLoop()
-        return launchctl(["kickstart", "-k", target])
+        if !isLoaded, isInsideAppBundle { // manual start doesn't require login start
+            do { try install() } catch { return .startupFailed("could not register the background agent: \(error.localizedDescription)") }
+        }
+        return verifiedStart(target, restart: false, launchctl: { launchctl($0) })
+    }
+
+    /// Kills and restarts the job; verified like `start()`.
+    @discardableResult public static func restart() -> AgentState {
+        clearCrashLoop()
+        return verifiedStart(target, restart: true, launchctl: { launchctl($0) })
+    }
+
+    /// Kickstarts `target` (killing a running process first if `restart`) and maps the observed spawn onto AgentState.
+    static func verifiedStart(_ target: String, restart: Bool, launchctl: ([String]) -> (status: Int32, output: String),
+                              window: Duration = .seconds(3)) -> AgentState {
+        if !restart {
+            let now = spawnState(launchctl(["print", target]).output)
+            if now.running { return .running(pid: now.pid) } // kickstart would be a no-op
+        }
+        let kickstart = restart ? ["kickstart", "-k"] : ["kickstart"]
+        guard let o = observeSpawn(target, kickstart: kickstart, launchctl: launchctl, window: window) else {
+            // A launchctl call hit its timeout (e.g. right after a re-registration). Read the job once more (bounded)
+            // and report what it shows, e.g. exit 77 → permission needed, instead of a generic timeout.
+            let after = launchctl(["print", target])
+            if after.status != launchctlTimedOut {
+                let s = spawnState(after.output)
+                if s.runs > 0 || s.running {
+                    let state = classify(s)
+                    if state != .stopped { return state }
+                }
+            }
+            return .startupFailed("launchctl timed out; the start could not be confirmed")
+        }
+        guard o.kickstart.status == 0 else {
+            let output = o.kickstart.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .startupFailed("launchctl kickstart failed (\(o.kickstart.status))\(output.isEmpty ? "" : ": \(output)")")
+        }
+        // An unsettled observation may show an older spawn's exit, which says nothing about this start.
+        guard o.settled else { return o.state.inProgress ? .starting : .startupFailed("no start was seen within \(window)") }
+        let state = classify(o.state)
+        return state == .stopped ? .startupFailed("it exited right after starting (code 0)") : state
     }
 
     // MARK: crash-loop state (written by the agent, see StartHistory)

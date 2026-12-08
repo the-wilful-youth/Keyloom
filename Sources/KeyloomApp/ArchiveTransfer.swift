@@ -76,7 +76,8 @@ enum ArchiveTransfer {
         }
     }
 
-    static func runRestore(agent: AgentMonitor) {
+    static func runRestore(model: AppModel) {
+        let agent = model.agent
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.message = "Choose a Keyloom backup"
@@ -94,8 +95,15 @@ enum ArchiveTransfer {
             confirm.addButton(withTitle: "Restore")
             confirm.addButton(withTitle: "Cancel")
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
-            let kept = try ArchiveService.restore(from: url)
-            inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
+            // Validated restore off the main thread; refuses while another data operation runs.
+            Task { @MainActor in
+                do {
+                    let kept = try await model.restoreBackup(from: url)
+                    inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
+                } catch {
+                    inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
+                }
+            }
         } catch {
             inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
         }
@@ -134,9 +142,13 @@ enum ArchiveTransfer {
         second.addButton(withTitle: "Cancel")
         second.buttons.first?.hasDestructiveAction = true
         guard second.runModal() == .alertFirstButtonReturn else { return }
-        let problems = model.deleteAllLocalData(removeSyncKey: key.state == .on, removeLoginItems: login.state == .on)
-        if problems.isEmpty { inform("All local data was deleted.") }
-        else { inform("Some data couldn't be deleted.", detail: problems.joined(separator: "\n"), style: .warning) }
+        let removeKey = key.state == .on, removeLogin = login.state == .on
+        // Off the main thread: stops the agent (bounded) first and deletes nothing if it can't be confirmed stopped.
+        Task { @MainActor in
+            let problems = await model.deleteAllLocalData(removeSyncKey: removeKey, removeLoginItems: removeLogin)
+            if problems.isEmpty { inform("All local data was deleted.") }
+            else { inform("Some data couldn't be deleted.", detail: problems.joined(separator: "\n"), style: .warning) }
+        }
     }
 
     static func inform(_ message: String, detail: String = "", style: NSAlert.Style = .informational) {

@@ -37,6 +37,10 @@ CI needs no keyboard permissions, signing certificates, Apple Developer membersh
 
 ## Validation status
 
+Runtime checks that can't run in CI are tracked one per row in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md).
+
+Application compatibility is automated by the [compatibility harness](compat-harness.md) (`Scripts/compat-run.sh`). Under the incremental testing policy (AGENTS.md), run it only for changes that affect insertion, matching or app interaction, or for an approved release candidate.
+
 What has been checked at runtime, beyond the automated tests. Nothing is described as verified unless it was. Status as of 1.0.0-beta.1 (build 15).
 
 ### Verified
@@ -77,5 +81,23 @@ On macOS 27.3 (26C5056a), Apple M1 (MacBookAir10,1), with test databases:
 - **UI:** the full walkthrough, VoiceOver and keyboard navigation, icons in light and dark menu bars.
 - **Security checks on the running agent:** an unsigned XPC client, `DYLD_INSERT_LIBRARIES` against the hardened runtime, no network activity with sync on.
 - **Fixed in code, not re-checked at runtime:** the `launchctl` output race, `launchctl` calls moved off the main thread, Delete All Local Data stopping the agent before erasing.
+- **beta.2 typing-buffer fixes, simulated-event tests only:** ⌥⌫/⌘⌫/⌃⌫/⇧⌫ reset (bench edge "word delete", matrix B1); Secure Input status bit set by a click into a password field and cleared on the next key; tap re-enable backoff and the revoked-Input-Monitoring path (tap left disabled, `inputMonitoringDenied` published).
 
 When you run one of these, record the result here (what, build, macOS version, Mac model, outcome) and move it to *Verified* or *Reported*.
+
+### Deferred validation
+
+Not yet verified on hardware (tracked in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md)):
+- app-compatibility run beyond TextEdit;
+- editor smart-quote behaviour;
+- form-panel focus and template-editor VoiceOver;
+- Indic/Thai multi-keystroke characters;
+- remote desktop/VM handling of keycode-0 events;
+- browser address-bar autocomplete;
+- permission revocation while running;
+- sleep/wake, logout/login, fast user switching;
+- hardened-runtime injection, Secure Input and pasteboard prompts;
+- macOS 14/15/26 and Intel;
+- non-US layouts and IMEs;
+- 30-minute idle;
+- end-to-end 100k snippets with the real agent.

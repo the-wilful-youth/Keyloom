@@ -26,6 +26,28 @@ When finished: report the branch, the changed files grouped by logical change, a
 - Record every deferred test in `docs/development/testing.md` ("Validation status" section). Never describe something as validated unless it was.
 - Known correctness and security defects are fixed when found, not deferred.
 
+## Incremental testing policy (permanent)
+
+Test what changed, reuse what didn't. Development time goes to features, product maturity, usability and performance,
+not to repeating validation.
+
+- **Targeted tests only:**
+  - Test only when a new feature, bug fix or architectural change is implemented.
+  - Test the new functionality and the components it directly affects.
+  - Reuse earlier results for unchanged components, citing where they were recorded.
+- **No repeats without a relevant change:**
+  - Don't re-test validated, unchanged functionality.
+  - Don't re-run the compatibility harness, performance benchmarks, permission tests or manual validation sessions unless a relevant implementation change calls for it.
+- **Full-system regression:** only for major architectural changes or a release candidate the maintainer explicitly approves.
+- **No new release gates** without the maintainer's explicit approval.
+- **Manual involvement:**
+  - Ask for the maintainer's help only when it's physically unavoidable.
+  - Batch whatever is necessary into one short session.
+- **Known limitations:** document them, in `docs/VALIDATION_BACKLOG.md` and the release notes. Don't investigate them repeatedly without an implementation plan.
+- **Fast checks:** compilation and the fast unit tests (`swift build`, `Scripts/test.sh`, `Scripts/test-cli.sh`) are still part of every change.
+
+All Git, security, privacy, signing and resource-efficiency rules in this file still apply.
+
 ## Architecture budgets (non-negotiable)
 
 - **Agent:** idle CPU < 0.1 % with 0 idle wakeups, < 10 MiB footprint at 1,000 snippets, expansion p95 < 20 ms.

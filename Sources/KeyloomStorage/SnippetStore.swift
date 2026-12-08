@@ -32,8 +32,14 @@ public final class SnippetStore {
     var statements: [String: OpaquePointer] = [:]
     public private(set) var deviceID = ""
 
-    /// `KEYLOOM_DB` overrides the location (tests, benchmark datasets).
+    /// `KEYLOOM_DB` overrides the location (tests, benchmark datasets). A test-isolation marker (TestIsolation) takes
+    /// precedence and fails closed: an invalid marker yields a path that can't be opened, never the real database.
     public static func defaultURL() -> URL {
+        switch TestIsolation.resolve() {
+        case .success(let test?): return test
+        case .failure: return URL(fileURLWithPath: "/dev/null/keyloom-test-isolation-refused.sqlite3")
+        case .success(nil): break
+        }
         if let p = ProcessInfo.processInfo.environment["KEYLOOM_DB"], !p.isEmpty { return URL(fileURLWithPath: p) }
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Keyloom/keyloom.sqlite3")
@@ -106,6 +112,7 @@ public final class SnippetStore {
                 try exec("DELETE FROM meta WHERE key = 'sync_applying'")
             }
             deviceID = try scalarText("SELECT value FROM meta WHERE key = 'device_id'") ?? ""
+            try seedDefaultExclusionsIfNeeded()
         } catch {
             close()
             throw error
@@ -172,6 +179,9 @@ public final class SnippetStore {
     /// mtime (and repair replaces the inode), so equal stamps mean nothing to re-read.
     public struct FileStamp: Equatable, Sendable {
         let device, inode, size, mtimeNs, ctimeNs: Int64
+
+        /// Same file (device and inode): false after restore or repair renamed a new file over the path, or a deletion.
+        public func isSameFile(as other: FileStamp?) -> Bool { other.map { device == $0.device && inode == $0.inode } ?? false }
     }
 
     public static func fileStamp(_ url: URL = defaultURL()) -> FileStamp? {
@@ -769,8 +779,7 @@ public final class SnippetStore {
         for name in extras.folders where (try? createFolder(name)) != nil { out.folders += 1 }
         for s in snippets where (try? insert(s)) != nil { out.snippets += 1 }
         for v in extras.variables {
-            try setVariable(v.name, to: v.value)
-            if v.synced || v.sensitive { try setVariableFlags(name: v.name, synced: v.synced, sensitive: v.sensitive) }
+            try setVariable(v.name, to: v.value, synced: v.synced, sensitive: v.sensitive)
             out.variables += 1
         }
         try transaction {

@@ -22,6 +22,8 @@
 | [Architecture](development/architecture.md) | processes, modules, design decisions (ADRs), data flow, lifecycle |
 | [Building](development/building.md) | build commands, local signing, branches, CI, branch protection |
 | [Testing](development/testing.md) | test commands, CI, validation status, known defects |
+| [Compatibility harness](development/compat-harness.md) | automated multi-app compatibility runs |
+| [Validation backlog](VALIDATION_BACKLOG.md) | deferred runtime and hardware checks |
 | [Benchmarks](development/benchmarks.md) | methodology and current measurements |
 | [Code signing](development/code-signing.md) | development vs release identities, why ad-hoc is unsupported, measurements |
 | [Background agent](development/background-agent.md) | SMAppService registration, TCC attribution, update reconcile, recovery |
@@ -38,6 +40,7 @@
 
 ## Releases
 
+- [1.0.0-beta.2 (draft)](RELEASE_NOTES_1.0.0-beta.2.md)
 - [1.0.0-beta.1](releases/1.0.0-beta.1.md)
 - [Changelog](../CHANGELOG.md)
 

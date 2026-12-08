@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 . Scripts/sign-id.sh
 # Rewrite source paths compiled into the binaries (#file/#filePath, debug info): they would otherwise publish the
 # builder's home folder and account name in every release.
-FLAGS="-c release -Xswiftc -file-prefix-map -Xswiftc $PWD=/keyloom"
+FLAGS="-c release -Xswiftc -file-prefix-map -Xswiftc $PWD=/keyloom -Xcc -ffile-prefix-map=$PWD=/keyloom" # C targets too (CKeyloomSQLite)
 [ -n "${KEYLOOM_SCRATCH:-}" ] && FLAGS="$FLAGS --scratch-path $KEYLOOM_SCRATCH"
 for a in ${KEYLOOM_ARCHS:-}; do FLAGS="$FLAGS --arch $a"; done
 # shortcut: FLAGS is word-split, so KEYLOOM_SCRATCH must not contain spaces; switch to arrays if that ever matters.

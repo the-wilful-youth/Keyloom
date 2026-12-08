@@ -90,11 +90,13 @@ private struct ExpansionSettings: View {
                     }
                 }
                 Button("Add App…", action: addApp)
+                Button("Restore Default Exclusions") { exclusions.restoreDefaults() }
+                    .help("Adds the password apps Keyloom excludes by default back to this list")
                 if let error = exclusions.error { Text(error).foregroundStyle(.red).font(.caption) }
             } header: {
                 Text("Excluded apps")
             } footer: {
-                Text("Keyloom never expands shortcuts while one of these apps is in front.").font(.caption).foregroundStyle(.secondary)
+                Text("Keyloom never expands shortcuts while one of these apps is in front. Elsewhere, it also stops while macOS Secure Input is on, which many (not all) password fields turn on.").font(.caption).foregroundStyle(.secondary)
             }
             Section("How triggers work") {
                 Text("Immediate shortcuts expand as soon as the last character is typed. If two shortcuts end the same way, the longer one wins.")
@@ -121,6 +123,8 @@ private struct TemplateSettings: View {
     @State private var data = TemplateData()
     @State private var newName = ""
     @State private var newValue = ""
+    @State private var counterToReset: String?
+    @State private var variableToRemove: String?
 
     var body: some View {
         Form {
@@ -136,7 +140,7 @@ private struct TemplateSettings: View {
                             Toggle("Sync", isOn: Binding(get: { variable.synced },
                                                          set: { data.setFlags(variable.name, synced: $0, sensitive: variable.sensitive) }))
                                 .toggleStyle(.checkbox).help("Share this variable with your other Macs when sync is set up")
-                            Button(role: .destructive) { data.setVariable(variable.name, nil) } label: { Image(systemName: "minus.circle") }
+                            Button(role: .destructive) { variableToRemove = variable.name } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless).help("Remove variable").accessibilityLabel("Remove \(variable.name)")
                         }
                     }
@@ -160,7 +164,7 @@ private struct TemplateSettings: View {
                     LabeledContent(counter.name) {
                         HStack {
                             Text("last: \(counter.value)").monospacedDigit().foregroundStyle(.secondary)
-                            Button("Reset") { data.setCounter(counter.name, nil) }.buttonStyle(.borderless)
+                            Button("Reset…") { counterToReset = counter.name }.buttonStyle(.borderless)
                         }
                     }
                 }
@@ -173,6 +177,20 @@ private struct TemplateSettings: View {
         }
         .formStyle(.grouped)
         .task { data.load() }
+        .confirmationDialog("Reset counter “\(counterToReset ?? "")”?", isPresented: presented($counterToReset),
+                            presenting: counterToReset) { name in
+            Button("Reset", role: .destructive) { data.setCounter(name, nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The next expansion inserts 1. Numbers already used may be repeated.")
+        }
+        .confirmationDialog("Remove variable “\(variableToRemove ?? "")”?", isPresented: presented($variableToRemove),
+                            presenting: variableToRemove) { name in
+            Button("Remove", role: .destructive) { data.setVariable(name, nil) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Templates that use it insert their default, or fail if they have none. This can't be undone.")
+        }
     }
 }
 
@@ -297,7 +315,7 @@ private struct TransferSettings: View {
             Section {
                 Button("Back Up Now…") { ArchiveTransfer.runBackup(includeSensitive: includeSensitive) }
                 Toggle("Include sensitive variables", isOn: $includeSensitive)
-                Button("Restore from Backup…") { ArchiveTransfer.runRestore(agent: model.agent) }
+                Button("Restore from Backup…") { ArchiveTransfer.runRestore(model: model) }
                 Text("A backup is a complete copy of the database. Restoring replaces your library and keeps the current one next to it. Pausing expansion while restoring is recommended.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Backup") }
@@ -394,4 +412,9 @@ private struct AboutSettings: View {
         .padding(30)
         .frame(maxWidth: .infinity)
     }
+}
+
+/// Shows a dialog while `item` is set, and clears it when the dialog closes.
+private func presented(_ item: Binding<String?>) -> Binding<Bool> {
+    Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
 }

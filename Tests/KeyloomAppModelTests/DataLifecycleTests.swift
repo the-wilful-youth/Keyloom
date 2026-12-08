@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+@testable import KeyloomAppModel
+import KeyloomCore
+import KeyloomStorage
+import KeyloomSync
+
+// K-07 (stale connection after restore / repair / Delete All) and K-08 (Delete All froze the main thread).
+// Temp folders only; the agent is a fake, so launchd and the real agent are never touched.
+
+/// A support folder named "Keyloom" (LocalData.erase insists) holding a database with `seed`.
+private func supportFolder(_ seed: [Snippet] = []) throws -> (dir: URL, db: URL) {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-life-\(UUID().uuidString)/Keyloom")
+    let db = dir.appendingPathComponent("keyloom.sqlite3")
+    let store = try SnippetStore(url: db)
+    for s in seed { try store.insert(s) }
+    store.close()
+    return (dir, db)
+}
+
+/// A launchd stand-in: each status call blocks like `launchctl` does; the agent exits `exitAfter` after `stop()`
+/// (never, when nil).
+private final class FakeAgent: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stoppedAt: Date?
+    private(set) var stops = 0
+    private(set) var notifications = 0
+    let callDelay: TimeInterval
+    let exitAfter: TimeInterval?
+
+    init(callDelay: TimeInterval = 0.15, exitAfter: TimeInterval? = 0.5) { self.callDelay = callDelay; self.exitAfter = exitAfter }
+
+    var control: DataOperationControl {
+        DataOperationControl(
+            isManaged: { true },
+            isRunning: { [self] in
+                Thread.sleep(forTimeInterval: callDelay) // a blocking launchctl call: must never run on the main thread
+                return lock.withLock { stoppedAt.map { at in exitAfter.map { Date().timeIntervalSince(at) < $0 } ?? true } ?? true }
+            },
+            stop: { [self] in lock.withLock { stops += 1; stoppedAt = stoppedAt ?? Date() } },
+            canManageLoginItems: { false }, uninstallLoginItems: {},
+            notifyChange: { [self] in lock.withLock { notifications += 1 } })
+    }
+}
+
+@MainActor
+private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
+    let defaults = try #require(UserDefaults(suiteName: "keyloom-test-\(UUID().uuidString)"))
+    return AppModel(settings: AppSettings(defaults: defaults), agent: AgentMonitor(observe: false), observeForms: false,
+                    sync: SyncCoordinator(storeURL: storeURL, keys: InMemoryKeyStore(), makeWatcher: { _ in nil }, notifies: false),
+                    control: agent.control)
+}
+
+// MARK: K-07: the library reopens a replaced or deleted database
+
+@MainActor @Test func libraryReopensItsStoreAfterARestore() throws {
+    let (dir, db) = try supportFolder([Snippet(name: "Old", shortcut: ";old", content: "before")])
+    let backupSource = dir.deletingLastPathComponent().appendingPathComponent("other.sqlite3")
+    try SnippetStore(url: backupSource).insert(Snippet(name: "New", shortcut: ";new", content: "restored"))
+    let backup = dir.deletingLastPathComponent().appendingPathComponent("backup.sqlite3")
+    try SnippetStore(url: backupSource, mode: .readOnly).backup(to: backup)
+
+    let lib = SnippetLibrary(storeURL: db, notifies: false)
+    lib.open()
+    #expect(lib.snippets.map(\.shortcut) == [";old"])
+    _ = try SnippetStore.restore(from: backup, to: db) // as the CLI or another window would, behind the library's back
+    lib.reload()
+    #expect(lib.snippets.map(\.shortcut) == [";new"] && lib.loadError == nil)   // not the pre-restore library
+    try lib.save(Snippet(name: "After", shortcut: ";after", content: "x"), isNew: true) // no "readonly database"
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";after", ";new"])
+    lib.close()
+}
+
+@MainActor @Test func libraryWritesGoToTheNewFileAfterARepairStyleReplacement() throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let lib = SnippetLibrary(storeURL: db, notifies: false)
+    lib.open()
+    // doctor --repair: a new database renamed over the path, without the library reloading first.
+    let fresh = dir.appendingPathComponent("fresh.sqlite3")
+    try SnippetStore(url: fresh).insert(Snippet(name: "R", shortcut: ";r", content: "repaired"))
+    #expect(rename(fresh.path, db.path) == 0)
+    try lib.save(Snippet(name: "B", shortcut: ";b", content: "b"), isNew: true)
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";b", ";r"])
+    lib.close()
+}
+
+@MainActor @Test func libraryStartsEmptyAfterTheDatabaseIsDeleted() throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let lib = SnippetLibrary(storeURL: db, notifies: false)
+    lib.open()
+    try LocalData.erase(directory: dir)
+    lib.reload()
+    #expect(lib.snippets.isEmpty && lib.loadError == nil)
+    try lib.save(Snippet(name: "B", shortcut: ";b", content: "b"), isNew: true)
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";b"])
+    lib.close()
+}
+
+// MARK: K-08: Delete All is async and coordinated with the agent
+
+@MainActor @Test func deleteAllNeverBlocksTheMainActor() async throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let agent = FakeAgent(callDelay: 0.15, exitAfter: 0.6)
+    let app = try model(agent, storeURL: db)
+    let operation = Task { await app.deleteAllLocalData(removeSyncKey: true, removeLoginItems: false, directory: dir) }
+    // The main actor keeps running while the operation waits for the agent (it used to sleep on it for up to 15 s).
+    var ticks = 0, sawProgress = false
+    let start = ContinuousClock.now
+    while app.dataOperation != nil || ticks == 0 {
+        if app.dataOperation == .deletingAllData { sawProgress = true }
+        ticks += 1
+        try await Task.sleep(for: .milliseconds(10))
+        if ContinuousClock.now - start > .seconds(10) { break }
+    }
+    let problems = await operation.value
+    #expect(problems.isEmpty, "\(problems)")
+    #expect(sawProgress && ticks >= 20, "main actor ticks while deleting: \(ticks)")
+    #expect(agent.stops == 1 && agent.notifications == 1)
+    #expect(!FileManager.default.fileExists(atPath: dir.path))
+    #expect(app.dataOperation == nil)
+}
+
+@MainActor @Test func deleteAllAbortsWithoutDeletingWhenTheAgentWontStop() async throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let agent = FakeAgent(callDelay: 0.01, exitAfter: nil)
+    let app = try model(agent, storeURL: db)
+    app.agentStopTimeout = .milliseconds(300)
+    let problems = await app.deleteAllLocalData(removeSyncKey: true, removeLoginItems: false, directory: dir)
+    #expect(problems.count == 1 && problems[0].contains("no data was deleted"))
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"])
+    #expect(agent.notifications == 0 && app.dataOperation == nil)
+    // Consistent afterwards: a retry once the agent can stop succeeds.
+    let retry = try model(FakeAgent(callDelay: 0.01, exitAfter: 0), storeURL: db)
+    #expect(await retry.deleteAllLocalData(removeSyncKey: false, removeLoginItems: false, directory: dir).isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: dir.path))
+}
+
+@MainActor @Test func restoreAndDeleteAllCannotOverlapAndLibrariesWait() async throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let backup = dir.deletingLastPathComponent().appendingPathComponent("b.sqlite3")
+    try SnippetStore(url: db, mode: .readOnly).backup(to: backup)
+    let agent = FakeAgent(callDelay: 0.05, exitAfter: 0.5)
+    let app = try model(agent, storeURL: db)
+    let lib = SnippetLibrary(storeURL: db, notifies: false)
+    lib.open()
+    let deletion = Task { await app.deleteAllLocalData(removeSyncKey: false, removeLoginItems: false, directory: dir) }
+    while app.dataOperation == nil { await Task.yield() }
+    await #expect(throws: (any Error).self) { try await app.restoreBackup(from: backup, storeURL: db) }
+    #expect(await app.deleteAllLocalData(removeSyncKey: false, removeLoginItems: false, directory: dir) == [AppModel.busyMessage])
+    #expect(throws: (any Error).self) { try lib.save(Snippet(name: "B", shortcut: ";b", content: "b"), isNew: true) } // no reopen mid-deletion
+    lib.reload()
+    #expect(lib.snippets.map(\.shortcut) == [";a"]) // keeps showing what it had
+    #expect(await deletion.value.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: dir.path))
+    lib.reload()
+    #expect(lib.snippets.isEmpty && lib.loadError == nil)
+    lib.close()
+}
+
+@MainActor @Test func asyncRestoreReplacesTheLibraryAndNotifies() async throws {
+    let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
+    let backup = dir.appendingPathComponent("b.sqlite3")
+    try SnippetStore(url: db, mode: .readOnly).backup(to: backup)
+    try SnippetStore(url: db).insert(Snippet(name: "B", shortcut: ";b", content: "b"))
+    let agent = FakeAgent()
+    let app = try model(agent, storeURL: db)
+    let kept = try await app.restoreBackup(from: backup, storeURL: db)
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"])
+    #expect(try SnippetStore(url: kept).all().map(\.shortcut) == [";a", ";b"])
+    #expect(agent.notifications == 1 && agent.stops == 0 && app.dataOperation == nil)
+    // A rejected backup changes nothing and leaves the model idle.
+    let junk = dir.appendingPathComponent("junk.sqlite3")
+    try Data("junk".utf8).write(to: junk)
+    await #expect(throws: StoreError.self) { try await app.restoreBackup(from: junk, storeURL: db) }
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"] && app.dataOperation == nil && agent.notifications == 1)
+}

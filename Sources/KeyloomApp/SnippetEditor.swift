@@ -46,9 +46,8 @@ struct SnippetEditor: View {
                 }
                 .pickerStyle(.segmented)
                 if editor.draft.isTemplate {
-                    TemplateTextView(text: $editor.draft.content, controller: textController)
+                    TemplateTextView(text: $editor.draft.content, controller: textController, label: "Template text")
                         .frame(minHeight: 140)
-                        .accessibilityLabel("Template text")
                     HStack {
                         insertMenu
                         Button { showHelp = true } label: { Label("Template Help", systemImage: "questionmark.circle") }
@@ -57,10 +56,10 @@ struct SnippetEditor: View {
                         counter
                     }
                 } else {
-                    TextEditor(text: $editor.draft.content)
-                        .font(.body.monospaced())
+                    // Not TextEditor: it follows the system smart quotes/dashes setting, which would change what expands.
+                    TemplateTextView(text: $editor.draft.content, controller: textController, label: "Expansion text",
+                                     highlights: false)
                         .frame(minHeight: 140)
-                        .accessibilityLabel("Expansion text")
                     HStack { Spacer(); counter }
                 }
             } header: {
@@ -271,9 +270,12 @@ final class TemplateTextController {
 
 /// Monospaced text view with syntax colouring from the engine's own lexer (TemplateSyntax), so highlighting can't
 /// disagree with what the parser accepts. Plain AppKit; no third-party editor.
+/// Every automatic substitution is off, so code, JSON, URLs and templates are stored exactly as typed.
 struct TemplateTextView: NSViewRepresentable {
     @Binding var text: String
     let controller: TemplateTextController
+    let label: String
+    var highlights = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -285,6 +287,11 @@ struct TemplateTextView: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.isAutomaticTextCompletionEnabled = false
+        view.smartInsertDeleteEnabled = false // would add or remove spaces around pasted words
+        view.setAccessibilityLabel(label) // a SwiftUI label on the representable doesn't reach the NSTextView
         view.delegate = context.coordinator
         view.string = text
         controller.textView = view
@@ -298,11 +305,12 @@ struct TemplateTextView: NSViewRepresentable {
         context.coordinator.highlight(view)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, highlights: highlights) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        let highlights: Bool
+        init(text: Binding<String>, highlights: Bool) { self.text = text; self.highlights = highlights }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
@@ -311,7 +319,7 @@ struct TemplateTextView: NSViewRepresentable {
         }
 
         func highlight(_ view: NSTextView) {
-            guard let storage = view.textStorage else { return }
+            guard highlights, let storage = view.textStorage else { return }
             let full = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
             storage.setAttributes([.font: view.font as Any, .foregroundColor: NSColor.textColor], range: full)

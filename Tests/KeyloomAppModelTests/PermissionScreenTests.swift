@@ -42,17 +42,61 @@ import Testing
 
     @Test func restartOnceWhenAFreshCheckSeesANewGrant() {
         typealias F = AgentMonitor.FreshPermissions
-        func action(_ s: AgentStatus, _ fresh: F?, restarted: Bool = false) -> AgentMonitor.ActivationAction {
-            AgentMonitor.activationAction(published: s, fresh: fresh, alreadyRestarted: restarted)
+        func action(_ s: AgentStatus, _ fresh: F?, done: Set<AgentMonitor.ActivationAction> = []) -> AgentMonitor.ActivationAction {
+            AgentMonitor.activationAction(published: s, fresh: fresh, done: done)
         }
         #expect(action(typingDenied, F(listen: true, post: true)) == .restart)
-        #expect(action(typingDenied, F(listen: true, post: true), restarted: true) == .none)
+        #expect(action(typingDenied, F(listen: true, post: true), done: [.restart]) == .none)
         #expect(action(typingDenied, F(listen: true, post: false)) == .none) // still off
         #expect(action(typingDenied, nil) == .none)                           // check failed
         #expect(action(allowed, F(listen: true, post: true)) == .none)        // agent already has it
         #expect(action(imDenied, F(listen: true, post: false)) == .start)
         #expect(action(imDenied, F(listen: false, post: false)) == .none)
-        #expect(action(imDenied, F(listen: true), restarted: true) == .none)
+        #expect(action(imDenied, F(listen: true), done: [.start]) == .none)
+    }
+
+    /// 2026-12-08 onboarding: Input Monitoring started the agent, then Text Expansion was allowed. The restart it
+    /// needs must still happen in the same request (it was blocked, and setup waited ~40 s for a manual restart).
+    @Test func startForInputMonitoringDoesNotUseUpTheTextExpansionRestart() {
+        let fresh = AgentMonitor.FreshPermissions(listen: true, post: true)
+        #expect(AgentMonitor.activationAction(published: imDenied, fresh: fresh, done: []) == .start)
+        #expect(AgentMonitor.activationAction(published: typingDenied, fresh: fresh, done: [.start]) == .restart)
+        #expect(AgentMonitor.activationAction(published: typingDenied, fresh: fresh, done: [.start, .restart]) == .none)
+    }
+
+    /// 2026-12-08: after Input Monitoring was reset, the running agent still published READY and expanded nothing.
+    @Test func aRevocationSeenWhileRunningRestartsTheAgentAndIsNeverActive() {
+        typealias F = AgentMonitor.FreshPermissions
+        #expect(AgentMonitor.activationAction(published: allowed, fresh: F(listen: false, post: true), done: []) == .restartRevoked)
+        #expect(AgentMonitor.activationAction(published: allowed, fresh: F(listen: true, post: false), done: []) == .restartRevoked)
+        #expect(AgentMonitor.activationAction(published: allowed, fresh: F(listen: true, post: false), done: [.restart, .start]) == .restartRevoked)
+        #expect(AgentMonitor.activationAction(published: typingDenied, fresh: F(listen: true, post: false), done: []) == .none) // already says so
+        #expect(AgentMonitor.activationAction(published: stopped, fresh: F(listen: false, post: false), done: []) == .none)
+        #expect(AgentMonitor.rowState(.inputMonitoring, allowed, granted: F(listen: false, post: true)) == .notAllowed)
+        #expect(AgentMonitor.rowState(.textExpansion, allowed, granted: F(listen: true, post: false)) == .notAllowed)
+        #expect(AgentMonitor.rowState(.textExpansion, allowed, granted: F(listen: true, post: true)) == .active)
+    }
+
+    /// Opening the screen after a revocation showed the stale "Active" for ~1 s: with confirmation required, a running
+    /// agent's row is "checking" until the fresh check returns, and Active only if macOS still allows it.
+    @Test func activeNeedsAFreshConfirmation() {
+        typealias F = AgentMonitor.FreshPermissions
+        func row(_ g: F?) -> AgentMonitor.PermissionRowState { AgentMonitor.rowState(.textExpansion, allowed, granted: g, requireConfirmation: true) }
+        #expect(row(nil) == .checking)
+        #expect(row(F(listen: true, post: true)) == .active)
+        #expect(row(F(listen: true, post: false)) == .notAllowed)
+        #expect(AgentMonitor.rowState(.textExpansion, typingDenied, granted: nil, requireConfirmation: true) == .notAllowed)
+    }
+
+    @Test func rowsTellAllowedApartFromActive() {
+        typealias F = AgentMonitor.FreshPermissions
+        func row(_ k: PermissionKind, _ s: AgentStatus, _ g: F?) -> AgentMonitor.PermissionRowState { AgentMonitor.rowState(k, s, granted: g) }
+        #expect(row(.textExpansion, allowed, nil) == .active)
+        #expect(row(.textExpansion, typingDenied, F(listen: true, post: true)) == .allowedNotActive) // granted, agent not restarted
+        #expect(row(.textExpansion, typingDenied, F(listen: true, post: false)) == .notAllowed)
+        #expect(row(.textExpansion, typingDenied, nil) == .notAllowed)                              // no fresh check: never claim allowed
+        #expect(row(.inputMonitoring, stopped, F(listen: true, post: false)) == .allowedNotActive)   // agent not started yet
+        #expect(row(.inputMonitoring, typingDenied, nil) == .active)
     }
 
     @Test func diagnoseOutputIsParsed() {

@@ -22,6 +22,9 @@ public final class AgentMonitor {
     }
 
     public private(set) var status = AgentStatus()
+    /// What a fresh process last saw in System Settings (only while a permission request is pending; nil otherwise).
+    /// Lets the permission screen tell "allowed" apart from "active in the running agent".
+    public private(set) var systemGrants: FreshPermissions?
     /// The agent job is registered (XPC, manual start, crash recovery available).
     public private(set) var isInstalled = false
     public private(set) var installStatus: SMAppService.Status = .notRegistered
@@ -56,6 +59,21 @@ public final class AgentMonitor {
     }
 
     public var isRunning: Bool { status.running }
+    /// Secure Input is on (published by the agent): macOS withholds keystrokes, so nothing expands until it is off.
+    public var secureInputActive: Bool { status.running && status.secureInputActive }
+
+    /// What the last start from this app produced, until the agent is seen running again.
+    public private(set) var lastStart: AgentState?
+    /// The shared state model (AgentState), from the published status plus the outcome of the last start.
+    public var agentState: AgentState { Self.agentState(for: status, lastStart: lastStart) }
+
+    public nonisolated static func agentState(for status: AgentStatus, lastStart: AgentState?) -> AgentState {
+        let published = AgentState.published(running: status.running, pid: status.pid,
+                                             inputMonitoringDenied: status.inputMonitoringDenied, crashLoop: status.crashLoop)
+        // The published status says nothing about a start the system refused; the last start's outcome does.
+        if published == .stopped, let lastStart, !lastStart.isRunning { return lastStart }
+        return published
+    }
     public var isPaused: Bool { status.paused }
     /// Pause, status details and the permission request go over XPC, available whenever the job is installed and running.
     public var canControl: Bool { status.running && isInstalled }
@@ -133,7 +151,31 @@ public final class AgentMonitor {
         PermissionKind.allCases.allSatisfy { isVerified($0, status) }
     }
 
-    public enum ActivationAction: Equatable, Sendable { case none, restart, start }
+    /// `restartRevoked`: macOS no longer allows what the running agent still reports (a permission was switched off or
+    /// reset while it ran). macOS doesn't stop an existing tap, it just stops delivering keys, so the agent would keep
+    /// claiming to be ready (2026-12-08: published READY, expanded nothing). Restarting makes its state match macOS.
+    public enum ActivationAction: Hashable, Sendable { case none, restart, start, restartRevoked }
+
+    /// A permission row: active in the running agent (it can expand), allowed in System Settings but not picked up by
+    /// the agent yet (it needs a start or restart), or not allowed.
+    public enum PermissionRowState: Equatable, Sendable { case active, allowedNotActive, notAllowed, checking }
+
+    /// Active needs the running agent AND, when `requireConfirmation`, a fresh check that macOS still allows it: the
+    /// agent's own state goes stale on revocation (2026-12-08: "Active" for ~1 s on opening the screen, and for minutes
+    /// with the window left open). Until that check returns: checking. A fresh "off" always wins.
+    public nonisolated static func rowState(_ kind: PermissionKind, _ status: AgentStatus, granted: FreshPermissions?,
+                                            requireConfirmation: Bool = false) -> PermissionRowState {
+        let allowed = kind == .inputMonitoring ? granted?.listen : granted?.post
+        if isVerified(kind, status) {
+            if allowed == false { return .notAllowed }
+            return allowed == true || !requireConfirmation ? .active : .checking
+        }
+        return allowed == true ? .allowedNotActive : .notAllowed
+    }
+
+    public func rowState(_ kind: PermissionKind) -> PermissionRowState {
+        Self.rowState(kind, status, granted: systemGrants, requireConfirmation: AgentService.isInsideAppBundle)
+    }
 
     /// What a fresh process sees (`--diagnose`); nil fields were missing from its output.
     public struct FreshPermissions: Equatable, Sendable {
@@ -154,12 +196,14 @@ public final class AgentMonitor {
 
     /// A process keeps its permission answer until it relaunches, so the running agent can't see a new grant. When a
     /// fresh check shows a grant the agent doesn't have yet, restart it (or start it, if it stopped for lack of Input
-    /// Monitoring). At most once per request.
+    /// Monitoring). Each action at most once per request (`done`): a start for Input Monitoring must not use up the
+    /// restart a later Text Expansion grant needs (it did, and setup waited ~40 s for a manual Check Again).
     public nonisolated static func activationAction(published: AgentStatus, fresh: FreshPermissions?,
-                                                    alreadyRestarted: Bool) -> ActivationAction {
-        guard !alreadyRestarted, let fresh else { return .none }
-        if published.running, published.postEventDenied, fresh.post == true { return .restart }
-        if !published.running, fresh.listen == true { return .start }
+                                                    done: Set<ActivationAction>) -> ActivationAction {
+        guard let fresh else { return .none }
+        if published.running, fresh.listen == false || (fresh.post == false && !published.postEventDenied) { return .restartRevoked }
+        if published.running, published.postEventDenied, fresh.post == true, !done.contains(.restart) { return .restart }
+        if !published.running, fresh.listen == true, !done.contains(.start) { return .start }
         return .none
     }
 
@@ -181,23 +225,28 @@ public final class AgentMonitor {
     }
 
     /// Rechecks the agent; while a pending permission is unverified, also runs the fresh check and applies
-    /// `activationAction` (restart off-main, bounded wait for the published status). Returns whether it restarted or
-    /// started the agent, so the caller can keep the once-per-request rule.
+    /// `activationAction` (restart off-main, bounded wait for the published status).
+    /// Returns the action taken (`.none` if none), so the caller can keep the once-per-request rule per action.
     @discardableResult
-    public func refreshPermissions(pending: Set<PermissionKind>, alreadyRestarted: Bool) async -> Bool {
+    public func refreshPermissions(pending: Set<PermissionKind>, done: Set<ActivationAction>) async -> ActivationAction {
+        systemGrants = nil // stale until this check returns: rows show "Checking…", never a stale Active
         refreshRegistration()
         readStatus()
         let published = status
-        let fresh = Self.needsFreshCheck(pending: pending, published) && !alreadyRestarted && AgentService.isInsideAppBundle
+        // Every refresh of the permission screen (not only while a request is pending): a revocation must show too.
+        let fresh = AgentService.isInsideAppBundle
             ? await Self.freshPermissions(agent: AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL)) : nil
+        systemGrants = fresh
         await refreshDetails()
-        switch Self.activationAction(published: published, fresh: fresh, alreadyRestarted: alreadyRestarted) {
-        case .none: return false
+        let action = Self.activationAction(published: published, fresh: fresh, done: done)
+        switch action {
+        case .none: return .none
         case .restart: await restartAndWait()
         case .start: _ = await startAndWait()
+        case .restartRevoked: await Self.offMain { _ = AgentService.restart() } // may exit 77 at once: no wait for "running"
         }
         await recheck()
-        return true
+        return action
     }
 
     /// Runs the agent bundle once with `--diagnose` through LaunchServices, so macOS attributes the check to the agent,
@@ -217,6 +266,22 @@ public final class AgentMonitor {
         }
         guard finished == true else { if process.isRunning { process.terminate() }; return nil }
         return parseDiagnose((try? String(contentsOf: out, encoding: .utf8)) ?? "")
+    }
+
+    /// While the permission screen is visible: `refresh` on every privacy-setting change (debounced), pending request
+    /// or not, so a permission switched off while the window stays open is noticed. Returns when cancelled.
+    public func watchPrivacyChanges(refresh: @escaping @MainActor () async -> Void) async {
+        let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { c in
+            var token: Int32 = 0
+            guard notify_register_dispatch(Self.tccChangedNotification, &token, .main, { _ in c.yield() }) == NOTIFY_STATUS_OK
+            else { c.finish(); return }
+            let registered = token
+            c.onTermination = { _ in notify_cancel(registered) }
+        }
+        for await _ in changes {
+            guard (try? await Task.sleep(for: Self.permissionChangeDebounce)) != nil else { return }
+            await refresh()
+        }
     }
 
     /// Runs `refresh` on each permission change (debounced) and on the fallback interval while `pending` has an
@@ -287,6 +352,7 @@ public final class AgentMonitor {
         let wasRunning = status.running
         status = s
         if !s.running { details = nil }
+        if s.running { lastStart = nil }
         if s.running, !wasRunning { onBecameRunning?() }
         watchExit(of: s.running ? s.pid : 0)
         statusEvents += 1
@@ -387,7 +453,7 @@ public final class AgentMonitor {
     /// a match or restart, so a grant made in System Settings would otherwise keep showing "Not allowed".
     nonisolated static func applying(_ d: Details, to status: AgentStatus) -> AgentStatus {
         var s = status
-        if s.running { s.postEventDenied = !d.post }
+        if s.running { s.postEventDenied = !d.post; s.inputMonitoringDenied = !d.listen }
         return s
     }
 
@@ -417,7 +483,7 @@ public final class AgentMonitor {
         }
     }
 
-    /// Result of the "Ask macOS for Access" button.
+    /// Result of starting the agent for a permission request ("Allow Access").
     public enum PostAccessOutcome: Equatable, Sendable {
         case granted, notGranted
         /// The agent exited because Input Monitoring is off (exit 77).
@@ -434,13 +500,13 @@ public final class AgentMonitor {
             case .notGranted:
                 return "Not allowed yet. Turn on KeyloomAgent in \(AgentMonitor.typingPermissionPane()), then click Check Again."
             case .inputMonitoringNeeded:
-                return "The agent can't start without Input Monitoring. Turn on KeyloomAgent in System Settings → Privacy & Security → Input Monitoring, then click Ask macOS for Access again."
+                return "The agent can't start without Input Monitoring. Turn on KeyloomAgent in System Settings → Privacy & Security → Input Monitoring, then click Allow Access again."
             case .needsLoginItemApproval:
-                return "macOS is waiting for you to allow Keyloom's background item. Turn on Keyloom in System Settings → General → Login Items, then click Ask macOS for Access again."
+                return "macOS is waiting for you to allow Keyloom's background item. Turn on Keyloom in System Settings → General → Login Items, then click Allow Access again."
             case .couldNotStart(let detail):
-                return "The expansion agent couldn't start (\(detail)). Click Ask macOS for Access to try again."
+                return "The expansion agent couldn't start (\(detail)). Click Allow Access to try again."
             case .timedOut:
-                return "The expansion agent didn't start in time. Click Ask macOS for Access to try again."
+                return "The expansion agent didn't start in time. Click Allow Access to try again."
             case .noReply:
                 return "No answer yet. macOS may show a prompt, or add KeyloomAgent to the list in \(AgentMonitor.typingPermissionPane()). Allow it there, then click Check Again."
             }
@@ -514,18 +580,28 @@ public final class AgentMonitor {
         Task { await launch() }
     }
 
-    /// One launchd start; nil unless it visibly failed or the background item awaits approval.
+    /// One verified launchd start (AgentService.start: ≤ ~3 s off-main); nil once it runs or is still starting.
     @discardableResult private func launch() async -> PostAccessOutcome? {
-        let r = await Self.offMain { AgentService.start() }
-        let output = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        let failure = r.status != 0 ? (output.isEmpty ? "launchctl status \(r.status)" : output) : nil
-        if let failure { lastError = "Could not start the agent: \(failure)" }
+        let state = await Self.offMain { AgentService.start() }
+        lastStart = state
         refreshRegistration()
         if installStatus == .requiresApproval {
             AgentService.openLoginItemsSettings()
             return .needsLoginItemApproval
         }
-        return failure.map { .couldNotStart($0) }
+        let outcome = Self.launchOutcome(state)
+        if case .couldNotStart(let detail) = outcome { lastError = "Could not start the agent: \(detail)" }
+        return outcome
+    }
+
+    /// How a start's AgentState reads to the permission flow. `.starting`: the caller keeps waiting for the published status.
+    nonisolated static func launchOutcome(_ state: AgentState) -> PostAccessOutcome? {
+        switch state {
+        case .running, .starting: return nil
+        case .permissionDenied: return .inputMonitoringNeeded
+        case .stopped: return .couldNotStart("it stopped right away")
+        case .startupFailed(let d), .terminated(let d), .reconciliationRequired(let d): return .couldNotStart(d)
+        }
     }
 
     public func stop() { Task { await Self.offMain { _ = AgentService.stop() } } }
