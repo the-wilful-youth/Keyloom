@@ -6,7 +6,7 @@
 
 | Platform | Status |
 |---|---|
-| macOS 27.3 (build 26C5056a), Apple M1 (MacBookAir10,1) | **verified** for the items in the [release notes](../releases/1.0.0-beta.1.md) (evidence: [benchmarks.md](../development/benchmarks.md), [testing.md](../development/testing.md#validation-status)) |
+| macOS 27.3 (build 26C5056a), Apple M1 (MacBookAir10,1) | **verified** for the items in the [release notes](../releases/1.0.0-beta.2.md) (evidence: [benchmarks.md](../development/benchmarks.md), [testing.md](../development/testing.md#validation-status)) |
 | macOS 27.2.1 (build 26B131), Apple Silicon | **reported working** by an external tester (install, permissions, upgrade); not independently verified |
 | macOS 14.0 or later (other versions, including 14, 15 and 26) | expected, **untested**; 14.0 is the deployment minimum (`LSMinimumSystemVersion`, `Package.swift`) |
 | Other Apple Silicon Macs | expected, **untested** |
