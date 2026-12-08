@@ -16,6 +16,8 @@ STAMP=$(date +%Y%m%d-%H%M%S); OUT=Benchmarks/results/dataset-$N-$STAMP.md; ERR=$
 [ -n "${KEYLOOM_CLI:-}" ] || swift build --product keyloom >/dev/null
 STATS=$(Scripts/gen-dataset.py "$N" "$DS/ds-$N.json" "$TPL" 2>&1)
 rm -rf "$DS/db-$N"; KEYLOOM_DB="$DB" "$K" import "$DS/ds-$N.json" >/dev/null
+# Fail-closed isolation (Scripts/bench-isolated.sh): from here on every Keyloom process uses this database.
+[ -n "${KEYLOOM_TEST_MARKER:-}" ] && printf '%s\n' "$DB" > "$KEYLOOM_TEST_MARKER"
 
 pkill -x KeyloomAgent 2>/dev/null || true
 # wait until the old agent is gone (it holds the single-instance lock)

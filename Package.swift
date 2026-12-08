@@ -11,7 +11,9 @@ let package = Package(
         // Template language: parser, validation, evaluation (docs/user-guide/templates.md). Pure Swift, no runtime eval.
         .target(name: "KeyloomTemplates", dependencies: ["KeyloomCore"]),
         // SQLite through the system library; no third-party wrapper.
-        .target(name: "KeyloomStorage", dependencies: ["KeyloomCore", "KeyloomTemplates"], linkerSettings: [.linkedLibrary("sqlite3")]),
+        // C shim for SQLite calls Swift can't make (variadic sqlite3_db_config); system SQLite only, no third-party code.
+        .target(name: "CKeyloomSQLite", linkerSettings: [.linkedLibrary("sqlite3")]),
+        .target(name: "KeyloomStorage", dependencies: ["KeyloomCore", "KeyloomTemplates", "CKeyloomSQLite"], linkerSettings: [.linkedLibrary("sqlite3")]),
         // Optional, transport-independent, end-to-end encrypted sync (CryptoKit). Never linked by the agent.
         .target(name: "KeyloomSync", dependencies: ["KeyloomCore", "KeyloomStorage"]),
         // Import adapters (CSV/TSV, Espanso, macOS text replacements, Text Blaze where documented). Pure parsing, no execution.
@@ -35,6 +37,8 @@ let package = Package(
                           path: "Sources/KeyloomApp"),
         // Black-box harness driving a running agent (not shipped).
         .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
+        // Application-compatibility harness: drives real apps against a running agent on an isolated test database (not shipped).
+        .executableTarget(name: "KeyloomCompat", dependencies: ["KeyloomCore", "KeyloomStorage"], path: "Tools/KeyloomCompat"),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
         .testTarget(name: "KeyloomTemplatesTests", dependencies: ["KeyloomTemplates", "KeyloomCore"]),
         .testTarget(name: "KeyloomAppModelTests", dependencies: ["KeyloomAppModel", "KeyloomCore", "KeyloomStorage", "KeyloomTemplates",
