@@ -5,7 +5,11 @@ public enum SnippetFilter {
     /// Case- and diacritic-insensitive match of every whitespace-separated term against name, shortcut, description,
     /// content and folder. An empty query matches everything.
     public static func matches(_ s: Snippet, query: String) -> Bool {
-        let terms = query.split(whereSeparator: \.isWhitespace)
+        matches(s, terms: query.split(whereSeparator: \.isWhitespace))
+    }
+
+    /// `matches(_:query:)` with the query already split, so filtering a whole library splits it once.
+    public static func matches(_ s: Snippet, terms: [Substring]) -> Bool {
         guard !terms.isEmpty else { return true }
         let fields = [s.name, s.shortcut, s.description ?? "", s.content, s.folder ?? ""]
         return terms.allSatisfy { term in fields.contains { $0.localizedStandardContains(term) } }

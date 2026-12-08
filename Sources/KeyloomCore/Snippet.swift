@@ -170,6 +170,74 @@ public enum SnippetRules {
     }
 }
 
+extension SnippetRules {
+    /// Shortcut multiplicities of a library, built once per load so conflicts for one edited shortcut need no
+    /// per-keystroke copy of every other shortcut. Counts (not sets): the edited snippet's stored entry is excluded.
+    public struct ShortcutTable: Sendable {
+        /// Every shortcut, with how many entries use it.
+        public let counts: [String: Int]
+        /// How many of those entries are immediate (the rest wait for a delimiter).
+        public let immediate: [String: Int]
+
+        public init(_ entries: some Sequence<(shortcut: String, trigger: Trigger)>) {
+            var counts: [String: Int] = [:], immediate: [String: Int] = [:]
+            for e in entries {
+                counts[e.shortcut, default: 0] += 1
+                if e.trigger == .immediate { immediate[e.shortcut, default: 0] += 1 }
+            }
+            self.counts = counts
+            self.immediate = immediate
+        }
+
+        public init(_ snippets: [Snippet]) { self.init(snippets.lazy.map { (shortcut: $0.shortcut, trigger: $0.trigger) }) }
+    }
+
+    /// The conflicts `conflicts(in: others + [(shortcut, trigger)], focus: [shortcut])` reports (same set; duplicates
+    /// first), where `others` is `table` minus `excluding` (the edited snippet's stored entry, if any). Scans `shortcut`'s
+    /// own substrings, and the other shortcuts only for occurrences of `shortcut` itself when it is immediate.
+    public static func conflicts(for shortcut: String, trigger: Trigger, in table: ShortcutTable,
+                                 excluding: (shortcut: String, trigger: Trigger)? = nil) -> [Conflict] {
+        func count(_ x: String) -> Int {
+            (table.counts[x] ?? 0) - (excluding?.shortcut == x ? 1 : 0) + (x == shortcut ? 1 : 0)
+        }
+        func immediateCount(_ x: String) -> Int {
+            (table.immediate[x] ?? 0) - (excluding.map { $0.shortcut == x && $0.trigger == .immediate } == true ? 1 : 0)
+                + (x == shortcut && trigger == .immediate ? 1 : 0)
+        }
+        func isImmediate(_ x: String) -> Bool { immediateCount(x) > 0 }
+        func isDelimited(_ x: String) -> Bool { count(x) - immediateCount(x) > 0 }
+
+        var result: [Conflict] = []
+        for _ in 1..<max(count(shortcut), 1) {
+            result.append(Conflict(shortcut: shortcut, other: shortcut, reason: "duplicate shortcut"))
+        }
+        func fires(_ a: String, whileTyping b: String) {
+            result.append(Conflict(shortcut: a, other: b, reason: "\(a) expands while typing \(b), so \(b) can never be typed"))
+        }
+        // Immediate shortcuts inside the focused one (same loop as conflicts(in:focus:) for b == shortcut).
+        let own = Array(shortcut)
+        let ownLastEnd = isDelimited(shortcut) ? own.count : own.count - 1
+        for start in 0..<own.count {
+            for end in (start + 1)..<max(ownLastEnd + 1, start + 1) where !(start == 0 && end == own.count) {
+                let a = String(own[start..<end])
+                if isImmediate(a) { fires(a, whileTyping: shortcut) }
+            }
+        }
+        // The focused shortcut inside every other one, compared character by character (no substring allocation).
+        guard isImmediate(shortcut), !own.isEmpty else { return result }
+        for b in table.counts.keys where b != shortcut && count(b) > 0 {
+            let chars = Array(b)
+            let lastEnd = isDelimited(b) ? chars.count : chars.count - 1
+            guard lastEnd >= own.count else { continue }
+            for start in 0...(lastEnd - own.count) where !(start == 0 && own.count == chars.count)
+                && chars[start..<(start + own.count)].elementsEqual(own) {
+                fires(shortcut, whileTyping: b)
+            }
+        }
+        return result
+    }
+}
+
 /// JSON interchange format for `keyloom import/export`. v2 adds opt-in variables and counters and export metadata;
 /// v1 archives (snippets and folders only) still decode.
 public struct SnippetArchive: Codable {

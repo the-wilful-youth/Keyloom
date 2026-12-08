@@ -16,8 +16,47 @@ public enum TestIsolation {
     public static func markerURL(home: URL) -> URL { supportDirectory(home: home).appendingPathComponent("test-isolation") }
 
     /// `.success(nil)`: no isolation configured. `.success(url)`: use this test database. `.failure`: refuse to start.
+    /// Latched: once a process has resolved a test database, a later missing or different marker refuses instead of
+    /// switching (e.g. to the real database after teardown removed the marker under a still-running process).
     public static func resolve(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                                environment: [String: String] = ProcessInfo.processInfo.environment) -> Result<URL?, Refusal> {
+        resolve(home: home, environment: environment, latch: .process)
+    }
+
+    static func resolve(home: URL, environment: [String: String], latch: Latch) -> Result<URL?, Refusal> {
+        latch.check(evaluate(home: home, environment: environment))
+    }
+
+    /// True when this process is, or must be treated as, in an isolated session: bound to a test database, a marker
+    /// resolves now, or isolation is refused (fail closed). Callers then skip production side effects (Keychain, login
+    /// items, the agent's launchd job). Once bound, answered from the latch; before that, one marker stat per call.
+    public static var isActive: Bool {
+        if Latch.process.isBound { return true }
+        if case .success(nil) = resolve() { return false }
+        return true
+    }
+
+    /// Process-wide memory of the first test database resolved. Tests inject a fresh instance.
+    final class Latch: @unchecked Sendable { // state guarded by `lock`
+        static let process = Latch()
+        private let lock = NSLock()
+        private var bound: URL?
+        var isBound: Bool { lock.withLock { bound != nil } }
+
+        func check(_ result: Result<URL?, Refusal>) -> Result<URL?, Refusal> {
+            lock.lock(); defer { lock.unlock() }
+            guard let bound else {
+                if case .success(let url?) = result { self.bound = url }
+                return result
+            }
+            if case .success(let url?) = result, url == bound { return result }
+            if case .failure = result { return result }
+            return .failure(Refusal("this process was bound to the test database \(bound.path); the test-isolation marker "
+                                    + "is now missing or points elsewhere (restart the process)"))
+        }
+    }
+
+    private static func evaluate(home: URL, environment: [String: String]) -> Result<URL?, Refusal> {
         let marker = markerURL(home: home)
         guard FileManager.default.fileExists(atPath: marker.path) else { return .success(nil) }
         guard let text = try? String(contentsOf: marker, encoding: .utf8),
