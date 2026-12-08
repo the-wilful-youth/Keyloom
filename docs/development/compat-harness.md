@@ -27,8 +27,7 @@ off the keyboard and mouse for the few minutes it runs.
 
 1. **Fresh fixtures.** Seeds a new test database with `Scripts/compat-check.sh`, in
    `~/KeyloomTest/compat/<version>-<stamp>/`.
-2. **Fail-closed isolation.** Writes the test-isolation marker
-   ([TEST_ISOLATION_INCIDENT.md](../TEST_ISOLATION_INCIDENT.md)) and starts the agent.
+2. **Fail-closed isolation.** Writes the test-isolation marker and starts the agent.
    - It proves the launchd agent and a diagnose child are both on the test database.
    - The harness itself refuses to run unless the marker names `--db`.
 3. **Per app.** Opens a disposable document or field, types real key events and reads the text back.

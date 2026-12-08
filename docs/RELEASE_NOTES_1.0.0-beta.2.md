@@ -1,6 +1,6 @@
 # Keyloom 1.0.0-beta.2 release notes (draft, unreleased)
 
-**Status: not released.** The runtime session is partly done (see [BETA2_REGRESSION_RESULTS.md](BETA2_REGRESSION_RESULTS.md)); it needs signing and packaging approval.
+**Status: frozen at build 22, awaiting the maintainer's approval to package and publish** ([BETA2_RELEASE_READINESS.md](BETA2_RELEASE_READINESS.md)).
 
 Beta.2 is a reliability, security and correctness release. It adds no new features.
 
@@ -11,8 +11,11 @@ Beta.2 is a reliability, security and correctness release. It adds no new featur
 - **No more frozen window:** Delete All Local Data runs in the background. It stops the expansion agent first and deletes no data if the agent can't be stopped.
 - **No stale data after restore or repair:** open windows reload their library after Restore, `keyloom doctor --repair` or Delete All.
 - **Truthful agent status:** `keyloom agent start` and the app report what actually happened: running, permission needed, stopped by macOS, failed, or needs re-registration.
+- **Terminals:** multi-line snippets are no longer typed into terminal apps (Terminal, iTerm2, kitty, Alacritty, WezTerm, Warp, Ghostty, Hyper, Tabby, Rio), where each line would run as a command. Keyloom beeps, leaves the shortcut as typed and explains this in the menu bar; forms offer the text for copying. Single-line snippets expand as before.
+- **Permission screen honesty:** a permission switched off while Keyloom runs is detected; the agent restarts to match, and the screen shows "Checking…" until it has confirmed the state.
+- **Drag tile fixed:** dragging Keyloom Agent into System Settings no longer leaves a hidden copy of the agent in `~/Library/Caches` (such copies appeared as duplicate rows whose switches did nothing).
 - **Permission setup:** each permission shows **Active** once Keyloom is actually using it, or **Allowed, not active yet** while macOS has granted it but Keyloom hasn't picked it up. Allowing Text Expansion right after Input Monitoring no longer waits for a manual Check Again.
-- **Permission screen:** button names in messages match the screen, and "Check Again" is always visible. Dragging Keyloom Agent into System Settings no longer leaves a hidden copy of the agent.
+- **Permission screen:** button names in messages match the screen, and "Check Again" is always visible.
 - **Editor:** snippet text stays exactly as typed (no smart quotes or dashes, no auto-replacement or autocorrection), which keeps code, JSON, Markdown, URLs and templates literal.
 - **Confirmations:** resetting a counter or removing a variable now asks first.
 - **Permission revoked while running:** Keyloom stops and shows that Input Monitoring is needed, instead of appearing to run.
@@ -30,7 +33,11 @@ These are unchanged from beta.1 unless noted:
 - not notarised; self-signed;
 - macOS 27.3 permission setup needs a few manual clicks;
 - validated on one Mac (macOS 27.3, Apple silicon, US layout); 7 apps checked automatically (TextEdit, Xcode, Safari, Chrome, VS Code, Word, Terminal);
-- in Terminal, a multiline snippet submits each line as if Return were pressed, so don't use multiline snippets at a shell prompt; zsh also can't draw emoji joined with zero-width joiners;
+- terminals inside editors (VS Code, JetBrains) can't be told apart from the editor, so multi-line snippets are still typed there: avoid them at a shell prompt;
+- typing the next key within about 10–15 ms of a shortcut's last key can, rarely, make an expansion erase the wrong characters (seen in VS Code at 12 ms per key, never at 40 ms);
+- very long snippets (about 20,000 characters) take up to about 90 s to appear in Chrome and VS Code;
+- expansion latency was last measured on a pre-release build (p95 11.4 ms, against 8.8 ms in beta.1); the final build removes two per-expansion costs, but hasn't been re-measured;
+- zsh can't draw emoji joined with zero-width joiners;
 - large libraries (10k+ snippets) are slow in the main window (beta.3);
 - the 30-minute idle run is outstanding.
 

@@ -39,7 +39,7 @@ CI needs no keyboard permissions, signing certificates, Apple Developer membersh
 
 Runtime checks that can't run in CI are tracked one per row in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md).
 
-Application compatibility is automated by the [compatibility harness](compat-harness.md) (`Scripts/compat-run.sh`); run it for every release.
+Application compatibility is automated by the [compatibility harness](compat-harness.md) (`Scripts/compat-run.sh`). Under the incremental testing policy (AGENTS.md), run it only for changes that affect insertion, matching or app interaction, or for an approved release candidate.
 
 What has been checked at runtime, beyond the automated tests. Nothing is described as verified unless it was. Status as of 1.0.0-beta.1 (build 15).
 
@@ -85,9 +85,9 @@ On macOS 27.3 (26C5056a), Apple M1 (MacBookAir10,1), with test databases:
 
 When you run one of these, record the result here (what, build, macOS version, Mac model, outcome) and move it to *Verified* or *Reported*.
 
-### Deferred validation from the 2026-12-07 audits
+### Deferred validation
 
-Not yet verified on hardware; see [PRIORITISED_BACKLOG.md](../PRIORITISED_BACKLOG.md) "Deferred validation":
+Not yet verified on hardware (tracked in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md)):
 - app-compatibility run beyond TextEdit;
 - editor smart-quote behaviour;
 - form-panel focus and template-editor VoiceOver;
