@@ -7,6 +7,9 @@ import KeyloomStorage
 import KeyloomTemplates
 import notify
 
+// Before anything opens a database: an invalid test-isolation marker stops the CLI (fail closed).
+TestIsolation.enforce("keyloom")
+
 // The bundled CLI reports its Keyloom.app's version; a bare development build has no bundle to read.
 let version = Bundle.main.object(forInfoDictionaryKey: "KeyloomVersion") as? String ?? "development build"
 
@@ -203,15 +206,17 @@ func changed(_ what: String) {
     print(what)
 }
 
-func agentPID() -> String? {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-    p.arguments = ["-x", "KeyloomAgent"]
-    let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
-    guard (try? p.run()) != nil else { return nil }
-    p.waitUntilExit()
-    let s = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return s.isEmpty ? nil : s.replacingOccurrences(of: "\n", with: ",")
+/// The agent's state from its own published status (Darwin notify state; no launchctl, no connection), the same source
+/// the app uses. `status`, `doctor`, `reload` and `restore` report it; `keyloom agent …` asks launchd instead.
+func publishedAgentState() -> AgentState {
+    var token: Int32 = 0, state: UInt64 = 0
+    guard notify_register_check(AgentStatus.notificationName, &token) == NOTIFY_STATUS_OK else { return .stopped }
+    defer { notify_cancel(token) }
+    notify_get_state(token, &state)
+    let s = AgentStatus(state: state)
+    // Spoofable and not republished after a crash: only a live pid counts as running (pid ≤ 0 would address groups).
+    let alive = s.running && s.pid > 0 && kill(s.pid, 0) == 0
+    return .published(running: alive, pid: s.pid, inputMonitoringDenied: s.inputMonitoringDenied, crashLoop: s.crashLoop)
 }
 
 func fileSize(_ url: URL) -> Int64 { (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0 }
@@ -388,7 +393,7 @@ func restore(_ raw: ArraySlice<String>) throws {
         throw Failure(.invalid, "\(url.path) is not a usable backup: \(m)")
     }
     print("backup: \(info.snippets) snippet(s), \(info.folders) folder(s), schema v\(info.schema)")
-    if agentPID() != nil { fputs("warning: the agent is running; stop it first (`keyloom agent stop`), then start it again after restoring\n", stderr) }
+    if publishedAgentState().isRunning { fputs("warning: the agent is running; stop it first (`keyloom agent stop`), then start it again after restoring\n", stderr) }
     if !a.flags.contains("yes") {
         guard isatty(STDIN_FILENO) == 1 else { throw Failure(.usage, "restore replaces the database; pass --yes to confirm") }
         print("Replace the current database with this backup? [y/N] ", terminator: "")
@@ -489,11 +494,13 @@ func variable(_ raw: ArraySlice<String>) throws {
             }
             value = text.hasSuffix("\n") ? String(text.dropLast()) : text // one trailing newline (from echo) is dropped
         }
-        try store.setVariable(p[0], to: value)
+        // One transaction: a sensitive value is never stored (or journaled for sync) before its flag (K-32).
+        let syncedFlag: Bool? = a.flags.contains("synced") ? true : (a.flags.contains("no-synced") ? false : nil)
+        let sensitiveFlag: Bool? = a.flags.contains("sensitive") ? true : (a.flags.contains("no-sensitive") ? false : nil)
+        try store.setVariable(p[0], to: value, synced: syncedFlag, sensitive: sensitiveFlag)
         let current = try store.variableEntries().first { $0.name == p[0] }
-        let synced = a.flags.contains("synced") || (!a.flags.contains("no-synced") && current?.synced == true)
-        let sensitive = a.flags.contains("sensitive") || (!a.flags.contains("no-sensitive") && current?.sensitive == true)
-        try store.setVariableFlags(name: p[0], synced: synced, sensitive: sensitive)
+        let synced = current?.synced == true
+        let sensitive = current?.sensitive == true
         changed("set \(p[0])\(synced ? " (synced)" : "")\(sensitive ? " (sensitive)" : "")")
     case ("unset"?, 1):
         guard try store.variables()[p[0]] != nil else { throw Failure(.notFound, "no variable \(p[0])") }
@@ -560,11 +567,12 @@ func status(_ raw: ArraySlice<String>) throws {
     } catch StoreError.notFound {
         print("database:  \(SnippetStore.defaultURL().path) (no database yet; it is created by the first change)")
     } catch let e as StoreError { throw storeFailure(e) }
-    if let pid = agentPID() {
+    let agent = publishedAgentState()
+    if agent.isRunning {
         let st = ChangeNotification.agentState().map { "index has \($0.count) snippet(s), reload #\($0.generation)" } ?? "no index published yet"
-        print("agent:     running (pid \(pid)); \(st)")
+        print("agent:     \(agent.description); \(st)")
     } else {
-        print("agent:     not running")
+        print("agent:     \(agent.description)")
     }
 }
 
@@ -590,11 +598,12 @@ func doctor(_ raw: ArraySlice<String>) throws {
         let conflicts = SnippetRules.conflicts(in: all.map { ($0.shortcut, $0.trigger) })
         report(conflicts.isEmpty, conflicts.isEmpty ? "no shortcut conflicts" : "shortcut conflicts: \(conflicts.prefix(5).map(\.description).joined(separator: "; "))")
         let enabled = try store.counts().enabled
-        if agentPID() != nil {
+        let agent = publishedAgentState()
+        if agent.isRunning {
             let st = ChangeNotification.agentState()
             report(st?.count == UInt32(enabled), "agent running; index \(st.map { "\($0.count)" } ?? "unknown") vs \(enabled) enabled in database\(st?.count == UInt32(enabled) ? "" : " (try `keyloom reload`)")")
         } else {
-            report(false, "agent not running")
+            report(false, "agent \(agent.description)")
         }
     } catch StoreError.corrupt(let m) {
         report(false, "database is corrupt: \(m)")
@@ -639,7 +648,7 @@ func reload(_ raw: ArraySlice<String>) throws {
     }
     _ = try Args(parts[...], valued: [])
     guard let timeout = wait else { ChangeNotification.post(); print("reload requested"); return }
-    guard agentPID() != nil else { throw Failure(.error, "agent not running") }
+    guard publishedAgentState().isRunning else { throw Failure(.error, "agent not running") }
     let before = ChangeNotification.agentState()?.generation ?? 0
     let done = DispatchSemaphore(value: 0)
     var token: Int32 = 0
@@ -669,10 +678,19 @@ func agent(_ raw: ArraySlice<String>) throws {
         guard r.status == 0 else { throw Failure(.error, "launchctl failed (\(r.status)): \(r.output.trimmingCharacters(in: .whitespacesAndNewlines))") }
         print(ok)
     }
+    // start/restart print what the start produced (AgentState), never just that launchctl accepted it; non-zero unless running.
+    func report(_ state: AgentState) throws {
+        guard state.isRunning else { throw Failure(.error, "agent \(state.description)") }
+        print("agent \(state.description)")
+    }
     // Jobs registered by an older build may be refused by launchd: re-register before relying on them.
     // `start` also registers a fresh job here, so it is verified running before its identity is recorded.
     // `enable` reconciles inside its verification instead, after noting whether the agent was running.
-    if ["start", "restart"].contains(action), AgentService.isInsideAppBundle { try reconcileAgentJobs(register: action == "start") }
+    if ["start", "restart"].contains(action), AgentService.isInsideAppBundle {
+        do { try reconcileAgentJobs(register: action == "start") } catch let f as Failure {
+            throw Failure(.error, "agent \(AgentState.reconciliationRequired(f.message).description)")
+        }
+    }
     switch action {
     case "status":
         if AgentService.isInsideAppBundle {
@@ -682,7 +700,7 @@ func agent(_ raw: ArraySlice<String>) throws {
             print("login item: unknown (run the keyloom inside Keyloom.app)")
         }
         print("launchd:    \(AgentService.isLoaded ? "job loaded" : "job not loaded")")
-        print("process:    \(agentPID().map { "running (pid \($0))" } ?? "not running")")
+        print("process:    \(AgentService.state.description)")
         if AgentService.stoppedAfterCrashLoop { print("note:       stopped itself after repeated crashes; `keyloom agent start` retries") }
     case "enable":
         try needBundle()
@@ -702,9 +720,9 @@ func agent(_ raw: ArraySlice<String>) throws {
         try needBundle()
         try AgentService.uninstall()
         print("background agent removed; open Keyloom.app to set it up again")
-    case "start": try run(AgentService.start(), "agent started")
+    case "start": try report(AgentService.start())
     case "stop": try run(AgentService.stop(), "agent stopped (it starts again at login or with `keyloom agent start`)")
-    case "restart": try run(AgentService.restart(), "agent restarted")
+    case "restart": try report(AgentService.restart())
     default: throw Failure(.usage, "unknown agent action \(action)")
     }
 }
@@ -746,7 +764,7 @@ if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1
         fputs("keyloom: \((error as? Failure)?.message ?? "\(error)")\n", stderr)
         ok = false
     }
-    exit(AgentService.start().status == 0 && ok ? 0 : 1)
+    exit(AgentService.start().isRunning && ok ? 0 : 1)
 }
 
 let argv = CommandLine.arguments

@@ -117,7 +117,12 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
                 switch FormCompletion.deliver(out, rejection: reason) {
                 case .inserted:
                     let left = out.cursorFromEnd.map { $0 + job.hit.trailing.count } ?? 0
-                    expand(deleting: job.hit.deleteCount, insert: out.text + job.hit.trailing, cursorLeft: left)
+                    guard expand(deleting: job.hit.deleteCount, insert: out.text + job.hit.trailing, cursorLeft: left,
+                                 target: job.targetPID) else {
+                        // Multi-line into a terminal (or no PostEvent): nothing erased, so offer the text for pasting.
+                        log.info("form expansion not typed, offered for copying")
+                        finish(.contextLost, nil, out.text); return
+                    }
                     log.info("form expansion inserted") // content-free; lets `log stream` time forms (BENCHMARK_PLAN §6)
                     finish(.inserted)
                 case .contextLost, .failed: // deliver never fails: counters were settled before the wait
