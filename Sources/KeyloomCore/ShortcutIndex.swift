@@ -111,11 +111,19 @@ public struct TypingBuffer: Sendable {
 
     public mutating func append(_ c: Character) {
         chars.append(c)
-        if chars.count > capacity { chars.removeFirst() }
+        if chars.count > capacity { chars[0] = " "; chars.removeFirst() } // overwrite before dropping (A-13)
     }
 
-    public mutating func deleteLast() { _ = chars.popLast() }
-    public mutating func reset() { chars.removeAll(keepingCapacity: true) }
+    public mutating func deleteLast() {
+        guard !chars.isEmpty else { return }
+        chars[chars.count - 1] = " " // overwrite before dropping (A-13)
+        chars.removeLast()
+    }
+    /// Overwrites the typed characters before dropping them, so they don't linger in the reused storage (A-13).
+    public mutating func reset() {
+        for i in chars.indices { chars[i] = " " }
+        chars.removeAll(keepingCapacity: true)
+    }
 
     func string(from start: Int, to end: Int) -> String { String(chars[start..<end]) }
 }

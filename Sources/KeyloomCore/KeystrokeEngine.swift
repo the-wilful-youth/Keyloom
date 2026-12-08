@@ -20,6 +20,16 @@ public struct KeystrokeEngine: Sendable {
 
     public mutating func backspace() { buffer.deleteLast() }
 
+    /// One user keyDown (simulated event tests drive this directly): classifies it (`KeyEffect.classify`) and applies
+    /// the effect. `text` is the event's Unicode string. Returns the match it completes, if any.
+    public mutating func key(code: Int, flags: UInt64, text: ArraySlice<UInt16>) -> ShortcutIndex.Match? {
+        switch KeyEffect.classify(code: code, flags: flags, text: text) {
+        case .reset: reset(); return nil
+        case .backspace: backspace(); return nil
+        case .append: return type(String(decoding: text, as: UTF16.self))
+        }
+    }
+
     /// Keystrokes going to a different process than the previous keystroke mean focus moved: reset.
     public mutating func target(_ pid: Int64) {
         if pid != lastTarget { buffer.reset(); lastTarget = pid }
@@ -34,6 +44,59 @@ public struct KeystrokeEngine: Sendable {
     }
 
     public var typedCount: Int { buffer.count }
+}
+
+/// What one keyDown does to the typing buffer. The buffer must only ever hold text that still precedes the caret, so
+/// any key whose effect on the field can't be modelled exactly resets it: a reset only loses a pending match, a wrong
+/// trim makes a later match erase text the user didn't type as the shortcut (K-01: ⌥⌫ deletes a word, not a character).
+public enum KeyEffect: Equatable, Sendable {
+    case append, backspace, reset
+
+    // CGEventFlags raw values (KeyloomCore doesn't link CoreGraphics). Caps Lock and device bits are ignored.
+    public static let maskShift: UInt64 = 0x2_0000, maskControl: UInt64 = 0x4_0000
+    public static let maskAlternate: UInt64 = 0x8_0000, maskCommand: UInt64 = 0x10_0000
+    public static let maskSecondaryFn: UInt64 = 0x80_0000
+    /// Carbon virtual key codes (kVK_*).
+    public static let keyDelete = 0x33
+
+    /// Keys that move the caret, commit, or delete forward: Return, keypad Enter, Tab, Escape, Forward Delete, Help/Insert,
+    /// keypad Clear, Home, End, Page Up/Down and the arrows.
+    private static func isResetKey(_ code: Int) -> Bool {
+        switch code {
+        case 0x24, 0x4C, 0x30, 0x35, 0x75, 0x72, 0x47, 0x73, 0x77, 0x74, 0x79, 0x7B, 0x7C, 0x7D, 0x7E: return true
+        default: return false
+        }
+    }
+
+    /// ⌘/⌃ chords are commands (cut, paste, undo, select all, ⌘⌫, ⌃H, emacs keys…). Option is text on many layouts,
+    /// except with Delete (word delete). Shift/fn + Delete are reset too: their effect varies by app and a reset is cheap.
+    public static func classify(code: Int, flags: UInt64, text: ArraySlice<UInt16>) -> KeyEffect {
+        if flags & (maskCommand | maskControl) != 0 { return .reset }
+        if code == keyDelete {
+            return flags & (maskAlternate | maskSecondaryFn) == 0 ? .backspace : .reset // ⇧⌫ deletes one character in macOS text views
+        }
+        if isResetKey(code) { return .reset }
+        // Empty = dead key / composition in progress. Control characters and AppKit function-key code points
+        // (U+F700–U+F74F: F-keys, arrows, Insert…) aren't text. U+F8FF (Apple logo) is.
+        if text.isEmpty { return .reset }
+        for u in text where u < 0x20 || u == 0x7F || (0xF700...0xF74F).contains(u) { return .reset }
+        return .append
+    }
+}
+
+/// Re-enable delay after the system disables the event tap: immediate the first time, then doubling from 100 ms up to
+/// 5 s while disables keep coming less than 10 s apart, so a disable storm can't spin the agent (K-29).
+public struct TapReenableBackoff: Sendable {
+    private var streak = 0
+    private var last: UInt64?
+    public init() {}
+
+    /// Delay in nanoseconds before re-enabling, for a disable at monotonic time `now` (ns).
+    public mutating func delay(now: UInt64) -> UInt64 {
+        if let last, now &- last < 10_000_000_000 { streak = min(streak + 1, 7) } else { streak = 0 }
+        last = now
+        return streak == 0 ? 0 : min(5_000_000_000, 100_000_000 << UInt64(streak - 1))
+    }
 }
 
 /// What a template match looked like, captured on the main thread when it matched. The result is inserted only if
