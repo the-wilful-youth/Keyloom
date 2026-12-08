@@ -63,7 +63,9 @@ private func remoteSnippet(_ s: Snippet, revision: Int, deleted: Bool = false, d
     #expect(all[0].revision == 4 && all[0].folder == "Work" && all[1].isTemplate)
     #expect(try store.counterValue("invoice") == 41)
     #expect(try store.variableEntries() == [VariableEntry(name: "name", value: "Anu", synced: false, sensitive: false)])
-    #expect(try store.excludedApps().isEmpty && store.peers().isEmpty && store.conflicts().isEmpty)
+    #expect(try store.peers().isEmpty && store.conflicts().isEmpty)
+    // the default exclusions are seeded once on migration too
+    #expect(try Set(store.excludedApps().map(\.bundleID)) == Set(SnippetStore.defaultExcludedApps.map(\.bundleID)))
     // existing folders and snippets are queued for the first sync, folders first; local-only variables aren't
     let changes = try store.localChanges(after: 0, limit: 100)
     #expect(changes.map(\.record.kind) == [.folder, .snippet, .snippet])
@@ -368,6 +370,9 @@ private func makeConflict(_ store: SnippetStore) throws -> (UUID, Snippet) {
     try store.setVariable("v", to: "2")                                                    // revived from tombstone
     #expect(try store.variables() == ["v": "2"])
 
+    for app in SnippetStore.defaultExcludedApps where app.bundleID != "com.apple.keychainaccess" {
+        try store.setExcluded(bundleID: app.bundleID, name: "", excluded: false)
+    }
     try store.setExcluded(bundleID: "com.example.Term", name: "Terminal", excluded: true)
     try store.setExcluded(bundleID: "com.apple.keychainaccess", name: "Keychain Access", excluded: true)
     try store.setExcluded(bundleID: "com.example.Term", name: "Terminal", excluded: true)   // idempotent

@@ -24,12 +24,17 @@ extension SnippetStore {
         try query("SELECT bundle_id, name FROM excluded_apps ORDER BY name COLLATE NOCASE, bundle_id", []) { (Self.text($0, 0), Self.text($0, 1)) }
     }
 
-    public func setExcluded(bundleID: String, name: String, excluded: Bool) throws {
-        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func bundleIDProblem(_ id: String) -> String? {
         guard !id.isEmpty, id.count <= 255,
               !id.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control }) else {
-            throw StoreError.invalid("invalid bundle identifier “\(bundleID)”")
+            return "invalid bundle identifier “\(id.prefix(80))”"
         }
+        return nil
+    }
+
+    public func setExcluded(bundleID: String, name: String, excluded: Bool) throws {
+        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let p = Self.bundleIDProblem(id) { throw StoreError.invalid(p) }
         try transaction {
             if excluded {
                 let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(SnippetRules.maxNameLength))
@@ -41,7 +46,61 @@ extension SnippetStore {
         }
     }
 
+    // MARK: default exclusions (security review A-02)
+
+    /// Password managers and keychain tools excluded on first use. Every bundle id is verified: Apple's from the installed
+    /// apps' Info.plist; 1Password from its MDM guide (support.1password.com/mobile-device-management: preference domain
+    /// `com.1password.1password`); Bitwarden from `appId` in bitwarden/clients apps/desktop/electron-builder.json;
+    /// KeePassXC from `MACOSX_BUNDLE_IDENTIFIER` in keepassxreboot/keepassxc src/CMakeLists.txt.
+    public static let defaultExcludedApps: [(bundleID: String, name: String)] = [
+        ("com.apple.Passwords", "Passwords"),
+        ("com.apple.keychainaccess", "Keychain Access"),
+        ("com.1password.1password", "1Password"),
+        ("com.bitwarden.desktop", "Bitwarden"),
+        ("org.keepassxc.keepassxc", "KeePassXC"),
+    ]
+
+    /// Adds the defaults once per database (new or migrated); later removals by the user are never undone by this.
+    func seedDefaultExclusionsIfNeeded() throws {
+        guard try scalarInt("SELECT 1 FROM meta WHERE key = 'default_exclusions_seeded'") == nil else { return }
+        try transaction {
+            try insertDefaultExclusions()
+            try run("INSERT OR REPLACE INTO meta (key, value) VALUES ('default_exclusions_seeded', '1')", [])
+        }
+    }
+
+    /// Settings → "Restore Default Exclusions": re-adds any default the user removed (existing names are kept).
+    public func restoreDefaultExclusions() throws {
+        try transaction { try insertDefaultExclusions() }
+    }
+
+    private func insertDefaultExclusions() throws {
+        for app in Self.defaultExcludedApps {
+            try run("INSERT OR IGNORE INTO excluded_apps (bundle_id, name, added_at) VALUES (?, ?, ?)",
+                    [.text(app.bundleID), .text(app.name), .int(Self.ms(Date()))])
+        }
+    }
+
     // MARK: variable flags
+
+    /// Sets a variable's value and flags in one transaction (security review A-06); nil keeps the current flag
+    /// (false for a new variable). One upsert, so the sync trigger only ever sees the final flags: a value marked
+    /// sensitive is never journaled, not even transiently.
+    public func setVariable(_ name: String, to value: String, synced: Bool?, sensitive: Bool?) throws {
+        try Self.checkVariable(name, value)
+        try transaction {
+            let current = try query("SELECT synced, sensitive FROM variables WHERE name = ? AND deleted = 0", [.text(name)]) {
+                (sqlite3_column_int64($0, 0) != 0, sqlite3_column_int64($0, 1) != 0)
+            }.first
+            let syncedFlag = synced ?? current?.0 ?? false
+            let sensitiveFlag = sensitive ?? current?.1 ?? false
+            try run("""
+                INSERT INTO variables (name, value, modified_at, device_id, synced, sensitive) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET value = excluded.value, modified_at = excluded.modified_at, device_id = excluded.device_id,
+                  deleted = 0, revision = revision + 1, synced = excluded.synced, sensitive = excluded.sensitive
+                """, [.text(name), .text(value), .int(Self.ms(Date())), .text(deviceID), .int(syncedFlag ? 1 : 0), .int(sensitiveFlag ? 1 : 0)])
+        }
+    }
 
     /// Live variables with their flags, ordered by name. `variables()` stays the plain name → value map.
     public func variableEntries() throws -> [VariableEntry] {
@@ -125,91 +184,5 @@ extension SnippetStore {
             unlink(temp.path)
             throw error
         }
-    }
-
-    /// Checks a backup without changing it: read-only open, quick_check, a known schema (1…current).
-    public static func validateBackup(at url: URL) throws -> (snippets: Int, folders: Int, schema: Int) {
-        guard let path = resolved(url)?.path, FileManager.default.fileExists(atPath: path) else { throw StoreError.notFound(url.path) }
-        var db: OpaquePointer?
-        defer { sqlite3_close_v2(db) }
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else {
-            throw StoreError.corrupt(db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open backup")
-        }
-        func scalar(_ sql: String) throws -> (Int64?, String?) {
-            var st: OpaquePointer?
-            defer { sqlite3_finalize(st) }
-            var rc = sqlite3_prepare_v2(db, sql, -1, &st, nil)
-            if rc == SQLITE_OK { rc = sqlite3_step(st) }
-            guard rc == SQLITE_ROW || rc == SQLITE_DONE else {
-                let m = String(cString: sqlite3_errmsg(db))
-                let primary = rc & 0xFF
-                throw primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB ? StoreError.corrupt(m) : StoreError.invalid("not a Keyloom database: \(m)")
-            }
-            guard rc == SQLITE_ROW, sqlite3_column_type(st, 0) != SQLITE_NULL else { return (nil, nil) }
-            return (sqlite3_column_int64(st, 0), text(st!, 0))
-        }
-        let check = try scalar("PRAGMA quick_check").1
-        guard check == "ok" else { throw StoreError.corrupt(check ?? "quick_check returned nothing") }
-        let schema = Int(try scalar("PRAGMA user_version").0 ?? 0)
-        guard schema >= 1 else { throw StoreError.invalid("not a Keyloom database (schema 0)") }
-        guard schema <= schemaVersion else { throw StoreError.newerSchema(found: schema, supported: schemaVersion) }
-        let snippets = Int(try scalar("SELECT count(*) FROM snippets WHERE deleted = 0").0 ?? 0)
-        let folders = schema >= 2
-            ? Int(try scalar("SELECT count(*) FROM folders WHERE deleted = 0").0 ?? 0)
-            : Int(try scalar("SELECT count(DISTINCT lower(trim(folder))) FROM snippets WHERE deleted = 0 AND trim(folder) != ''").0 ?? 0)
-        return (snippets, folders, schema)
-    }
-
-    /// A restored file rolls the change journal back (or comes from another Mac). Under its old device id its new edits
-    /// would reuse bundle sequences peers already passed (silently skipped) or clone another Mac's identity, so it
-    /// becomes a new sync device; its journal is re-exported in full and peers find the records unchanged.
-    static func freshSyncIdentity(_ url: URL) throws {
-        var db: OpaquePointer?
-        defer { sqlite3_close_v2(db) }
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
-              sqlite3_exec(db, "UPDATE meta SET value = lower(hex(randomblob(16))) WHERE key = 'device_id'", nil, nil, nil) == SQLITE_OK else {
-            throw StoreError.sqlite(code: sqlite3_errcode(db), message: db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open the copy")
-        }
-    }
-
-    /// Validates `backup`, keeps the live database as `<name>.before-restore-<timestamp>` (a hard link: never deleted,
-    /// never copied over) and atomically renames a 0600 copy of the backup over `live`. Returns the kept file.
-    /// The live path never disappears, so a concurrent opener sees either the old or the restored database.
-    /// Close other writers first; a pending rollback journal makes this refuse rather than risk applying it to the backup.
-    @discardableResult
-    public static func restore(from backup: URL, to live: URL = defaultURL()) throws -> URL {
-        _ = try validateBackup(at: backup)
-        guard let target = resolved(live), FileManager.default.fileExists(atPath: target.path) else { throw StoreError.notFound(live.path) }
-        if FileManager.default.fileExists(atPath: target.path + "-journal") || FileManager.default.fileExists(atPath: target.path + "-wal") {
-            throw StoreError.conflict("the live database has a pending journal; close Keyloom and its agent, then try again")
-        }
-        let temp = try OwnerOnlyFile.createTemp(near: target)
-        do {
-            try OwnerOnlyFile.write(try Data(contentsOf: backup), to: temp)
-            _ = try validateBackup(at: temp) // the copy, not just the source
-            try freshSyncIdentity(temp)
-        } catch {
-            unlink(temp.path)
-            throw error
-        }
-        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withYear, .withMonth, .withDay, .withTime])
-            .replacingOccurrences(of: ":", with: "")
-        var kept = URL(fileURLWithPath: target.path + ".before-restore-\(stamp)")
-        var n = 1
-        while true {
-            if link(target.path, kept.path) == 0 { break }
-            guard errno == EEXIST, n < 100 else {
-                unlink(temp.path)
-                throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot keep the current database: errno \(errno)")
-            }
-            n += 1
-            kept = URL(fileURLWithPath: target.path + ".before-restore-\(stamp)-\(n)")
-        }
-        guard rename(temp.path, target.path) == 0 else {
-            let e = errno
-            unlink(temp.path)
-            throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot install the backup: errno \(e) (the current database is unchanged)")
-        }
-        return kept
     }
 }
