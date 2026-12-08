@@ -174,7 +174,23 @@ public final class ExclusionsModel {
 /// stops the agent first.
 public enum LocalData {
     public static var supportDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Keyloom")
+        supportDirectory(isolation: TestIsolation.resolve(), home: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
+    /// Fail-closed under test isolation, like SnippetStore.defaultURL(): with a marker, only the test database's own
+    /// folder (never named "Keyloom", so `erase` refuses it and nothing is deleted); with an invalid marker, a path that
+    /// can't exist. Before this, Delete All targeted the real folder even in an isolated session.
+    static func supportDirectory(isolation: Result<URL?, TestIsolation.Refusal>, home: URL) -> URL {
+        let refused = URL(fileURLWithPath: "/dev/null/keyloom-test-isolation-refused")
+        switch isolation {
+        case .success(nil): return TestIsolation.supportDirectory(home: home)
+        case .success(let test?):
+            let folder = test.deletingLastPathComponent()
+            // The marker check is a case-sensitive prefix match, so a "Keyloom" folder reached by another spelling or a
+            // symlinked parent could still be the real one: refuse any folder erase() would accept.
+            return folder.lastPathComponent.caseInsensitiveCompare("Keyloom") == .orderedSame ? refused : folder
+        case .failure: return refused
+        }
     }
 
     /// Deletes `directory` and everything in it. Refuses anything but a real directory named "Keyloom" owned by this

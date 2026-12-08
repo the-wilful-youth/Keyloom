@@ -18,6 +18,53 @@ public enum SidebarItem: Hashable, Sendable {
         case .folder(let id): return s.folderID == id
         }
     }
+
+    /// Snippet count for every sidebar item, in one pass. Computed once per library reload, never per render.
+    public static func counts(_ snippets: [Snippet]) -> [SidebarItem: Int] {
+        var counts: [SidebarItem: Int] = [.all: snippets.count]
+        for s in snippets {
+            counts[s.enabled ? .enabled : .disabled, default: 0] += 1
+            if s.isTemplate { counts[.templates, default: 0] += 1 }
+            counts[s.folderID.map(SidebarItem.folder) ?? .unfiled, default: 0] += 1
+        }
+        return counts
+    }
+}
+
+/// The list's order. Name and date ties keep the store order; Shortcut A–Z is the store's own order (SQLite BINARY,
+/// i.e. code-point order), so the default changes nothing.
+public enum SnippetSort: String, CaseIterable, Sendable {
+    case nameAscending, nameDescending, shortcutAscending, shortcutDescending, recentlyModified, recentlyCreated
+
+    public var title: String {
+        switch self {
+        case .nameAscending: return "Name A–Z"
+        case .nameDescending: return "Name Z–A"
+        case .shortcutAscending: return "Shortcut A–Z"
+        case .shortcutDescending: return "Shortcut Z–A"
+        case .recentlyModified: return "Recently Modified"
+        case .recentlyCreated: return "Recently Created"
+        }
+    }
+
+    /// Stable: equal keys keep their input order (index tie-break; `sorted(by:)` doesn't promise stability).
+    public func sorted(_ snippets: [Snippet]) -> [Snippet] {
+        let inOrder: (Snippet, Snippet) -> ComparisonResult = switch self {
+        case .nameAscending: { $0.name.localizedStandardCompare($1.name) }
+        case .nameDescending: { $1.name.localizedStandardCompare($0.name) }
+        case .shortcutAscending: { $0.shortcut == $1.shortcut ? .orderedSame : $0.shortcut < $1.shortcut ? .orderedAscending : .orderedDescending }
+        case .shortcutDescending: { $0.shortcut == $1.shortcut ? .orderedSame : $0.shortcut > $1.shortcut ? .orderedAscending : .orderedDescending }
+        case .recentlyModified: { $0.modifiedAt == $1.modifiedAt ? .orderedSame : $0.modifiedAt > $1.modifiedAt ? .orderedAscending : .orderedDescending }
+        case .recentlyCreated: { $0.createdAt == $1.createdAt ? .orderedSame : $0.createdAt > $1.createdAt ? .orderedAscending : .orderedDescending }
+        }
+        return snippets.enumerated().sorted { a, b in
+            switch inOrder(a.element, b.element) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
 }
 
 /// The main window's view of the database. Created when the window opens and released when it closes, together with
@@ -29,8 +76,11 @@ public final class SnippetLibrary {
     public private(set) var folders: [Folder] = []
     public private(set) var variables: [String: String] = [:]
     public private(set) var loadError: String?
+    /// Sidebar badge counts, refreshed with `snippets` (SidebarItem.counts).
+    public private(set) var counts: [SidebarItem: Int] = [:]
     public var sidebar: SidebarItem = .all
     public var query = ""
+    public var sort: SnippetSort = .shortcutAscending
 
     @ObservationIgnored public let storeURL: URL
     @ObservationIgnored private let notifies: Bool
@@ -39,6 +89,10 @@ public final class SnippetLibrary {
     @ObservationIgnored private var listening = false
     @ObservationIgnored private var lastStamp: SnippetStore.FileStamp?
     @ObservationIgnored private var openedStamp: SnippetStore.FileStamp?
+    /// Bumped whenever `snippets` may have changed (reload, close); keys the derived caches below.
+    @ObservationIgnored public private(set) var revision = 0
+    @ObservationIgnored private var visibleCache: (revision: Int, sidebar: SidebarItem, query: String, sort: SnippetSort, result: [Snippet])?
+    @ObservationIgnored private var tableCache: (revision: Int, table: SnippetRules.ShortcutTable)?
 
     /// `notifies: false` in tests: no Darwin notifications are posted or observed.
     public init(storeURL: URL = SnippetStore.defaultURL(), notifies: Bool = true) {
@@ -46,8 +100,27 @@ public final class SnippetLibrary {
         self.notifies = notifies
     }
 
-    public var visible: [Snippet] { snippets.filter { sidebar.includes($0) && SnippetFilter.matches($0, query: query) } }
-    public func count(in folder: Folder) -> Int { snippets.lazy.filter { $0.folderID == folder.id }.count }
+    /// The list's snippets, memoised per (revision, sidebar, query, sort): an editor keystroke re-renders without re-filtering.
+    /// All four observed properties are read first, so Observation tracking is the same as without the cache.
+    public var visible: [Snippet] {
+        let snippets = self.snippets, sidebar = self.sidebar, query = self.query, sort = self.sort
+        if let c = visibleCache, c.revision == revision, c.sidebar == sidebar, c.query == query, c.sort == sort { return c.result }
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let result = sort.sorted(snippets.filter { sidebar.includes($0) && SnippetFilter.matches($0, terms: terms) })
+        visibleCache = (revision, sidebar, query, sort, result)
+        return result
+    }
+
+    /// Shortcut counts for conflict checks and reference lookups, built once per revision (reads `snippets`, so it is tracked).
+    public var shortcutTable: SnippetRules.ShortcutTable {
+        let snippets = self.snippets
+        if let c = tableCache, c.revision == revision { return c.table }
+        let table = SnippetRules.ShortcutTable(snippets)
+        tableCache = (revision, table)
+        return table
+    }
+
+    public func count(_ item: SidebarItem) -> Int { counts[item] ?? 0 }
     public func snippet(_ id: UUID?) -> Snippet? { id.flatMap { id in snippets.first { $0.id == id } } }
     public func folder(_ id: UUID?) -> Folder? { id.flatMap { id in folders.first { $0.id == id } } }
 
@@ -64,11 +137,13 @@ public final class SnippetLibrary {
 
     /// Window closed: drop the connection, the notification registration and the loaded data.
     public func close() {
+        revision &+= 1
         if listening { notify_cancel(changeToken); listening = false }
         store?.close()
         store = nil
         openedStamp = nil
         snippets = []
+        counts = [:]
         folders = []
         variables = [:]
     }
@@ -90,10 +165,12 @@ public final class SnippetLibrary {
 
     public func reload() {
         guard !DataOperationLock.isBusy(storeURL) else { return } // the end of the operation posts a change; reload then
+        defer { revision &+= 1 }
         do {
             lastStamp = SnippetStore.fileStamp(storeURL)
             try withStore { store in
                 snippets = try store.all()
+                counts = SidebarItem.counts(snippets)
                 folders = try store.folders()
                 variables = try store.variables()
             }

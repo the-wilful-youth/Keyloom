@@ -119,10 +119,15 @@ public final class SyncCoordinator {
     @ObservationIgnored private var ignoreChangesUntil = Date.distantPast
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    public init(storeURL: URL = SnippetStore.defaultURL(), keys: SyncKeyStore = KeychainKeyStore(),
+    public init(storeURL: URL = SnippetStore.defaultURL(), keys: SyncKeyStore = SyncCoordinator.defaultKeys(isTestIsolated: TestIsolation.isActive),
                 makeRunner: @escaping RunnerFactory = SyncCoordinator.engine,
                 makeWatcher: @escaping WatcherFactory = { FolderTransport(url: $0) }, notifies: Bool = true) {
         self.storeURL = storeURL; self.keys = keys; self.makeRunner = makeRunner; self.makeWatcher = makeWatcher; self.notifies = notifies
+    }
+
+    /// A test-isolated process keeps its sync key in memory: the real Keychain item is never read, written or deleted.
+    public nonisolated static func defaultKeys(isTestIsolated: Bool) -> SyncKeyStore {
+        isTestIsolated ? InMemoryKeyStore() : KeychainKeyStore()
     }
 
     public nonisolated static let engine: RunnerFactory = { settings, storeURL, keys in

@@ -10,14 +10,28 @@ public final class EditorModel {
     public private(set) var isNew: Bool
     public private(set) var original: Snippet
     public var draft: Snippet
+    /// The edited snippet's id (draft.id never changes for one editor). Unobserved, so selection and view identity
+    /// don't depend on the draft and an editor keystroke doesn't re-render the whole window.
+    @ObservationIgnored public let snippetID: UUID
     public var saveError: String?
     /// Preview with live values (real clipboard, real randomness) instead of samples; set only by an explicit user action.
     public var livePreview = false
+    /// The last compile of `draft.content`. The editor asks for the error, fields, references and trial form several
+    /// times per update; one entry, replaced whenever the text changes.
+    @ObservationIgnored private var compileCache: (source: String, result: Result<CompiledTemplate, Error>)?
+
+    private func compiled() -> Result<CompiledTemplate, Error> {
+        if let cache = compileCache, cache.source == draft.content { return cache.result }
+        let result = Result { try TemplateCompiler.compile(draft.content) }
+        compileCache = (draft.content, result)
+        return result
+    }
 
     public init(snippet: Snippet, isNew: Bool) {
         self.isNew = isNew
         original = snippet
         draft = snippet
+        snippetID = snippet.id
     }
 
     public static func newSnippet(folderID: UUID?, trigger: Trigger) -> EditorModel {
@@ -47,10 +61,8 @@ public final class EditorModel {
     }
 
     public var templateError: String? {
-        guard draft.isTemplate else { return nil }
-        do { _ = try TemplateCompiler.compile(draft.content); return nil } catch let e as TemplateError {
-            return e.located(in: draft.content)
-        } catch { return String(describing: error) }
+        guard draft.isTemplate, case .failure(let error) = compiled() else { return nil }
+        return (error as? TemplateError)?.located(in: draft.content) ?? String(describing: error)
     }
 
     public var validationMessage: String? {
@@ -59,17 +71,32 @@ public final class EditorModel {
     }
 
     public func conflictMessage(among snippets: [Snippet]) -> String? {
+        conflictMessage(table: SnippetRules.ShortcutTable(snippets.filter { $0.id != draft.id }), excluding: nil)
+    }
+
+    /// Same verdict as `conflictMessage(among: library.snippets)`, from the library's per-revision shortcut table.
+    public func conflictMessage(in library: SnippetLibrary) -> String? {
+        conflictMessage(table: library.shortcutTable, excluding: library.snippet(draft.id).map { ($0.shortcut, $0.trigger) })
+    }
+
+    private func conflictMessage(table: SnippetRules.ShortcutTable, excluding: (shortcut: String, trigger: Trigger)?) -> String? {
         let s = normalized
         guard SnippetRules.shortcutProblem(s.shortcut) == nil else { return nil }
-        let others = snippets.filter { $0.id != s.id }.map { (shortcut: $0.shortcut, trigger: $0.trigger) }
-        return SnippetRules.conflicts(in: others + [(s.shortcut, s.trigger)], focus: [s.shortcut]).first?.description
+        return SnippetRules.conflicts(for: s.shortcut, trigger: s.trigger, in: table, excluding: excluding).first?.description
     }
 
     /// Template references to snippets that don't exist (a warning: they may be created later; expansion fails until then).
     public func missingReferences(among snippets: [Snippet]) -> [String] {
-        guard draft.isTemplate, let t = try? TemplateCompiler.compile(draft.content) else { return [] }
-        let known = Set(snippets.map(\.shortcut))
-        return t.snippetReferences.subtracting(known).sorted()
+        missingReferences(known: SnippetRules.ShortcutTable(snippets).counts)
+    }
+
+    public func missingReferences(in library: SnippetLibrary) -> [String] {
+        missingReferences(known: library.shortcutTable.counts)
+    }
+
+    private func missingReferences(known: [String: Int]) -> [String] {
+        guard draft.isTemplate, case .success(let t) = compiled() else { return [] }
+        return t.snippetReferences.filter { known[$0] == nil }.sorted()
     }
 
     public var plainPreview: ExpansionPreview? { draft.isTemplate ? nil : ExpansionPreview(normalized) }
@@ -77,20 +104,25 @@ public final class EditorModel {
     /// Template preview: sample values unless `livePreview`; counters are peeked, never incremented.
     public func templatePreview(in library: SnippetLibrary, clipboard: @escaping () -> String?) -> Result<TemplateOutput, TemplateError>? {
         guard draft.isTemplate else { return nil }
-        return TemplatePreview.evaluate(source: draft.content, shortcut: normalized.shortcut, snippets: library.snippets,
-                                        variables: library.variables, peekCounter: library.peekCounter,
-                                        mode: livePreview ? .live(clipboard: clipboard) : .sample)
+        // Reuses the editor's compile of the draft instead of compiling it again for every preview.
+        switch compiled() {
+        case .failure(let error): return .failure(TemplatePreview.templateError(error))
+        case .success(let template):
+            return TemplatePreview.evaluate(template, shortcut: normalized.shortcut, snippets: library.snippets,
+                                            variables: library.variables, peekCounter: library.peekCounter,
+                                            mode: livePreview ? .live(clipboard: clipboard) : .sample)
+        }
     }
 
     /// Fields the template declares (for the editor's Fields panel); empty for plain text or a template that doesn't compile.
     public var fields: [TemplateField] {
-        guard draft.isTemplate, let t = try? TemplateCompiler.compile(draft.content) else { return [] }
+        guard draft.isTemplate, case .success(let t) = compiled() else { return [] }
         return t.fields
     }
 
     /// "Try form": the same form the agent would show, with nothing sent anywhere and no counters or variables changed.
     public func trialForm(in library: SnippetLibrary) -> FormSession? {
-        guard draft.isTemplate, let t = try? TemplateCompiler.compile(draft.content), t.isInteractive else { return nil }
+        guard draft.isTemplate, case .success(let t) = compiled(), t.isInteractive else { return nil }
         return FormSession(id: "trial", shortcut: normalized.shortcut, title: normalized.name, templateSource: draft.content,
                            fields: t.fields, expiresAt: .distantFuture,
                            sources: PreviewSources(snippets: library.snippets, variables: library.variables, peek: library.peekCounter))
@@ -98,6 +130,10 @@ public final class EditorModel {
 
     public func canSave(among snippets: [Snippet]) -> Bool {
         isDirty && validationMessage == nil && conflictMessage(among: snippets) == nil
+    }
+
+    public func canSave(in library: SnippetLibrary) -> Bool {
+        isDirty && validationMessage == nil && conflictMessage(in: library) == nil
     }
 
     /// Returns true on success. A revision conflict (edited elsewhere meanwhile) is reported, not overwritten.
@@ -150,9 +186,15 @@ public enum TemplatePreview {
                                 peekCounter: @escaping (String) -> Int, mode: Mode, now: Date = Date(),
                                 fieldValues: [String: TemplateFieldValue] = [:]) -> Result<TemplateOutput, TemplateError> {
         let template: CompiledTemplate
-        do { template = try TemplateCompiler.compile(source) } catch {
-            return .failure(error as? TemplateError ?? TemplateError(String(describing: error)))
-        }
+        do { template = try TemplateCompiler.compile(source) } catch { return .failure(templateError(error)) }
+        return evaluate(template, shortcut: shortcut, snippets: snippets, variables: variables, peekCounter: peekCounter,
+                        mode: mode, now: now, fieldValues: fieldValues)
+    }
+
+    /// The same evaluation for an already compiled template (the editor's cached compile of its draft).
+    public static func evaluate(_ template: CompiledTemplate, shortcut: String, snippets: [Snippet], variables: [String: String],
+                                peekCounter: @escaping (String) -> Int, mode: Mode, now: Date = Date(),
+                                fieldValues: [String: TemplateFieldValue] = [:]) -> Result<TemplateOutput, TemplateError> {
         let byShortcut = Dictionary(snippets.map { ($0.shortcut, $0) }, uniquingKeysWith: { a, _ in a })
         var context = TemplateContext(now: now, variables: variables, fieldValues: fieldValues)
         context.snippet = { name in
@@ -171,7 +213,11 @@ public enum TemplatePreview {
         }
         // Placeholders: fields without a value preview as ‹label› instead of failing validation.
         do { return .success(try TemplateEngine.evaluate(template, shortcut: shortcut, context: context, missingFields: .placeholder)) } catch {
-            return .failure(error as? TemplateError ?? TemplateError(String(describing: error)))
+            return .failure(templateError(error))
         }
+    }
+
+    static func templateError(_ error: Error) -> TemplateError {
+        error as? TemplateError ?? TemplateError(String(describing: error))
     }
 }

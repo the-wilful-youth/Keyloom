@@ -20,7 +20,7 @@ public enum UserMessage {
         case StoreError.notFound:
             return "It no longer exists. It may have been deleted in another window, by sync or by the keyloom command."
         case StoreError.corrupt:
-            return "The database file is damaged or isn't a Keyloom database. If it's your library, restore a backup in Settings → Import & Export."
+            return "The database file is damaged or isn't a Keyloom database. If it's your library, restore a backup in Settings → Data & Backups."
         case StoreError.newerSchema:
             return "This database was written by a newer version of Keyloom. Update Keyloom to open it."
         case StoreError.sqlite(let code, _) where code & 0xFF == 5 || code & 0xFF == 6: // SQLITE_BUSY, SQLITE_LOCKED

@@ -36,9 +36,12 @@ public final class AppModel {
     /// How long Delete All waits for the agent to exit before giving up (and deleting nothing).
     @ObservationIgnored public var agentStopTimeout: Duration = .seconds(5)
     @ObservationIgnored let control: DataOperationControl
+    /// TestIsolation.isActive; injectable so tests never depend on the real marker.
+    @ObservationIgnored let isTestIsolated: () -> Bool
 
     public init(settings: AppSettings? = nil, agent: AgentMonitor? = nil, observeForms: Bool = true, sync: SyncCoordinator? = nil,
-                control: DataOperationControl = .live) {
+                control: DataOperationControl = .live, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
+        self.isTestIsolated = isTestIsolated
         self.settings = settings ?? AppSettings()
         let agent = agent ?? AgentMonitor()
         self.agent = agent
@@ -50,6 +53,7 @@ public final class AppModel {
     }
 
     static let busyMessage = "Another restore or deletion is still running. Try again when it has finished."
+    static let isolationMessage = "Test isolation is active: login items, the background agent and the sync key were left untouched; the test data folder was not deleted."
 
     /// "Delete All Local Data" after the user confirmed. The agent is stopped first (login items unregistered if asked,
     /// then a bounded wait for its exit, off the main thread); if it can't be confirmed stopped, nothing is deleted.
@@ -60,7 +64,10 @@ public final class AppModel {
         defer { dataOperation = nil; DataOperationLock.release(directory) }
         let control = control
         var problems: [String] = []
-        if removeLoginItems, control.canManageLoginItems() {
+        // An isolated session must never touch the real login items, agent job or Keychain (TestIsolation.isActive).
+        let isolated = isTestIsolated()
+        if isolated { problems.append(Self.isolationMessage) }
+        if !isolated, removeLoginItems, control.canManageLoginItems() {
             let failure = await AgentMonitor.offMain { () -> String? in
                 do { try control.uninstallLoginItems(); return nil } catch { return error.localizedDescription } // launchd stops the agent
             }
@@ -71,11 +78,11 @@ public final class AppModel {
             }
             agent.refreshRegistration()
         }
-        guard await stopAgent(evenIfUnmanaged: agent.isRunning) else {
+        if !isolated, !(await stopAgent(evenIfUnmanaged: agent.isRunning)) {
             problems.append("The expansion agent didn't stop, so no data was deleted (login items may already be turned off; you can turn them back on in Settings). Run “keyloom agent stop” (or restart your Mac), then try again.")
             return problems
         }
-        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(UserMessage.text(for: error))") }
+        do { try sync.disable(forgetKey: removeSyncKey && !isolated) } catch { problems.append("Sync key: \(UserMessage.text(for: error))") }
         let erased = await AgentMonitor.offMain { Result { try LocalData.erase(directory: directory) } }
         if case .failure(let error) = erased { problems.append(UserMessage.text(for: error)) }
         control.notifyChange() // open windows reopen their (now new, empty) database
@@ -133,22 +140,62 @@ public struct DataOperationControl: Sendable {
         uninstallLoginItems: { try AgentService.uninstall() }, notifyChange: { ChangeNotification.post() })
 }
 
+public enum AppAppearance: String, CaseIterable, Sendable {
+    case system, light, dark
+}
+
+public enum InterfaceDensity: String, CaseIterable, Sendable {
+    case compact, balanced, spacious
+}
+
 /// User preferences (UserDefaults). Only app-side preferences live here; snippet data lives in the database.
 @MainActor @Observable
 public final class AppSettings {
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let isTestIsolated: () -> Bool
 
     /// Menu bar icon. When shown, closing the window keeps Keyloom in the menu bar; otherwise closing quits the app.
-    public var showMenuBarIcon: Bool { didSet { defaults.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
+    /// Equal assignments are ignored: MenuBarExtra(isInserted:) writes the binding back on every scene update, and a
+    /// notification or defaults write there re-invalidates the scene graph and the main menu (launch hang, beta.3).
+    public var showMenuBarIcon: Bool {
+        get { menuBarIconStorage }
+        set {
+            guard newValue != menuBarIconStorage else { return }
+            menuBarIconStorage = newValue
+            defaults.set(newValue, forKey: "showMenuBarIcon")
+        }
+    }
+    private var menuBarIconStorage: Bool // observation-tracked; read and written only through showMenuBarIcon
+    public var appearance: AppAppearance {
+        get { appearanceStorage }
+        set { // equal assignments ignored, like showMenuBarIcon
+            guard newValue != appearanceStorage else { return }
+            appearanceStorage = newValue
+            defaults.set(newValue.rawValue, forKey: "appearance")
+        }
+    }
+    private var appearanceStorage: AppAppearance
+    public var interfaceDensity: InterfaceDensity {
+        get { densityStorage }
+        set { // equal assignments ignored, like showMenuBarIcon
+            guard newValue != densityStorage else { return }
+            densityStorage = newValue
+            defaults.set(newValue.rawValue, forKey: "interfaceDensity")
+        }
+    }
+    private var densityStorage: InterfaceDensity
     public var onboardingCompleted: Bool { didSet { defaults.set(onboardingCompleted, forKey: "onboardingCompleted") } }
     public var defaultTrigger: Trigger { didSet { defaults.set(defaultTrigger.rawValue, forKey: "defaultTrigger") } }
     /// Mirrors SMAppService.mainApp (the menu bar app at login; independent of the agent).
     public private(set) var openAtLogin = false
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
         self.defaults = defaults
+        self.isTestIsolated = isTestIsolated
         defaults.register(defaults: ["showMenuBarIcon": true])
-        showMenuBarIcon = defaults.bool(forKey: "showMenuBarIcon")
+        menuBarIconStorage = defaults.bool(forKey: "showMenuBarIcon")
+        appearanceStorage = defaults.string(forKey: "appearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
+        densityStorage = defaults.string(forKey: "interfaceDensity").flatMap(InterfaceDensity.init(rawValue:)) ?? .balanced
         onboardingCompleted = defaults.bool(forKey: "onboardingCompleted")
         defaultTrigger = Trigger(rawValue: defaults.string(forKey: "defaultTrigger") ?? "") ?? .immediate
     }
@@ -156,6 +203,7 @@ public final class AppSettings {
     public func refreshOpenAtLogin() { openAtLogin = SMAppService.mainApp.status == .enabled }
 
     public func setOpenAtLogin(_ on: Bool) throws {
+        guard !isTestIsolated() else { throw TestIsolationRefusal() } // never the real login item
         if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         refreshOpenAtLogin()
     }

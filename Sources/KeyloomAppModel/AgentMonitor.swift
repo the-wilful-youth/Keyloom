@@ -3,6 +3,7 @@ import Foundation
 import KeyloomCore
 import KeyloomIPC
 import KeyloomService
+import KeyloomStorage
 import notify
 import Security
 import ServiceManagement
@@ -46,7 +47,11 @@ public final class AgentMonitor {
     @ObservationIgnored private var statusEvents = 0
     @ObservationIgnored private var statusWaiters: [CheckedContinuation<Void, Never>] = []
 
-    public init(observe: Bool = true) {
+    /// TestIsolation.isActive; injectable so tests never depend on the real marker.
+    @ObservationIgnored private let isTestIsolated: () -> Bool
+
+    public init(observe: Bool = true, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
+        self.isTestIsolated = isTestIsolated
         if observe {
             notify_register_dispatch(AgentStatus.notificationName, &token, .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.readStatus() }
@@ -243,7 +248,9 @@ public final class AgentMonitor {
         case .none: return .none
         case .restart: await restartAndWait()
         case .start: _ = await startAndWait()
-        case .restartRevoked: await Self.offMain { _ = AgentService.restart() } // may exit 77 at once: no wait for "running"
+        case .restartRevoked:
+            guard !refusedUnderIsolation() else { break }
+            await Self.offMain { _ = AgentService.restart() } // may exit 77 at once: no wait for "running"
         }
         await recheck()
         return action
@@ -394,7 +401,7 @@ public final class AgentMonitor {
     /// Phase 3 registered one job that also started at login. Keep that behaviour once, for users who had it.
     private func migratePhase3Registration() {
         let key = "lifecycleVersion"
-        guard AgentService.isInsideAppBundle, UserDefaults.standard.integer(forKey: key) < 2 else { return }
+        guard AgentService.isInsideAppBundle, !isTestIsolated(), UserDefaults.standard.integer(forKey: key) < 2 else { return }
         UserDefaults.standard.set(2, forKey: key)
         if isInstalled && !startsAtLogin { setStartAtLogin(true) }
     }
@@ -402,7 +409,7 @@ public final class AgentMonitor {
     /// After an app update, re-registers jobs registered by an older build (AgentService.reconcile). Re-registering
     /// stops the old agent, so start the new one if it was running or the user wants it running from login.
     func reconcileRegistration() async {
-        guard AgentService.isInsideAppBundle else { return }
+        guard AgentService.isInsideAppBundle, !isTestIsolated() else { return }
         // An agent replaced on disk fails the identity check in readStatus, but it was running: keep expansion on.
         var state: UInt64 = 0
         notify_get_state(token, &state)
@@ -443,7 +450,7 @@ public final class AgentMonitor {
 
     public func setPaused(_ paused: Bool) async {
         guard canControl else {
-            lastError = isInstalled ? "Start the expansion agent to pause or resume it." : "Set up the background agent first (Settings → Startup & Agent)."
+            lastError = isInstalled ? "Start the expansion agent to pause or resume it." : "Set up the background agent first (Settings → Background Agent)."
             return
         }
         if let result = await client.setPaused(paused) { status.paused = result } else { await recoverFromVersionMismatch() }
@@ -474,6 +481,7 @@ public final class AgentMonitor {
 
     /// Restarts the agent off-main and waits (bounded, woken by status notifications) for its fresh published status.
     private func restartAndWait() async {
+        guard !refusedUnderIsolation() else { return }
         startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
         let events = statusEvents
         await Self.offMain { _ = AgentService.restart() }
@@ -576,12 +584,14 @@ public final class AgentMonitor {
 
     /// Manual start. Installs the agent job if needed; does not turn on start at login.
     public func start() {
+        guard !refusedUnderIsolation() else { return }
         startRequests += 1
         Task { await launch() }
     }
 
     /// One verified launchd start (AgentService.start: ≤ ~3 s off-main); nil once it runs or is still starting.
     @discardableResult private func launch() async -> PostAccessOutcome? {
+        guard !refusedUnderIsolation() else { return .couldNotStart("test isolation is active") }
         let state = await Self.offMain { AgentService.start() }
         lastStart = state
         refreshRegistration()
@@ -604,13 +614,27 @@ public final class AgentMonitor {
         }
     }
 
-    public func stop() { Task { await Self.offMain { _ = AgentService.stop() } } }
+    public func stop() {
+        guard !refusedUnderIsolation() else { return }
+        Task { await Self.offMain { _ = AgentService.stop() } }
+    }
 
-    public func restart() { Task { await Self.offMain { _ = AgentService.restart() } } }
+    public func restart() {
+        guard !refusedUnderIsolation() else { return }
+        Task { await Self.offMain { _ = AgentService.restart() } }
+    }
+
+    /// In a test-isolated process the real agent job and login items are off limits: say so instead (true = refused).
+    func refusedUnderIsolation() -> Bool {
+        guard isTestIsolated() else { return false }
+        lastError = TestIsolationRefusal.message
+        return true
+    }
 
     /// The user's choice; independent of starting or stopping the agent now. Turning it on verifies the login starter,
     /// then undoes the agent start that registering and verifying it cause (AgentService.verifyLoginStart).
     public func setStartAtLogin(_ on: Bool) {
+        guard !refusedUnderIsolation() else { return }
         let starts = startRequests
         Task {
             let result: Result<Bool, Error> = await Self.offMain {
@@ -634,6 +658,13 @@ public final class AgentMonitor {
             refreshRegistration()
         }
     }
+}
+
+/// A production side effect (agent job, login items) refused in a test-isolated process (TestIsolation.isActive).
+public struct TestIsolationRefusal: LocalizedError, Equatable {
+    public static let message = "Test isolation is active: the background agent and login items are left unchanged."
+    public init() {}
+    public var errorDescription: String? { Self.message }
 }
 
 public enum PermissionKind: String, CaseIterable, Hashable, Sendable {
