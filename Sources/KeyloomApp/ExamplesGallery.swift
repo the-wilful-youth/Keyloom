@@ -25,31 +25,52 @@ struct ExamplesGallery: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(200)
+            .navigationSplitViewColumnWidth(220)
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             if let example {
                 Form {
+                    Section {
+                        SectionHeading(example.title, description: ExampleSummary.text(for: example))
+                    }
                     Section("Template") {
-                        Text(example.source).font(.callout.monospaced()).textSelection(.enabled)
+                        Text(example.source).font(DesignType.template).textSelection(.enabled)
+                            .padding(DesignSpacing.medium)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .containerSurface(DesignColor.inset)
+                    }
+                    Section("Sample preview") {
+                        // Sample mode: fixed clipboard text and choices, counters only peeked; nothing is read or written.
+                        switch TemplatePreview.evaluate(source: example.source, shortcut: example.shortcut, snippets: library.snippets,
+                                                        variables: library.variables, peekCounter: library.peekCounter, mode: .sample) {
+                        case .success(let out):
+                            Text(out.text).font(DesignType.template).textSelection(.enabled).lineLimit(12)
+                                .padding(DesignSpacing.medium)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .containerSurface(DesignColor.inset)
+                                .accessibilityLabel("Preview: \(out.text)")
+                        case .failure(let error):
+                            InlineFeedback(error.message, tone: .warning)
+                        }
                     }
                     Section {
-                        TextField("Shortcut", text: $shortcut).font(.body.monospaced())
-                        if let message = error ?? problem { Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption) }
+                        TextField("Shortcut", text: $shortcut).font(DesignType.shortcut)
+                        if let message = error ?? problem { InlineFeedback(message, tone: error != nil ? .error : .warning) }
                     } footer: {
-                        Text("Added disabled: enable it in the editor when you're ready.").font(.caption).foregroundStyle(.secondary)
+                        Text("Added disabled: enable it in the editor when you're ready.")
+                            .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
                     }
                 }
                 .formStyle(.grouped)
             } else {
-                ContentUnavailableView("Choose an example", systemImage: "square.grid.2x2")
+                EmptyState(title: "Choose an example", symbol: "square.grid.2x2") { EmptyView() }
             }
         }
-        .frame(width: 760, height: 520)
+        .frame(width: 800, height: 560)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Add Snippet") { add() }.keyboardShortcut(.defaultAction).disabled(example == nil || problem != nil)
+                Button("Add Snippet") { add() }.keyboardShortcut(.defaultAction).prominentButton(enabled: example != nil && problem == nil)
             }
         }
         .onChange(of: selection) { _, _ in shortcut = example?.shortcut ?? ""; error = nil }
@@ -73,5 +94,14 @@ struct ExamplesGallery: View {
         } catch {
             self.error = UserMessage.text(for: error)
         }
+    }
+}
+
+/// One line about an example, from its data only: the category and the labels of the fields its template asks for.
+enum ExampleSummary {
+    static func text(for example: TemplateExample) -> String {
+        let fields = (try? TemplateCompiler.compile(example.source))?.fields ?? []
+        guard !fields.isEmpty else { return example.category }
+        return "\(example.category) · Asks for " + fields.map { $0.label ?? $0.name }.joined(separator: ", ")
     }
 }

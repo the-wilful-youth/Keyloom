@@ -19,8 +19,11 @@ struct PermissionsPanel: View {
     @State private var checking = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(PermissionKind.allCases, id: \.self) { row($0) }
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            ForEach(Array(PermissionKind.allCases.enumerated()), id: \.element) { index, kind in
+                if index > 0 { Divider() }
+                row(kind)
+            }
             // Manual retry next to automatic detection: the permission messages tell users to click it.
             if !PermissionKind.allCases.allSatisfy(model.agent.isVerified) {
                 Button(checking ? "Checking…" : "Check Again", action: checkAgain)
@@ -30,6 +33,8 @@ struct PermissionsPanel: View {
             DisclosureGroup("Need help?", isExpanded: $showHelp) { help }
                 .font(.callout)
         }
+        // The drag tile is mouse-only, so a pending request opens the manual "+" steps; the user can still collapse them.
+        .onChange(of: pending) { _, now in if !now.isEmpty { showHelp = true } }
         // The fresh check first (rows say "Checking…" until it returns), then every privacy change while visible.
         .task { await refresh(); await model.agent.watchPrivacyChanges { await refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -44,10 +49,10 @@ struct PermissionsPanel: View {
         let state = agent.rowState(kind)
         let verified = state == .active
         let waiting = state == .notAllowed && (inFlight.contains(kind) || pending.contains(kind))
-        return HStack(alignment: .center, spacing: 12) {
+        return HStack(alignment: .center, spacing: DesignSpacing.medium) {
             Image(systemName: kind.symbol)
-                .font(.title2)
-                .foregroundStyle(.tint)
+                .font(.system(size: 20))
+                .foregroundStyle(.secondary)
                 .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -62,41 +67,25 @@ struct PermissionsPanel: View {
                 }
             }
             Spacer()
-            if verified {
-                VStack(spacing: 2) {
-                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-                    Text("Active").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .trailing, spacing: DesignSpacing.extraSmall) {
+                PermissionStatus(state: state, waiting: waiting)
+                    .help(state == .allowedNotActive
+                          ? "Keyloom restarts its agent to use this permission. If this doesn't change, click Check Again."
+                          : "")
+                if state == .notAllowed {
+                    Button("Allow Access") { request(kind) }
+                        .disabled(!AgentMonitor.allowButtonEnabled(kind, agent.status, inFlight: inFlight.contains(kind)))
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Active")
-            } else if state == .checking {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Checking…").font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Checking")
-            } else if state == .allowedNotActive {
-                // Allowed in System Settings, but the running agent can't use it until it restarts (automatic once).
-                VStack(alignment: .trailing, spacing: 2) {
-                    Image(systemName: "clock").font(.title2).foregroundStyle(.orange)
-                    Text("Allowed, not active yet").font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Allowed, not active yet")
-                .help("Keyloom restarts its agent to use this permission. If this doesn't change, click Check Again.")
-            } else {
-                if waiting {
-                    Text("Waiting…").font(.caption).foregroundStyle(.secondary)
-                }
-                Button("Allow Access") { request(kind) }
-                    .disabled(!AgentMonitor.allowButtonEnabled(kind, agent.status, inFlight: inFlight.contains(kind)))
             }
         }
-        .padding(12)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, DesignSpacing.small)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(kind.title): \(verified ? "active" : state == .checking ? "checking" : state == .allowedNotActive ? "allowed, not active yet" : waiting ? "waiting" : "not allowed yet")")
+        .accessibilityLabel(Self.rowAccessibilityLabel(title: kind.title, state: state, waiting: waiting))
+    }
+
+    /// The permission and its state in words, never colour alone.
+    static func rowAccessibilityLabel(title: String, state: AgentMonitor.PermissionRowState, waiting: Bool) -> String {
+        "\(title), \(waiting ? "Waiting…" : InterfaceStatus(permission: state).title)"
     }
 
     private var help: some View {

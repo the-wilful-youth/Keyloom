@@ -16,68 +16,73 @@ struct SyncSettingsView: View {
 
     var body: some View {
         let sync = model.sync
-        Form {
+        SettingsPage(category: .sync) {
             if sync.isEnabled, let s = sync.settings {
-                Section("Status") {
-                    LabeledContent("Folder") {
-                        Button(s.folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.folder)]) }.buttonStyle(.link)
+                Section {
+                    if let e = sync.error { InlineFeedback(e, tone: .error) }
+                    SettingsRow(title: "Storage location", description: "A folder your Macs share. Only encrypted files are written there.") {
+                        Button(s.folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.folder)]) }
+                            .buttonStyle(.link)
+                            .help("Show in Finder")
+                            .accessibilityLabel("Show sync folder in Finder: \(s.folder)")
                     }
-                    LabeledContent("This Mac", value: sync.deviceName)
-                    LabeledContent("Last sync", value: s.lastSuccess.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Never")
-                    if let e = s.lastError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.callout) }
-                    if !sync.hasKey { Label("The sync key isn't on this Mac. Disable sync and join again with the recovery code.", systemImage: "key").foregroundStyle(.orange) }
-                    LabeledContent("Conflicts") {
-                        HStack {
-                            Text("\(sync.conflicts.count)").monospacedDigit()
+                    SettingsRow(title: "This Mac") { Text(sync.deviceName).foregroundStyle(DesignColor.secondary) }
+                    SettingsRow(title: "Last sync") {
+                        HStack(spacing: DesignSpacing.small) {
+                            if sync.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Syncing") }
+                            Text(s.lastSuccess.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Never")
+                                .foregroundStyle(DesignColor.secondary)
+                            Button("Sync Now") { sync.requestSync() }.disabled(sync.isRunning)
+                        }
+                    }
+                    if let e = s.lastError { InlineFeedback(e, tone: .warning) }
+                    SettingsRow(title: "Conflicts", description: sync.conflicts.isEmpty ? nil : "Choose which version to keep.") {
+                        HStack(spacing: DesignSpacing.small) {
+                            Text("\(sync.conflicts.count)").monospacedDigit().foregroundStyle(DesignColor.secondary)
                             if !sync.conflicts.isEmpty { Button("Resolve…") { sheet = .conflicts } }
                         }
                     }
-                    HStack {
-                        Button("Sync Now") { sync.requestSync() }.disabled(sync.isRunning)
-                        if sync.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Syncing") }
-                    }
-                }
+                } header: { Text("Status") }
                 Section {
-                    if sync.peers.isEmpty { Text("No other Macs have synced yet.").foregroundStyle(.secondary) }
+                    if sync.peers.isEmpty { Text("No other Macs have synced yet.").foregroundStyle(DesignColor.secondary) }
                     ForEach(sync.peers, id: \.deviceID) { peer in
-                        LabeledContent {
-                            if peer.removed { Text("Removed").foregroundStyle(.secondary) } else {
+                        SettingsRow(title: peer.name,
+                                    description: peer.lastSeen.map { "Last seen \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not seen yet") {
+                            if peer.removed { Text("Removed").foregroundStyle(DesignColor.secondary) } else {
                                 Button("Remove…", role: .destructive) { deviceToRemove = peer }.buttonStyle(.borderless)
                                     .accessibilityLabel("Remove \(peer.name)…")
                             }
-                        } label: {
-                            Text(peer.name)
-                            Text(peer.lastSeen.map { "Last seen \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not seen yet")
                         }
                     }
-                } header: { Text("Other Macs") } footer: {
+                } header: { Text("Connected Macs") } footer: {
                     Text("Removing a Mac stops reading its changes and replaces the key, so it can't read new ones. Enter the new recovery code on your other Macs.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
                 }
                 Section {
+                    if !sync.hasKey {
+                        InlineFeedback("The sync key isn't on this Mac. Turn off sync, then join again with the recovery code.", tone: .warning)
+                    }
                     Button("Show Recovery Code…") { code = sync.recoveryCode() }.disabled(!sync.hasKey)
                     Button("Replace Sync Key…") { keyOperation { try await sync.rotateKey() } }.disabled(busy)
                     Button("Turn Off Sync…", role: .destructive) { confirmDisable = true }
-                }
+                } header: { Text("Sync key") }
             } else {
                 Section {
+                    if let e = sync.error { InlineFeedback(e, tone: .error) }
                     Text("Keep your snippets in step across your Macs through a folder you choose, for example in iCloud Drive or Dropbox. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files.")
                     HStack {
-                        Button("Set Up Sync…") { sheet = .setUp }
-                        Button("Join from Another Mac…") { sheet = .join }
+                        Button("Set Up Sync…") { sheet = .setUp }.prominentButton()
+                        Button("Join from Another Mac…") { sheet = .join }.buttonStyle(.bordered)
                     }
                 } header: { Text("Sync is off") }
             }
-            Section("What syncs") {
+            Section {
                 Text("Snippets, folders and templates, and variables you mark Sync in Settings → Templates.")
                 Text("Never: typed text, the clipboard, counters, sensitive variables, permissions or logs.")
                 Text("Encryption protects the sync folder. The database on each Mac is protected by your macOS account and FileVault, as before. Sync runs only while Keyloom is open.")
-                    .foregroundStyle(.secondary)
-            }
-            .font(.callout)
-            if let e = sync.error { Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption) }
+                    .foregroundStyle(DesignColor.secondary)
+            } header: { Text("What syncs") }
         }
-        .formStyle(.grouped)
         .task { sync.refresh() }
         .sheet(item: $sheet) { which in
             switch which {
@@ -129,28 +134,38 @@ private struct SyncJoinSheet: View {
     @State private var error: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: join ? "Join Sync" : "Set Up Sync")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], 20)
+            form
+        }
+        .frame(width: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(join ? "Join" : "Set Up") { submit() }.keyboardShortcut(.defaultAction)
+                    .prominentButton(enabled: folder != nil && !(join && recovery.isEmpty))
+            }
+        }
+    }
+
+    private var form: some View {
         Form {
             LabeledContent("Folder") {
                 HStack {
-                    Text(folder?.path ?? "None").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(folder?.path ?? "None").foregroundStyle(DesignColor.secondary).lineLimit(1).truncationMode(.middle)
                     Button("Choose…", action: choose)
                 }
             }
             TextField("This Mac's name", text: $name)
             if join {
                 SecureField("Recovery code", text: $recovery)
-                Text("Find it on the other Mac in Settings → Sync → Show Recovery Code.").font(.caption).foregroundStyle(.secondary)
+                Text("Find it on the other Mac in Settings → Sync → Show Recovery Code.").font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
             }
-            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption) }
+            if let error { InlineFeedback(error, tone: .error) }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(join ? "Join" : "Set Up") { submit() }.keyboardShortcut(.defaultAction).disabled(folder == nil || (join && recovery.isEmpty))
-            }
-        }
     }
 
     private func choose() {
@@ -174,30 +189,53 @@ private struct SyncJoinSheet: View {
     }
 }
 
-/// Shows a recovery code with a copy button and guidance. The code isn't kept by the view after it closes.
+/// Masked text and spoken label for a recovery code, so it isn't shown or read aloud until revealed.
+enum RecoveryCodeDisplay {
+    /// Letters and digits become bullets; separators stay, so the grouping is still visible.
+    static func masked(_ code: String) -> String {
+        String(code.map { $0.isLetter || $0.isNumber ? "•" : $0 })
+    }
+
+    static func text(_ code: String, revealed: Bool) -> String { revealed ? code : masked(code) }
+
+    static func accessibilityLabel(_ code: String, revealed: Bool) -> String {
+        revealed ? "Recovery code \(code)" : "Recovery code, hidden"
+    }
+}
+
+/// Shows a recovery code, masked until the user chooses Show Code, with Copy and guidance.
+/// The code isn't kept by the view after it closes.
 private struct RecoveryCodeSheet: View {
     let code: String
     @Environment(\.dismiss) private var dismiss
-    @State private var copied = false
+    @State private var revealed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("Recovery code", systemImage: "key.fill").font(.headline)
-            Text(code).font(.title3.monospaced()).textSelection(.enabled).padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                .accessibilityLabel("Recovery code \(code)")
+        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+            Label("Recovery Code", systemImage: "key").font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+            HStack(spacing: DesignSpacing.small) {
+                Text(RecoveryCodeDisplay.text(code, revealed: revealed))
+                    .font(.title3.monospaced())
+                    .textSelection(.enabled) // while hidden, only bullets can be selected
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(RecoveryCodeDisplay.accessibilityLabel(code, revealed: revealed))
+                Button(revealed ? "Hide" : "Show Code") { revealed.toggle() }
+            }
+            .padding(DesignSpacing.medium)
+            .containerSurface(DesignColor.inset)
             Text("Enter this code on each Mac you want to sync. Store it safely, like a password (for example in a password manager): anyone with it and access to the folder can read and change your synced snippets.")
+                .font(DesignType.body)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                if copied { Label("Copied", systemImage: "checkmark").foregroundStyle(.secondary) }
                 Spacer()
-                Button("Copy") { copyConcealed(code); copied = true }
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                CopyFeedbackButton(text: code)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).prominentButton()
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(DesignSpacing.large)
+        .frame(width: 460)
         .onExitCommand { dismiss() } // Esc closes it too
     }
 }
@@ -214,14 +252,15 @@ private struct ConflictSheet: View {
                 ContentUnavailableView("No conflicts", systemImage: "checkmark.circle")
             } else {
                 List(sync.conflicts) { c in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(c.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
-                        HStack(alignment: .top, spacing: 12) {
-                            side("This Mac", c.local)
-                            side("Other Mac", c.remote)
+                    VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                        Text(c.kind.rawValue.capitalized).font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+                        HStack(alignment: .top, spacing: DesignSpacing.medium) {
+                            side("This Mac (Mine)", symbol: "laptopcomputer", c.local)
+                            side("Other Mac (Theirs)", symbol: "desktopcomputer", c.remote)
                         }
                         HStack {
                             Spacer()
+                            // Bordered, none default: neither side is the safer choice.
                             Button("Keep Mine") { sync.resolve(c.id, .keepLocal) }
                             Button("Keep Theirs") { sync.resolve(c.id, .keepRemote) }
                             if c.canKeepBoth {
@@ -229,31 +268,39 @@ private struct ConflictSheet: View {
                                     .help("Keeps yours and adds theirs as a disabled copy with a conflict-… shortcut, to compare and merge by hand.")
                             }
                         }
+                        .buttonStyle(.bordered)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, DesignSpacing.small)
                 }
             }
-            if let e = sync.error { Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.caption).padding(.horizontal) }
-            Text("Keep Both keeps your version and adds theirs as a disabled snippet with a conflict-… shortcut.")
-                .font(.caption).foregroundStyle(.secondary).padding()
+            if let e = sync.error { InlineFeedback(e, tone: .error).padding(.horizontal, DesignSpacing.standard).padding(.top, DesignSpacing.small) }
+            Text("Keep Mine keeps this Mac's version. Keep Theirs takes the other Mac's. Keep Both keeps yours and adds theirs as a disabled snippet with a conflict-… shortcut.")
+                .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(DesignSpacing.standard)
         }
-        .frame(width: 640, height: 460)
+        .frame(width: 680, height: 480)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) } }
         .onExitCommand { dismiss() }
     }
 
-    private func side(_ heading: String, _ s: ConflictItem.Side?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(heading).font(.headline)
+    private func side(_ heading: String, symbol: String, _ s: ConflictItem.Side?) -> some View {
+        VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
+            Label(heading, systemImage: symbol).font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
             if let s {
-                Text(s.title).font(.body.monospaced())
-                ForEach(Array(s.lines.enumerated()), id: \.offset) { Text($0.element).lineLimit(6).foregroundStyle(s.deleted ? .secondary : .primary) }
-                Text("\(s.device), \(s.modifiedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                Text(s.title).font(DesignType.shortcut)
+                ForEach(Array(s.lines.enumerated()), id: \.offset) {
+                    Text($0.element).lineLimit(6).foregroundStyle(s.deleted ? DesignColor.secondary : DesignColor.primary)
+                }
+                Text("\(s.device), \(s.modifiedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
             } else {
-                Text("Not on this Mac").foregroundStyle(.secondary)
+                Text("Not on this Mac").foregroundStyle(DesignColor.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(DesignSpacing.medium)
+        .containerSurface()
         .textSelection(.enabled)
     }
 }

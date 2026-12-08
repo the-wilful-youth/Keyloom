@@ -18,9 +18,9 @@ struct KeyloomApp: App {
         Window("Keyloom", id: WindowID.main) {
             MainWindow()
                 .environment(model)
-                .frame(minWidth: 760, minHeight: 440)
+                .frame(minWidth: 760, minHeight: 480)
         }
-        .defaultSize(width: 980, height: 620)
+        .defaultSize(width: 1120, height: 740)
         .commands { KeyloomCommands(model: model) }
 
         Window("Welcome to Keyloom", id: WindowID.onboarding) {
@@ -46,26 +46,40 @@ struct KeyloomApp: App {
     }
 }
 
+extension KeyboardShortcut {
+    static let newSnippet = KeyboardShortcut("n")
+    static let newFolder = KeyboardShortcut("n", modifiers: [.command, .shift])
+    static let save = KeyboardShortcut("s")
+    static let toggleInspector = KeyboardShortcut("i", modifiers: [.command, .option])
+    static let find = KeyboardShortcut("f")
+}
+
 struct KeyloomCommands: Commands {
     let model: AppModel
     @FocusedValue(\.snippetCommands) private var snippet
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("editor.inspectorShown") private var showInspector = false
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Snippet") {
                 if let snippet { snippet.newSnippet() } else { model.pendingAction = .newSnippet; openWindow(id: WindowID.main) }
             }
-            .keyboardShortcut("n")
+            .keyboardShortcut(.newSnippet)
         }
         CommandGroup(after: .newItem) {
             Button("New Folder…") { snippet?.newFolder() }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .keyboardShortcut(.newFolder)
                 .disabled(snippet == nil)
+        }
+        CommandGroup(after: .sidebar) {
+            Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
+                .keyboardShortcut(.toggleInspector)
+                .disabled(snippet?.editorShown != true)
         }
         CommandMenu("Snippet") {
             Button("Save") { snippet?.save?() }
-                .keyboardShortcut("s")
+                .keyboardShortcut(.save)
                 .disabled(snippet?.save == nil)
             Button("Duplicate") { snippet?.duplicate?() }
                 .keyboardShortcut("d")
@@ -78,6 +92,16 @@ struct KeyloomCommands: Commands {
             Button("Delete…") { snippet?.delete?() }
                 .disabled(snippet?.delete == nil)
         }
+        CommandGroup(replacing: .appInfo) {
+            // The stock panel shows only CFBundleShortVersionString; this shows the prerelease version (W18).
+            Button("About Keyloom") {
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .applicationVersion: UpdateChecker.bundleVersion(),
+                    .version: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                ])
+                NSApp.activate()
+            }
+        }
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
                 .disabled(model.updates.state != .idle)
@@ -86,7 +110,7 @@ struct KeyloomCommands: Commands {
             Button("Find Snippets") {
                 if let snippet { snippet.find() } else { model.pendingAction = .search; openWindow(id: WindowID.main) }
             }
-            .keyboardShortcut("f")
+            .keyboardShortcut(.find)
         }
     }
 }
@@ -94,7 +118,9 @@ struct KeyloomCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchedAsLoginItem = false
 
+    @MainActor
     func applicationWillFinishLaunching(_ notification: Notification) {
+        AppModel.shared.settings.appearance.apply(to: NSApplication.shared)
         // Opened by "Open Keyloom at login": start in the menu bar only, without the main window.
         let event = NSAppleEventManager.shared().currentAppleEvent
         launchedAsLoginItem = event?.eventID == kAEOpenApplication

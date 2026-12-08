@@ -9,9 +9,13 @@ struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     @State private var library = SnippetLibrary()
     @State private var editor: EditorModel?
-    @State private var searchPresented = false
+    /// Each increment moves keyboard focus to the list's search field (⌘F, the toolbar magnifier, the menu bar).
+    @State private var searchFocus = 0
+    @AppStorage("editor.inspectorShown") private var showInspector = false
+    @AppStorage("library.sort") private var sort = SnippetSort.shortcutAscending
     @State private var pendingChange: PendingChange?
     @State private var confirmDelete = false
+    @AppStorage("sidebar.foldersExpanded") private var foldersExpanded = true // M1: collapsible, like Sync
     @State private var folderSheet: FolderSheet?
     @State private var folderToDelete: Folder?
     @State private var restoredNotice = false
@@ -33,42 +37,70 @@ struct MainWindow: View {
             snippetList
         } detail: {
             detail
+                .background {
+                    EditorStatePublisher(editor: editor, commands: commands) { model.hasUnsavedChanges = $0 }
+                }
         }
-        .searchable(text: $library.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search snippets")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { request(.newSnippet(folder: currentFolder)) } label: { Label("New Snippet", systemImage: "plus") }
-                    .help("New snippet (⌘N)")
+            ToolbarItem(placement: .navigation) { BrandBlock() }
+            // One group, so the order is fixed (SPEC §2.2). Not `.primaryAction`: macOS puts that at the leading edge.
+            // The Spacer becomes a flexible space, pushing the actions to the trailing edge (M1).
+            ToolbarItemGroup(placement: .automatic) {
+                Spacer()
+                AgentStatusPill()
+                Menu {
+                    Button("New Folder…") { folderSheet = .create }
+                    Divider()
+                    Button("Add from Examples…") { showExamples = true }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuIndicator(.hidden)
+                .help("More ways to add")
+                .accessibilityLabel("More ways to add")
+                Button { request(.newSnippet(folder: currentFolder)) } label: {
+                    Label("New Snippet", systemImage: "plus").labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(ToolbarProminentButtonStyle())
+                .help("New snippet (\(KeyboardShortcutIndicator(shortcut: .newSnippet).notation))")
+                Button { searchFocus += 1 } label: { Label("Search Snippets", systemImage: "magnifyingglass") }
+                    .help("Search snippets (\(KeyboardShortcutIndicator(shortcut: .find).notation))")
+                    .accessibilityLabel("Search snippets")
+                SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    .help("Settings")
+                Button { showInspector.toggle() } label: {
+                    Label(showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                }
+                .disabled(editor == nil)
+                .help((showInspector ? "Hide folder, description and form fields" : "Show folder, description and form fields")
+                      + " (\(KeyboardShortcutIndicator(shortcut: .toggleInspector).notation))")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button { showExamples = true } label: { Label("Examples", systemImage: "square.grid.2x2") }
-                    .help("Add a ready-made workflow template")
-            }
-            ToolbarItem(placement: .status) { AgentStatusPill() }
         }
+        .removingToolbarTitle()
+        .environment(\.interfaceDensity, model.settings.interfaceDensity)
+        .onChange(of: sort, initial: true) { _, new in library.sort = new }
         .sheet(isPresented: $showExamples) {
             ExamplesGallery(library: library, folderID: currentFolder) { id in request(.select(id)) }
         }
-        .focusedSceneValue(\.snippetCommands, commands)
         .onAppear(perform: appeared)
         .onDisappear(perform: disappeared)
         .onChange(of: model.pendingAction) { _, _ in handlePendingAction() }
-        .onChange(of: editor?.isDirty ?? false) { _, dirty in model.hasUnsavedChanges = dirty }
         .onChange(of: library.snippets) { _, _ in refreshCleanEditor() }
         .confirmationDialog("Save changes to this snippet?", isPresented: Binding(
             get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }
         )) {
             Button("Save") { if editor?.save(in: library) == true { performPending() } else { pendingChange = nil } }
-                .disabled(!(editor?.canSave(among: library.snippets) ?? false))
+                // Reads the draft only while the dialog is up, so typing doesn't re-render the window.
+                .disabled(pendingChange == nil ? false : !(editor?.canSave(in: library) ?? false))
             Button("Discard Changes", role: .destructive) { performPending() }
             Button("Cancel", role: .cancel) { pendingChange = nil }
         } message: {
             Text("Your changes will be lost if you don't save them.")
         }
-        .confirmationDialog("Delete this snippet?", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive, action: deleteSelected)
+        .confirmationDialog(editor?.isNew == true ? "Discard this new snippet?" : "Delete this snippet?", isPresented: $confirmDelete) {
+            Button(editor?.isNew == true ? "Discard" : "Delete", role: .destructive, action: deleteSelected)
         } message: {
-            Text("Its content is erased from the database. This can't be undone.")
+            Text(editor?.isNew == true ? "It hasn't been saved." : "Its content is erased from the database. This can't be undone.")
         }
         .confirmationDialog("Delete folder “\(folderToDelete?.name ?? "")”?", isPresented: Binding(
             get: { folderToDelete != nil }, set: { if !$0 { folderToDelete = nil } }
@@ -119,101 +151,160 @@ struct MainWindow: View {
 
     private var sidebar: some View {
         List(selection: $library.sidebar) {
-            Section {
-                Label("All Snippets", systemImage: "tray.full").tag(SidebarItem.all)
-                Label("Enabled", systemImage: "checkmark.circle").tag(SidebarItem.enabled)
-                Label("Disabled", systemImage: "slash.circle").tag(SidebarItem.disabled)
-                Label("Templates", systemImage: "curlybraces").tag(SidebarItem.templates)
-                Label("Unfiled", systemImage: "tray").tag(SidebarItem.unfiled)
+            Section("Library") {
+                sidebarRow("All Snippets", "tray.full", .all)
+                sidebarRow("Enabled", "checkmark.circle", .enabled)
+                sidebarRow("Disabled", "slash.circle", .disabled)
+                sidebarRow("Templates", "curlybraces", .templates)
+                sidebarRow("Unfiled", "tray", .unfiled)
             }
-            Section("Folders") {
+            Section(isExpanded: $foldersExpanded) {
                 ForEach(library.folders) { folder in
-                    Label(folder.name, systemImage: "folder")
-                        .badge(library.count(in: folder))
-                        .tag(SidebarItem.folder(folder.id))
+                    sidebarRow(folder.name, "folder", .folder(folder.id))
                         .contextMenu {
                             Button("New Snippet in Folder") { request(.newSnippet(folder: folder.id)) }
                             Button("Rename Folder…") { folderSheet = .rename(folder) }
                             Button("Delete Folder…", role: .destructive) { folderToDelete = folder }
                         }
                 }
+            } header: {
+                Text("Folders").padding(.top, DesignSpacing.small) // native gap plus 8 pt: ≥ 16 pt after Library (W10)
             }
+            SidebarSyncSection()
         }
+        // Read from the model: the density environment set on this view's body reaches only its children.
+        .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button { folderSheet = .create } label: { Label("New Folder", systemImage: "folder.badge.plus") }
-                    .buttonStyle(.borderless)
+                Button { folderSheet = .create } label: { Label("New Folder", systemImage: "plus") }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .help("New folder (\(KeyboardShortcutIndicator(shortcut: .newFolder).notation))")
                 Spacer()
             }
-            .padding(8)
+            .padding(DesignSpacing.medium)
         }
-        .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+        .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+    }
+
+    /// A sidebar entry with its count, from counts kept by the library (computed once per reload). `.badge(0)` shows nothing.
+    /// Icons are neutral; Enabled keeps its semantic green (redundant with its text).
+    private func sidebarRow(_ title: String, _ symbol: String, _ item: SidebarItem) -> some View {
+        Label { Text(title) } icon: {
+            if item == .enabled { EnabledSidebarIcon(symbol: symbol) } else { Image(systemName: symbol) }
+        }
+        .badge(library.count(item))
+        .listItemTint(.monochrome)
+        .tag(item)
+    }
+
+    /// The list's section heading: how many snippets the current filter or search shows.
+    static func listSummary(count: Int, searching: Bool) -> String {
+        searching ? "\(count) result\(count == 1 ? "" : "s")" : "\(count) snippet\(count == 1 ? "" : "s")"
     }
 
     private var snippetList: some View {
-        let selection = Binding<UUID?>(get: { editor.map { $0.isNew ? nil : $0.draft.id } ?? nil },
+        let selection = Binding<UUID?>(get: { editor.map { $0.isNew ? nil : $0.snippetID } ?? nil },
                                        set: { request(.select($0)) })
-        return List(library.visible, id: \.id, selection: selection) { s in
-            SnippetRow(snippet: s)
-                .contextMenu {
-                    Button(s.enabled ? "Disable" : "Enable") { attempt(touching: s.id) { try library.setEnabled(s.id, !s.enabled) } }
-                    Button("Duplicate") { request(.duplicate(s.id)) }
-                    Menu("Move to") {
-                        Button("Unfiled") { attempt(touching: s.id) { try library.move([s.id], to: nil) } }.disabled(s.folderID == nil)
-                        Divider()
-                        ForEach(library.folders) { f in
-                            Button(f.name) { attempt(touching: s.id) { try library.move([s.id], to: f.id) } }.disabled(s.folderID == f.id)
-                        }
-                    }
-                }
+        let visible = library.visible // filtered once per render, shared by the rows, the heading and the empty state
+        return List(selection: selection) {
+            ForEach(visible, id: \.id) { s in
+                snippetRow(s).listRowSeparatorTint(DesignColor.separator.opacity(0.25)) // M1's faint hairline
+            }
         }
         .overlay {
             if let error = library.loadError {
-                ContentUnavailableView {
-                    Label("Can't Open Your Snippets", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("Retry") { library.reload() } }
-            } else if library.visible.isEmpty { emptyList }
+                EmptyState(title: "Can't Open Your Snippets", symbol: "exclamationmark.triangle", description: error) {
+                    Button("Retry") { library.reload() }
+                }
+            } else if visible.isEmpty { emptyList }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                LibrarySearchField(text: $library.query, prompt: "Search snippets…", focusRequest: searchFocus)
+                HStack {
+                    Text(Self.listSummary(count: visible.count, searching: !library.query.isEmpty))
+                        .font(DesignType.secondary).foregroundStyle(.secondary)
+                    Spacer()
+                    sortMenu
+                }
+            }
+            .padding(.horizontal, DesignSpacing.medium)
+            .padding(.top, DesignSpacing.small)
+            .padding(.bottom, 6)
+            .background(.bar)
         }
         .onDeleteCommand { if editor?.isNew == false { confirmDelete = true } } // only while the list has focus; still confirmed
-        .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+        .navigationSplitViewColumnWidth(min: 260, ideal: 300)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sort) { // a Picker in a menu shows the native checkmark on the selection
+                ForEach(SnippetSort.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sort snippets: \(sort.title)")
+        .accessibilityLabel("Sort snippets")
+        .accessibilityValue(sort.title)
+    }
+
+    private func snippetRow(_ s: Snippet) -> some View {
+        SnippetRow(snippet: s)
+            .contextMenu {
+                Button(s.enabled ? "Disable" : "Enable") { attempt(touching: s.id) { try library.setEnabled(s.id, !s.enabled) } }
+                Button("Duplicate") { request(.duplicate(s.id)) }
+                Menu("Move to") {
+                    Button("Unfiled") { attempt(touching: s.id) { try library.move([s.id], to: nil) } }.disabled(s.folderID == nil)
+                    Divider()
+                    ForEach(library.folders) { f in
+                        Button(f.name) { attempt(touching: s.id) { try library.move([s.id], to: f.id) } }.disabled(s.folderID == f.id)
+                    }
+                }
+            }
     }
 
     @ViewBuilder private var emptyList: some View {
         if !library.query.isEmpty {
             ContentUnavailableView.search(text: library.query)
         } else if library.snippets.isEmpty {
-            ContentUnavailableView {
-                Label("No Snippets Yet", systemImage: "text.badge.plus")
-            } description: {
-                Text("Create a shortcut like ;sig, and Keyloom types its text wherever you type it.")
-            } actions: {
+            EmptyState(title: "A few keys. Endless possibilities.", symbol: "text.badge.plus",
+                       description: "Create a snippet for something you type often.") {
                 Button("New Snippet") { request(.newSnippet(folder: currentFolder)) }
+                Button("Browse Examples") { showExamples = true }
             }
         } else if case .folder = library.sidebar {
-            ContentUnavailableView {
-                Label("Empty Folder", systemImage: "folder")
-            } actions: {
+            EmptyState(title: "Empty Folder", symbol: "folder",
+                       description: "Create a snippet here, or move one in with Move to in its context menu.") {
                 Button("New Snippet in Folder") { request(.newSnippet(folder: currentFolder)) }
             }
         } else {
-            ContentUnavailableView("Nothing Here", systemImage: "tray", description: Text("No snippets match this filter."))
+            EmptyState(title: "Nothing Here", symbol: "tray", description: "No snippets match this filter.") {}
         }
     }
 
     @ViewBuilder private var detail: some View {
         if let editor {
+            // Each selection creates a new EditorModel: its identity resets the editor's view state without reading the draft.
             SnippetEditor(editor: editor, library: library, onDelete: { confirmDelete = true })
-                .id(editor.draft.id)
+                .id(ObjectIdentifier(editor))
         } else {
-            ContentUnavailableView("Select a Snippet", systemImage: "character.cursor.ibeam",
-                                   description: Text("Choose a snippet to edit, or press ⌘N to create one."))
+            EmptyState(title: "Select a Snippet", symbol: "character.cursor.ibeam",
+                       description: "Choose a snippet to edit, or press \(KeyboardShortcutIndicator(shortcut: .newSnippet).notation) to create one.") {}
         }
     }
 
     // MARK: navigation with unsaved-change protection
 
     private func request(_ change: PendingChange) {
-        if case .select(let id) = change, id == editor?.draft.id { return }
+        if case .select(let id) = change, id == editor?.snippetID { return }
         pendingChange = change
         if editor?.isDirty != true { performPending() }
     }
@@ -257,15 +348,17 @@ struct MainWindow: View {
         if let before, let e = editor, let current = library.snippet(id), current.revision == before + 1 { e.rebase(onto: current) }
     }
 
-    private var commands: SnippetCommands {
+    /// Called from EditorStatePublisher's body, so the draft reads (canSave, isDirty) are tracked there, not here.
+    private func commands(for editor: EditorModel?) -> SnippetCommands {
         SnippetCommands(
             newSnippet: { request(.newSnippet(folder: currentFolder)) },
-            save: editor.flatMap { e in e.canSave(among: library.snippets) ? { _ = e.save(in: library) } : nil },
+            save: editor.flatMap { e in e.canSave(in: library) ? { _ = e.save(in: library) } : nil },
             duplicate: editor.flatMap { e in e.isNew ? nil : { request(.duplicate(e.draft.id)) } },
             toggleEnabled: editor.flatMap { e in e.isNew || e.isDirty ? nil : { attempt { try library.setEnabled(e.draft.id, !e.draft.enabled) } } },
             delete: editor.map { _ in { confirmDelete = true } },
-            find: { searchPresented = true },
-            newFolder: { folderSheet = .create })
+            find: { searchFocus += 1 },
+            newFolder: { folderSheet = .create },
+            editorShown: editor != nil)
     }
 
     // MARK: window lifecycle
@@ -297,8 +390,23 @@ struct MainWindow: View {
         model.pendingAction = nil
         switch action {
         case .newSnippet: request(.newSnippet(folder: currentFolder))
-        case .search: searchPresented = true
+        case .search: searchFocus += 1
         }
+    }
+}
+
+/// The window's only reader of the draft: publishes the menu commands (Save enablement follows every keystroke) and
+/// the unsaved-changes flag. Invisible, so a keystroke re-renders it instead of the whole window and the library list.
+private struct EditorStatePublisher: View {
+    let editor: EditorModel?
+    let commands: (EditorModel?) -> SnippetCommands
+    let setUnsaved: (Bool) -> Void
+
+    var body: some View {
+        Color.clear
+            .focusedSceneValue(\.snippetCommands, commands(editor))
+            .onChange(of: editor?.isDirty ?? false) { _, dirty in setUnsaved(dirty) }
+            .accessibilityHidden(true)
     }
 }
 
@@ -311,12 +419,16 @@ struct FolderNameSheet: View {
     @State private var error: String?
 
     var body: some View {
-        Form {
-            TextField("Folder name", text: $name) // Return = the default button (no onSubmit: it would save twice)
-            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout) }
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: isRename ? "Rename Folder" : "New Folder")
+                .padding([.horizontal, .top], 20)
+            Form {
+                TextField("Folder name", text: $name) // Return = the default button (no onSubmit: it would save twice)
+                if let error { InlineFeedback(error, tone: .error) }
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .frame(width: 320)
+        .frame(width: 340)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
@@ -337,40 +449,208 @@ struct FolderNameSheet: View {
 
 struct SnippetRow: View {
     let snippet: Snippet
+    @Environment(\.interfaceDensity) private var density
 
+    /// Name first, then the shortcut, then one line of the text: about 62 pt with the system fonts.
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(snippet.shortcut).font(.body.monospaced()).foregroundStyle(snippet.enabled ? .primary : .secondary)
-                if snippet.isTemplate {
-                    Image(systemName: "curlybraces").font(.caption).foregroundStyle(.secondary).help("Dynamic template")
-                        .accessibilityLabel("Template")
+            HStack(spacing: DesignSpacing.small) {
+                Text(snippet.name).font(DesignType.listTitle)
+                    .foregroundStyle(snippet.enabled ? .primary : .secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                if !snippet.enabled {
+                    Text("Off").font(DesignType.secondary).foregroundStyle(.secondary)
                 }
-                if snippet.trigger == .delimiter {
-                    Image(systemName: "space").font(.caption).foregroundStyle(.secondary).help("Expands after a space or punctuation")
-                        .accessibilityLabel("Expands after a space or punctuation")
-                }
-                if !snippet.enabled { Text("Off").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("Disabled") }
             }
-            Text(snippet.name).font(.callout).lineLimit(1)
-            Text(snippet.content.replacingOccurrences(of: "\n", with: " ⏎ "))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: DesignSpacing.small) {
+                ShortcutLabel(shortcut: snippet.shortcut, state: snippet.enabled ? .normal : .disabled)
+                Group {
+                    if snippet.isTemplate {
+                        Image(systemName: "curlybraces").help("Dynamic template")
+                    }
+                    if snippet.trigger == .delimiter {
+                        Image(systemName: "space").help("Expands after a space or punctuation")
+                    }
+                }
+                .font(DesignType.caption).imageScale(.small).foregroundStyle(.tertiary)
+            }
+            Text(Self.preview(snippet.content))
+                .font(DesignType.secondary).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.tail)
         }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .padding(.vertical, density.rowVerticalPadding)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(for: snippet))
+        .accessibilityValue(Self.accessibilityValue(for: snippet))
+    }
+
+    /// One line of the text; only the start is transformed (a row shows a single truncated line of up to 20,000 characters).
+    static func preview(_ content: String) -> String {
+        String(content.prefix(256)).replacingOccurrences(of: "\n", with: " ⏎ ")
+    }
+
+    static func accessibilityLabel(for s: Snippet) -> String {
+        var parts = ["\(s.name), shortcut \(s.shortcut)"]
+        if s.isTemplate { parts.append("template") }
+        if s.trigger == .delimiter { parts.append("expands after a space or punctuation") }
+        if !s.enabled { parts.append("disabled") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The start of the text, read with plain spaces instead of the ⏎ shown on screen.
+    static func accessibilityValue(for s: Snippet) -> String {
+        s.content.prefix(256).split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 }
 
-/// Small status indicator in the toolbar; reads AgentMonitor (event-driven), never polls.
+/// Toolbar status capsule: a menu of the existing agent actions (as in the menu bar). Reads AgentMonitor
+/// (event-driven), never polls.
 struct AgentStatusPill: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsCategory.storageKey) private var settingsCategory = SettingsCategory.general
 
     var body: some View {
         let agent = model.agent
-        Label(agent.summary, systemImage: agent.menuBarSymbol)
+        let state = InterfaceStatus(agent: agent.status, lifecycle: agent.agentState)
+        Menu {
+            Text(agent.summary)
+            if agent.isRunning {
+                Button(agent.isPaused ? "Resume Expansion" : "Pause Expansion") {
+                    Task { await agent.setPaused(!agent.isPaused) }
+                }
+                .disabled(!agent.canControl)
+                Button("Stop Expansion Agent…") { AgentStopConfirmation.run(agent) }
+            } else {
+                Button("Start Expansion Agent") { agent.start() }
+            }
+            Divider()
+            Button("Background Agent Settings…") { settingsCategory = .agent; openSettings() }
+        } label: {
+            StatusIndicator(state: state, title: "Expansion · \(state.title)")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .accessibilityLabel("Expansion: \(state.title)")
+        .help(state == .secureInput ? "Expansion is paused while macOS Secure Input is on." : agent.lastError ?? agent.summary)
+    }
+}
+
+/// Toolbar brand: the production app icon, the name and the tagline. VoiceOver reads only "Keyloom".
+struct BrandBlock: View {
+    var body: some View {
+        HStack(spacing: DesignSpacing.small) {
+            Image(nsImage: Self.appIcon).resizable().frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Keyloom").font(DesignType.toolbarTitle)
+                Text("A few keys. Endless possibilities.").font(DesignType.caption).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Keyloom")
+    }
+
+    /// Read from the bundle's AppIcon.icns, not `NSApp.applicationIconImage`: that asks LaunchServices, and
+    /// Scripts/bundle-app.sh unregisters build copies (`lsregister -u`), so they got the generic icon. The
+    /// fallback covers `swift run` (no bundle resources).
+    static let appIcon = Bundle.main.image(forResource: "AppIcon") ?? NSApp.applicationIconImage ?? NSImage()
+}
+
+/// Enabled's semantic green. `.listItemTint` doesn't reach a sidebar Label's icon on macOS 14+, so the colour is set
+/// on the image; on a selected (accent-filled) row it turns white like the other icons.
+private struct EnabledSidebarIcon: View {
+    let symbol: String
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: symbol).foregroundStyle(prominence == .increased ? AnyShapeStyle(.white) : AnyShapeStyle(DesignColor.success))
+    }
+}
+
+/// The toolbar's filled accent button. A toolbar flattens `.borderedProminent` into a plain item, so the fill is drawn
+/// here; it stays a Button (keyboard focus, Space/Return, VoiceOver "button").
+struct ToolbarProminentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
             .labelStyle(.titleAndIcon)
-            .font(.caption)
-            .foregroundStyle(agent.isRunning && !agent.isPaused ? Color.secondary : Color.orange)
-            .help(agent.summary)
+            .font(.body.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1)))
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(Rectangle())
+    }
+}
+
+private extension View {
+    /// The brand block names the window; the window title stays for the Window menu. `.title` is macOS 15+.
+    @ViewBuilder func removingToolbarTitle() -> some View {
+        if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
+    }
+}
+
+/// The list column's search field: a native NSSearchField (clear button, Esc clears, VoiceOver "search field" role),
+/// because `.searchable` can only sit in the toolbar or the sidebar. Each change of `focusRequest` focuses it.
+struct LibrarySearchField: NSViewRepresentable {
+    @Binding var text: String
+    var prompt: String
+    var focusRequest: Int
+
+    // Starts at 0, so a request made before the field existed (menu bar "Search Snippets…" opening the window) still focuses it.
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, focusRequest: 0) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = prompt
+        field.setAccessibilityLabel("Search snippets")
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changed(_:)) // the clear button
+        field.sendsWholeSearchString = false
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            // Deferred: the window may have just been opened from the menu bar.
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        var focusRequest: Int
+
+        init(text: Binding<String>, focusRequest: Int) {
+            self.text = text
+            self.focusRequest = focusRequest
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSSearchField { changed(field) }
+        }
+
+        @objc func changed(_ field: NSSearchField) {
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+        }
+
+        /// Esc clears the search (and keeps focus in the field).
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)), let field = control as? NSSearchField else { return false }
+            field.stringValue = ""
+            changed(field)
+            return true
+        }
     }
 }

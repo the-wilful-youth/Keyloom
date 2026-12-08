@@ -28,10 +28,14 @@ struct MenuBarContent: View {
         } else {
             Button("Start Expansion Agent") { agent.start() }
         }
+        if agent.isRunning {
+            Button("Stop Expansion Agent…") { AgentStopConfirmation.run(agent) }
+        }
         Divider()
-        Button("New Snippet…") { model.pendingAction = .newSnippet; showMain() }
+        Button("New Snippet") { model.pendingAction = .newSnippet; showMain() }
         Button("Search Snippets…") { model.pendingAction = .search; showMain() }
         Button("Open Keyloom") { showMain() }
+        Divider()
         Button("Settings…") { NSApp.activate(); openSettings() }
             .keyboardShortcut(",")
         Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
@@ -39,24 +43,30 @@ struct MenuBarContent: View {
         Divider()
         Button("Quit Keyloom") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
-        Text("Expansion keeps running after quitting")
-        if agent.isRunning {
-            Button("Stop Expansion Agent…") { confirmStop() }
-        }
+        if let footnote = Self.quitFootnote(agentRunning: agent.isRunning) { Text(footnote) }
+    }
+
+    /// Only true while the agent runs: quitting the app never stops it, but there's nothing to keep running otherwise.
+    static func quitFootnote(agentRunning: Bool) -> String? {
+        agentRunning ? "Expansion keeps running after quitting" : nil
     }
 
     private func showMain() {
         openWindow(id: WindowID.main)
         NSApp.activate()
     }
+}
 
-    private func confirmStop() {
+/// The one Stop-agent confirmation, shared by the menu bar, Settings and the workspace.
+@MainActor
+enum AgentStopConfirmation {
+    static func run(_ agent: AgentMonitor) {
         let alert = NSAlert()
         alert.messageText = "Stop the expansion agent?"
         alert.informativeText = "Shortcuts won't expand until you start it again from Keyloom (or at the next login, if it starts at login). Quitting Keyloom, by contrast, leaves expansion running."
         alert.addButton(withTitle: "Stop Agent")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn { model.agent.stop() }
+        if alert.runModal() == .alertFirstButtonReturn { agent.stop() }
     }
 }

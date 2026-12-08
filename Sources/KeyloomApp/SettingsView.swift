@@ -5,30 +5,109 @@ import KeyloomStorage
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings tabs.
-enum SettingsTab: Hashable { case general, expansion, templates, sync, agent, permissions, privacy, transfer, about }
+/// Settings categories, in sidebar order. The raw value is what `@AppStorage` remembers.
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case general, appearance, expansion, templates, permissions, agent, sync, privacy, data, about
+
+    static let storageKey = "settings.category"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .appearance: return "Appearance"
+        case .expansion: return "Expansion"
+        case .templates: return "Templates"
+        case .permissions: return "Permissions"
+        case .agent: return "Background Agent"
+        case .sync: return "Sync"
+        case .privacy: return "Privacy"
+        case .data: return "Data & Backups"
+        case .about: return "About"
+        }
+    }
+
+    /// The page subtitle (SPEC §4.2). About has a hero instead.
+    var subtitle: String? {
+        switch self {
+        case .general: return "Choose how Keyloom opens and where it appears."
+        case .appearance: return "Choose how Keyloom looks on your Mac."
+        case .expansion: return "Control when shortcuts expand and where Keyloom stays quiet."
+        case .templates: return "Manage the variables and counters your templates use."
+        case .permissions: return "The two macOS permissions the expansion agent needs."
+        case .agent: return "The separate process that expands your shortcuts."
+        case .sync: return "Keep snippets in step across your Macs through a shared folder."
+        case .privacy: return "What Keyloom observes, what it stores, and what it never does."
+        case .data: return "Import, export, back up and restore your snippets."
+        case .about: return nil
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape"
+        case .appearance: return "paintbrush"
+        case .expansion: return "character.cursor.ibeam"
+        case .templates: return "curlybraces"
+        case .permissions: return "lock.shield"
+        case .agent: return "power"
+        case .sync: return "arrow.triangle.2.circlepath"
+        case .privacy: return "hand.raised"
+        case .data: return "externaldrive"
+        case .about: return "info.circle"
+        }
+    }
+}
 
 struct SettingsView: View {
+    static let windowTitle = "Keyloom Settings"
+
     @Environment(AppModel.self) private var model
-    @State private var tab = SettingsTab.general
+    // An unknown stored value falls back to General.
+    @AppStorage(SettingsCategory.storageKey) private var category = SettingsCategory.general
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
-            ExpansionSettings().tabItem { Label("Expansion", systemImage: "character.cursor.ibeam") }.tag(SettingsTab.expansion)
-            TemplateSettings().tabItem { Label("Templates", systemImage: "curlybraces") }.tag(SettingsTab.templates)
-            SyncSettingsView().tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }.tag(SettingsTab.sync)
-            AgentSettings().tabItem { Label("Startup & Agent", systemImage: "power") }.tag(SettingsTab.agent)
-            PermissionSettings().tabItem { Label("Permissions", systemImage: "lock.shield") }.tag(SettingsTab.permissions)
-            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }.tag(SettingsTab.privacy)
-            TransferSettings().tabItem { Label("Import & Export", systemImage: "arrow.up.arrow.down") }.tag(SettingsTab.transfer)
-            AboutSettings().tabItem { Label("About", systemImage: "info.circle") }.tag(SettingsTab.about)
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            List(SettingsCategory.allCases, selection: Binding(get: { category }, set: { if let new = $0 { category = new } })) { item in
+                Label {
+                    Text(item.title)
+                } icon: {
+                    Image(systemName: item.symbol).font(.system(size: 15)).frame(width: 22, height: 22)
+                }
+                .padding(.vertical, model.settings.interfaceDensity.rowVerticalPadding - 2)
+                .tag(item)
+            }
+            // M2 proportions (sidebar ≈ 23% of the window). "Background Agent" measures 112 pt at 13 pt; with the
+            // 22 pt icon column and list insets it needs ≈ 180 pt, so 220 keeps room to spare.
+            .navigationSplitViewColumnWidth(min: 220, ideal: 220, max: 220)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            // Also set on the detail (SPEC §6.3 fallback) so a category name can never take over the window title.
+            detail.navigationTitle(Self.windowTitle)
         }
-        .frame(width: 560)
+        .navigationTitle(Self.windowTitle)
+        .frame(width: 960, height: 640)
+        .environment(\.interfaceDensity, model.settings.interfaceDensity) // root view only, never App.body
         .task {
             model.agent.refreshRegistration()
             model.settings.refreshOpenAtLogin()
             await model.agent.refreshDetails()
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch category {
+        case .general: GeneralSettings()
+        case .appearance: AppearanceSettings()
+        case .expansion: ExpansionSettings()
+        case .templates: TemplateSettings()
+        case .permissions: PermissionSettings()
+        case .agent: AgentSettings()
+        case .sync: SyncSettingsView()
+        case .privacy: PrivacySettings { category = .expansion }
+        case .data: TransferSettings()
+        case .about: AboutSettings()
         }
     }
 }
@@ -39,21 +118,73 @@ private struct GeneralSettings: View {
 
     var body: some View {
         @Bindable var settings = model.settings
-        Form {
-            Toggle("Show Keyloom in the menu bar", isOn: $settings.showMenuBarIcon)
-            Text(settings.showMenuBarIcon
-                 ? "Closing the Keyloom window keeps Keyloom in the menu bar."
-                 : "Closing the Keyloom window quits the app. Expansion keeps running either way.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Open Keyloom in the menu bar at login", isOn: Binding(
-                get: { settings.openAtLogin },
-                set: { on in do { try settings.setOpenAtLogin(on) } catch { self.error = error.localizedDescription } }))
-                .disabled(!settings.showMenuBarIcon)
-            Text("This only affects the app. Expansion at login is under Startup & Agent.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let error { Text(error).foregroundStyle(.red).font(.caption) }
+        SettingsPage(category: .general) {
+            Section("Menu bar") {
+                SettingsRow(title: "Show Keyloom in the menu bar",
+                            description: settings.showMenuBarIcon
+                                ? "Closing the Keyloom window keeps Keyloom in the menu bar."
+                                : "Closing the Keyloom window quits the app. Expansion keeps running either way.") {
+                    Toggle("Show Keyloom in the menu bar", isOn: $settings.showMenuBarIcon).labelsHidden()
+                }
+                SettingsRow(title: "Open Keyloom in the menu bar at login",
+                            description: "This only affects the app. Expansion at login is under Background Agent.") {
+                    Toggle("Open Keyloom in the menu bar at login", isOn: Binding(
+                        get: { settings.openAtLogin },
+                        set: { on in do { try settings.setOpenAtLogin(on) } catch { self.error = error.localizedDescription } }))
+                        .labelsHidden()
+                        .disabled(!settings.showMenuBarIcon)
+                }
+                if let error { InlineFeedback(error, tone: .error) }
+            }
         }
-        .formStyle(.grouped)
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        SettingsPage(category: .appearance) {
+            Section {
+                SectionHeading("App Appearance", description: "Select a preferred appearance for Keyloom.")
+                HStack(spacing: DesignSpacing.medium) {
+                    ForEach(AppAppearance.allCases, id: \.self) { appearance in
+                        AppearanceTile(appearance: appearance, isSelected: settings.appearance == appearance) {
+                            settings.appearance = appearance
+                            appearance.apply(to: NSApplication.shared) // applied here, not via a scene onChange (keeps App.body unobserved)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("App Appearance")
+                InlineFeedback(settings.appearance.selectionNote, tone: .information)
+                    .padding(DesignSpacing.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .containerSurface(DesignColor.inset, radius: DesignRadius.compact)
+            }
+            Section {
+                SettingsRow(title: "Accent Colour",
+                            description: "Keyloom follows the accent colour chosen in System Settings → Appearance.") {
+                    HStack(spacing: DesignSpacing.small) {
+                        RoundedRectangle(cornerRadius: DesignRadius.compact).fill(Color.accentColor)
+                            .frame(width: 28, height: 28).accessibilityHidden(true)
+                        Text("System Accent").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
+                SettingsRow(title: "Interface Density",
+                            description: "Control the amount of spacing and information in the interface.") {
+                    Picker("Interface Density", selection: $settings.interfaceDensity) {
+                        ForEach(InterfaceDensity.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+        }
     }
 }
 
@@ -64,18 +195,23 @@ private struct ExpansionSettings: View {
     var body: some View {
         @Bindable var settings = model.settings
         let agent = model.agent
-        Form {
-            Section {
-                Toggle("Pause expansion", isOn: Binding(get: { agent.isPaused },
-                                                        set: { on in Task { await agent.setPaused(on) } }))
-                    .disabled(!agent.canControl)
-                Text("While paused, Keyloom ignores typing completely. The setting is kept across restarts until you resume.")
-                    .font(.caption).foregroundStyle(.secondary)
+        SettingsPage(category: .expansion) {
+            Section("Pause") {
+                SettingsRow(title: "Pause expansion",
+                            description: "While paused, Keyloom ignores typing completely. The setting is kept across restarts until you resume.") {
+                    Toggle("Pause expansion", isOn: Binding(get: { agent.isPaused },
+                                                            set: { on in Task { await agent.setPaused(on) } }))
+                        .labelsHidden()
+                        .disabled(!agent.canControl)
+                }
             }
             Section("New snippets") {
-                Picker("Default trigger", selection: $settings.defaultTrigger) {
-                    Text("Immediately when typed").tag(Trigger.immediate)
-                    Text("After a space or punctuation").tag(Trigger.delimiter)
+                SettingsRow(title: "Default trigger") {
+                    Picker("Default trigger", selection: $settings.defaultTrigger) {
+                        Text("Immediately when typed").tag(Trigger.immediate)
+                        Text("After a space or punctuation").tag(Trigger.delimiter)
+                    }
+                    .labelsHidden()
                 }
             }
             Section {
@@ -83,29 +219,29 @@ private struct ExpansionSettings: View {
                 ForEach(exclusions.apps) { app in
                     LabeledContent(app.name) {
                         HStack {
-                            Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(app.bundleID).font(DesignType.secondary.monospaced()).foregroundStyle(.secondary)
                             Button(role: .destructive) { exclusions.remove(app) } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless).help("Remove").accessibilityLabel("Stop excluding \(app.name)")
                         }
                     }
                 }
-                Button("Add App…", action: addApp)
-                Button("Restore Default Exclusions") { exclusions.restoreDefaults() }
-                    .help("Adds the password apps Keyloom excludes by default back to this list")
-                if let error = exclusions.error { Text(error).foregroundStyle(.red).font(.caption) }
+                HStack {
+                    Button("Add App…", action: addApp)
+                    Button("Restore Default Exclusions") { exclusions.restoreDefaults() }
+                        .help("Adds the password apps Keyloom excludes by default back to this list")
+                }
+                .buttonStyle(.bordered)
+                if let error = exclusions.error { InlineFeedback(error, tone: .error) }
             } header: {
                 Text("Excluded apps")
             } footer: {
-                Text("Keyloom never expands shortcuts while one of these apps is in front. Elsewhere, it also stops while macOS Secure Input is on, which many (not all) password fields turn on.").font(.caption).foregroundStyle(.secondary)
+                caption("Keyloom never expands shortcuts while one of these apps is in front. Elsewhere, it also stops while macOS Secure Input is on, which many (not all) password fields turn on.")
             }
             Section("How triggers work") {
                 Text("Immediate shortcuts expand as soon as the last character is typed. If two shortcuts end the same way, the longer one wins.")
                 Text("Delimiter shortcuts expand when followed by a space or punctuation at the start of a word. The space or punctuation is kept after the expansion. Return and Tab never trigger them.")
             }
-            .font(.callout)
-            if let error = agent.lastError { Text(error).foregroundStyle(.orange).font(.caption) }
         }
-        .formStyle(.grouped)
         .task { exclusions.load() }
     }
 
@@ -127,7 +263,7 @@ private struct TemplateSettings: View {
     @State private var variableToRemove: String?
 
     var body: some View {
-        Form {
+        SettingsPage(category: .templates) {
             Section {
                 ForEach(data.variables, id: \.name) { variable in
                     LabeledContent(variable.name) {
@@ -136,25 +272,31 @@ private struct TemplateSettings: View {
                                 .accessibilityLabel(variable.sensitive ? "hidden value" : variable.value)
                             Toggle("Sensitive", isOn: Binding(get: { variable.sensitive },
                                                               set: { data.setFlags(variable.name, synced: variable.synced, sensitive: $0) }))
-                                .toggleStyle(.checkbox).help("Masked here, and left out of exports and backups unless you include it")
+                                .toggleStyle(.checkbox).accessibilityLabel("Sensitive, \(variable.name)").help("Masked here, and left out of exports and backups unless you include it")
                             Toggle("Sync", isOn: Binding(get: { variable.synced },
                                                          set: { data.setFlags(variable.name, synced: $0, sensitive: variable.sensitive) }))
-                                .toggleStyle(.checkbox).help("Share this variable with your other Macs when sync is set up")
+                                .toggleStyle(.checkbox).accessibilityLabel("Sync, \(variable.name)").help("Share this variable with your other Macs when sync is set up")
                             Button(role: .destructive) { variableToRemove = variable.name } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.borderless).help("Remove variable").accessibilityLabel("Remove \(variable.name)")
                         }
                     }
                 }
-                HStack {
-                    TextField("name", text: $newName).font(.body.monospaced()).accessibilityLabel("New variable name")
-                    TextField("value", text: $newValue).accessibilityLabel("New variable value")
-                    Button("Add") { data.setVariable(newName, newValue); if data.error == nil { newName = ""; newValue = "" } }
-                        .disabled(!TemplateData.isValidName(newName.trimmingCharacters(in: .whitespaces)))
+                LabeledContent("Add variable") {
+                    HStack(spacing: DesignSpacing.small) {
+                        TextField("New variable name", text: $newName, prompt: Text("name"))
+                            .font(.body.monospaced()).frame(width: 140).accessibilityLabel("New variable name")
+                        TextField("New variable value", text: $newValue, prompt: Text("value"))
+                            .accessibilityLabel("New variable value")
+                        Button("Add") { data.setVariable(newName, newValue); if data.error == nil { newName = ""; newValue = "" } }
+                            .buttonStyle(.bordered)
+                            .disabled(!TemplateData.isValidName(newName.trimmingCharacters(in: .whitespaces)))
+                    }
+                    .labelsHidden()
                 }
             } header: {
                 Text("Variables")
             } footer: {
-                Text("Use them in templates as {var:name} or {var:name|default}. Sensitive values are masked and stay out of exports unless you tick them.").font(.caption).foregroundStyle(.secondary)
+                caption("Use them in templates as {var:name} or {var:name|default}. Sensitive values are masked and stay out of exports unless you tick them.")
             }
             Section {
                 if data.counters.isEmpty {
@@ -171,11 +313,10 @@ private struct TemplateSettings: View {
             } header: {
                 Text("Counters")
             } footer: {
-                Text("Reset makes the next expansion insert 1. Previews never change counters.").font(.caption).foregroundStyle(.secondary)
+                caption("Reset makes the next expansion insert 1. Previews never change counters.")
             }
-            if let error = data.error { Text(error).foregroundStyle(.red).font(.caption) }
+            if let error = data.error { Section { InlineFeedback(error, tone: .error) } }
         }
-        .formStyle(.grouped)
         .task { data.load() }
         .confirmationDialog("Reset counter “\(counterToReset ?? "")”?", isPresented: presented($counterToReset),
                             presenting: counterToReset) { name in
@@ -199,19 +340,22 @@ private struct AgentSettings: View {
 
     var body: some View {
         let agent = model.agent
-        Form {
-            Section {
-                Toggle("Start expansion automatically at login", isOn: Binding(
-                    get: { agent.startsAtLogin }, set: { agent.setStartAtLogin($0) }))
-                Text("Independent of starting or stopping it now: you can always start the agent manually below. It is separate from this app; quitting Keyloom doesn't stop it.")
-                    .font(.caption).foregroundStyle(.secondary)
+        SettingsPage(category: .agent) {
+            Section("Startup") {
+                SettingsRow(title: "Start expansion automatically at login",
+                            description: "Independent of starting or stopping it now: you can always start the agent manually below. It is separate from this app; quitting Keyloom doesn't stop it.") {
+                    Toggle("Start expansion automatically at login", isOn: Binding(
+                        get: { agent.startsAtLogin }, set: { agent.setStartAtLogin($0) }))
+                        .labelsHidden()
+                }
                 if agent.loginStatus == .requiresApproval || agent.installStatus == .requiresApproval {
-                    Label("Approve Keyloom in System Settings → General → Login Items.", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                    InlineFeedback("Approve Keyloom in System Settings → General → Login Items.", tone: .warning)
                 }
             }
             Section("Status") {
-                LabeledContent("Agent", value: agent.summary)
+                SettingsRow(title: "Agent", description: agent.summary) {
+                    StatusIndicator(state: InterfaceStatus(agent: agent.status, lifecycle: agent.agentState))
+                }
                 LabeledContent("Background job", value: agent.isInstalled ? "Installed" : "Not set up (starting the agent sets it up)")
                 if let d = agent.details {
                     LabeledContent("Snippets loaded", value: "\(d.snippetCount)")
@@ -219,20 +363,18 @@ private struct AgentSettings: View {
                 }
                 if agent.isRunning { LabeledContent("Process ID", value: "\(agent.status.pid)") }
                 if agent.status.crashLoop {
-                    Text("The agent stopped itself after crashing repeatedly. Starting it again resets this.")
-                        .font(.caption).foregroundStyle(.orange)
+                    InlineFeedback("The agent stopped itself after crashing repeatedly. Starting it again resets this.", tone: .warning)
                 }
             }
-            Section {
+            Section("Controls") {
                 HStack {
-                    Button("Start") { agent.start() }.disabled(agent.isRunning)
-                    Button("Restart") { agent.restart() }.disabled(!agent.isRunning)
-                    Button("Stop") { agent.stop() }.disabled(!agent.isRunning)
+                    Button("Start") { agent.start() }.prominentButton(enabled: !agent.isRunning)
+                    Button("Restart") { agent.restart() }.buttonStyle(.bordered).disabled(!agent.isRunning)
+                    Button("Stop…") { AgentStopConfirmation.run(agent) }.buttonStyle(.bordered).disabled(!agent.isRunning)
                 }
+                if let error = agent.lastError { InlineFeedback(error, tone: .warning) }
             }
-            if let error = agent.lastError { Text(error).foregroundStyle(.orange).font(.caption) }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -240,48 +382,49 @@ private struct PermissionSettings: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Form {
-            Section { PermissionsPanel() }
+        SettingsPage(category: .permissions) {
             Section {
-                Text("Both permissions belong to “KeyloomAgent”, not to this app. To revoke them, turn KeyloomAgent off in System Settings → Privacy & Security.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Show Welcome Guide") { openWindow(id: WindowID.onboarding) }
+                PermissionsPanel()
+            } header: {
+                Text("Agent permissions")
+            } footer: {
+                caption("Both permissions belong to “KeyloomAgent”, not to this app. To revoke them, turn KeyloomAgent off in System Settings → Privacy & Security.")
+            }
+            Section("Welcome guide") {
+                SettingsRow(title: "Welcome guide", description: "Walk through setup again.") {
+                    Button("Show Welcome Guide") { openWindow(id: WindowID.onboarding) }
+                }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
 private struct PrivacySettings: View {
-    @Environment(AppModel.self) private var model
+    /// Selects the Expansion category, where the single Pause expansion control lives.
+    let showExpansion: () -> Void
 
     var body: some View {
-        Form {
-            Section("What Keyloom observes") {
+        SettingsPage(category: .privacy) {
+            Section {
                 Text("The background agent sees keystrokes system-wide, so it can recognise shortcuts. It keeps at most the last 66 characters you typed, in memory only, and clears them when you click, switch apps, press Return or move the cursor.")
+            } header: {
+                Text("What Keyloom observes")
+            } footer: {
+                caption("Keyloom never expands while macOS Secure Input is on, which many (not all) password fields turn on, or while an excluded app is in front.")
             }
-            Section("What Keyloom stores") {
+            Section {
                 Text("Only your snippets, in a local database. Typed text is never written to disk or logged, and nothing is sent over the network: the agent contains no networking code.")
-                LabeledContent("Database") {
-                    Button(SnippetStore.defaultURL().path) {
-                        NSWorkspace.shared.activateFileViewerSelecting([SnippetStore.defaultURL()])
-                    }
-                    .buttonStyle(.link)
-                }
-                Text("The database is readable only by your macOS account. It is not encrypted; FileVault protects it at rest. Other apps running as you can read it.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("What Keyloom stores")
+            } footer: {
+                caption("The database is readable only by your macOS account. It is not encrypted; FileVault protects it at rest. Other apps running as you can read it.")
             }
             Section("Controls") {
-                Toggle("Pause expansion", isOn: Binding(get: { model.agent.isPaused },
-                                                        set: { on in Task { await model.agent.setPaused(on) } }))
-                    .disabled(!model.agent.canControl)
-                Button("Delete All Local Data…", role: .destructive) { ArchiveTransfer.runDeleteAll(model: model) }
-                Text("Removes every snippet, variable, counter and kept backup from this Mac, after stopping the agent. Export first if you might want them back.")
-                    .font(.caption).foregroundStyle(.secondary)
+                SettingsRow(title: "Pause expansion", description: "Pause and excluded apps are in Expansion.") {
+                    Button("Show Expansion Settings", action: showExpansion)
+                }
             }
         }
-        .font(.callout)
-        .formStyle(.grouped)
     }
 }
 
@@ -292,7 +435,7 @@ private struct TransferSettings: View {
     @State private var includeSensitive = false
 
     var body: some View {
-        Form {
+        SettingsPage(category: .data) {
             Section {
                 Picker("Format", selection: $format) {
                     Text("Detect automatically").tag(ImportFormat?.none)
@@ -304,23 +447,44 @@ private struct TransferSettings: View {
                     Text("Text Blaze (not supported yet)").tag(ImportFormat?.some(.textblaze))
                 }
                 Button("Import Snippets…") { ArchiveTransfer.runImport(format: format) }
-                Text("Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, nothing is imported.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("Import") }
+            } header: {
+                Text("Import")
+            } footer: {
+                caption("Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, nothing is imported.")
+            }
             Section {
                 Button("Export Snippets…") { exporting = true }
-                Text("All, one folder or chosen snippets, as JSON or CSV. Exports are clear text, saved readable only by you.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("Export") }
+            } header: {
+                Text("Export")
+            } footer: {
+                caption("All, one folder or chosen snippets, as JSON or CSV. Exports are clear text, saved readable only by you.")
+            }
             Section {
                 Button("Back Up Now…") { ArchiveTransfer.runBackup(includeSensitive: includeSensitive) }
                 Toggle("Include sensitive variables", isOn: $includeSensitive)
                 Button("Restore from Backup…") { ArchiveTransfer.runRestore(model: model) }
-                Text("A backup is a complete copy of the database. Restoring replaces your library and keeps the current one next to it. Pausing expansion while restoring is recommended.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } header: { Text("Backup") }
+            } header: {
+                Text("Backup")
+            } footer: {
+                caption("A backup is a complete copy of the database. Restoring replaces your library and keeps the current one next to it. Pausing expansion while restoring is recommended.")
+            }
+            Section {
+                LabeledContent("Database") {
+                    Button(SnippetStore.defaultURL().path) {
+                        NSWorkspace.shared.activateFileViewerSelecting([SnippetStore.defaultURL()])
+                    }
+                    .buttonStyle(.link)
+                }
+            } header: { Text("Location") }
+            Section {
+                Button("Delete All Local Data…", role: .destructive) { ArchiveTransfer.runDeleteAll(model: model) }
+                    .buttonStyle(.bordered)
+            } header: {
+                Text("Remove data")
+            } footer: {
+                caption("Removes every snippet, variable, counter and kept backup from this Mac, after stopping the agent. Export first if you might want them back.")
+            }
         }
-        .formStyle(.grouped)
         .sheet(isPresented: $exporting) { ExportSheet() }
     }
 }
@@ -338,6 +502,32 @@ private struct ExportSheet: View {
     @State private var counters = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: "Export Snippets", subtitle: "Exports are clear text, saved readable only by you.")
+                .padding([.horizontal, .top], 20)
+            exportForm
+        }
+        .frame(width: 460)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Export…") {
+                    let target: ArchiveService.ExportScope = scope == 1 ? .folder(folder!) : scope == 2 ? .snippets(chosen) : .all
+                    dismiss()
+                    ArchiveTransfer.runExport(scope: target, format: format, variables: variables, counters: counters)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled((scope == 1 && folder == nil) || (scope == 2 && chosen.isEmpty))
+            }
+        }
+        .onAppear {
+            library.open()
+            data.load()
+        }
+        .onDisappear { library.close() }
+    }
+
+    private var exportForm: some View {
         Form {
             Picker("Snippets", selection: $scope) {
                 Text("All").tag(0)
@@ -373,45 +563,62 @@ private struct ExportSheet: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Export…") {
-                    let target: ArchiveService.ExportScope = scope == 1 ? .folder(folder!) : scope == 2 ? .snippets(chosen) : .all
-                    dismiss()
-                    ArchiveTransfer.runExport(scope: target, format: format, variables: variables, counters: counters)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled((scope == 1 && folder == nil) || (scope == 2 && chosen.isEmpty))
-            }
-        }
-        .onAppear {
-            library.open()
-            data.load()
-        }
-        .onDisappear { library.close() }
     }
 }
 
-private struct AboutSettings: View {
+struct AboutSettings: View {
     @Environment(AppModel.self) private var model
 
-    var body: some View {
-        let info = Bundle.main.infoDictionary
-        VStack(spacing: 8) {
-            Image(systemName: "keyboard").font(.system(size: 40)).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text("Keyloom").font(.title2.bold())
-            Text("Version \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))")
-                .foregroundStyle(.secondary)
-            Text("A native, local-first text expander. No account, no telemetry. The network is used only when you check for updates.")
-                .multilineTextAlignment(.center)
-            Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
-                .disabled(model.updates.state != .idle)
-        }
-        .padding(30)
-        .frame(maxWidth: .infinity)
+    /// "Version 1.0.0-beta.2 (22)": the full SemVer, including any prerelease, plus the build number.
+    static func versionLine(version: String, build: String?) -> String {
+        "Version \(version)" + (build.map { " (\($0))" } ?? "")
     }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 20) {
+                    Image(nsImage: BrandBlock.appIcon) // bundle artwork; applicationIconImage can be generic in unregistered builds
+                        .resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
+                        Text("Keyloom").font(DesignType.windowHeading).accessibilityAddTraits(.isHeader)
+                        Text("A few keys. Endless possibilities.").foregroundStyle(.secondary)
+                        Text(Self.versionLine(version: UpdateChecker.bundleVersion(),
+                                              build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+                            .font(DesignType.secondary)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.vertical, DesignSpacing.small)
+            }
+            Section("About Keyloom") {
+                Text("A native, local-first text expander. No account, no telemetry. The network is used only when you check for updates.")
+                    .fixedSize(horizontal: false, vertical: true)
+                LabeledContent("Licence", value: "Apache License 2.0")
+                SettingsRow(title: "Updates", description: "Keyloom checks only when you ask.") {
+                    Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
+                        .disabled(model.updates.state != .idle)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 20, for: .scrollContent)
+        .background(DesignColor.window)
+    }
+}
+
+extension SettingsPage {
+    /// The page for `category`, with its title and subtitle from the category.
+    init(category: SettingsCategory, @ViewBuilder content: () -> Content) {
+        self.init(title: category.title, subtitle: category.subtitle, content: content)
+    }
+}
+
+/// A section footer in the type ramp's secondary style.
+private func caption(_ text: String) -> some View {
+    Text(text).font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
 }
 
 /// Shows a dialog while `item` is set, and clears it when the dialog closes.
