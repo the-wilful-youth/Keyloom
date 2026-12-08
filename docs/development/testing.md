@@ -37,6 +37,10 @@ CI needs no keyboard permissions, signing certificates, Apple Developer membersh
 
 ## Validation status
 
+Runtime checks that can't run in CI are tracked one per row in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md).
+
+Application compatibility is automated by the [compatibility harness](compat-harness.md) (`Scripts/compat-run.sh`); run it for every release.
+
 What has been checked at runtime, beyond the automated tests. Nothing is described as verified unless it was. Status as of 1.0.0-beta.1 (build 15).
 
 ### Verified
@@ -77,6 +81,7 @@ On macOS 27.3 (26C5056a), Apple M1 (MacBookAir10,1), with test databases:
 - **UI:** the full walkthrough, VoiceOver and keyboard navigation, icons in light and dark menu bars.
 - **Security checks on the running agent:** an unsigned XPC client, `DYLD_INSERT_LIBRARIES` against the hardened runtime, no network activity with sync on.
 - **Fixed in code, not re-checked at runtime:** the `launchctl` output race, `launchctl` calls moved off the main thread, Delete All Local Data stopping the agent before erasing.
+- **beta.2 typing-buffer fixes, simulated-event tests only:** ⌥⌫/⌘⌫/⌃⌫/⇧⌫ reset (bench edge "word delete", matrix B1); Secure Input status bit set by a click into a password field and cleared on the next key; tap re-enable backoff and the revoked-Input-Monitoring path (tap left disabled, `inputMonitoringDenied` published).
 
 When you run one of these, record the result here (what, build, macOS version, Mac model, outcome) and move it to *Verified* or *Reported*.
 

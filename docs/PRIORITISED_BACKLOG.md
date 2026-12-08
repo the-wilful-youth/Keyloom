@@ -21,6 +21,17 @@ Effort: S ≤ 1 day, M 2–4 days, L 1–2 weeks.
 
 **No P0 findings in any audit.**
 
+## beta.2 status (2026-12-07, branch fix/beta2-reliability, uncommitted)
+
+| Status | Items |
+|---|---|
+| Code done and automated tests pass; **runtime check pending** | K-01, K-03, K-04, K-05, K-06, K-07, K-08, K-09, K-19, K-20 (+F-02 notice), K-29, K-32, A-13 |
+| Harness ready; **runtime session pending** | K-02 (app compatibility) |
+| Deferred (not in beta.2 scope) | K-10 (agent test target: covered partly by extracting `KeyEffect`/`InsertionPlan` into Core), K-11–K-18, K-21–K-28, K-30–K-31, K-33–K-37, F-01, F-03–F-10 |
+| New open from the beta.2 review (P3) | app service queue held ~3 s by start; `agent start` non-zero on slow spawn; login items unregistered before the agent stop is confirmed (message now says so) |
+
+Details: [BETA2_IMPLEMENTATION_REPORT.md](BETA2_IMPLEMENTATION_REPORT.md), [BETA2_REGRESSION_RESULTS.md](BETA2_REGRESSION_RESULTS.md), [VALIDATION_BACKLOG.md](VALIDATION_BACKLOG.md).
+
 ## P1
 
 | ID | Item | Source | Milestone | Effort |

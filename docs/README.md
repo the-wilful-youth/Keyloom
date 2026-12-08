@@ -54,3 +54,9 @@
 - [Performance audit](PERFORMANCE_AUDIT.md)
 - [macOS compatibility matrix](MACOS_COMPATIBILITY_MATRIX.md)
 - [Stable release roadmap](STABLE_RELEASE_ROADMAP.md) and [prioritised backlog](PRIORITISED_BACKLOG.md)
+
+## beta.2 (in progress)
+
+- [Implementation report](BETA2_IMPLEMENTATION_REPORT.md), [regression results](BETA2_REGRESSION_RESULTS.md), [release readiness](BETA2_RELEASE_READINESS.md)
+- [Platform compatibility matrix](PLATFORM_COMPATIBILITY_MATRIX.md), [validation backlog](VALIDATION_BACKLOG.md)
+- [Release notes draft](RELEASE_NOTES_1.0.0-beta.2.md)
