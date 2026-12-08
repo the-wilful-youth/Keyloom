@@ -4,6 +4,8 @@
 
 # Keyloom
 
+**A few keys. Endless possibilities.**
+
 Native, local-first text expansion for macOS.
 
 [![Release](https://img.shields.io/badge/release-v1.0.0--beta.2-orange?style=flat-square)](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2)
@@ -89,6 +91,8 @@ Measured on an Apple M1 (macOS 27.3) with 1,000 snippets ([benchmarks](docs/deve
 - **Security:** [threat model](docs/security/threat-model.md), [security review](docs/security/security-review.md)
 
 Full index: [docs/README.md](docs/README.md).
+
+The beta.3 source includes **Settings → General → Appearance** with System, Light and Dark. The native UI foundation and subsequent screen plans are documented in the [design system reference](docs/development/design-system.md).
 
 ## Building from source
 

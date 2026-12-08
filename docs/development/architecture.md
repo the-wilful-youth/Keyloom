@@ -65,6 +65,10 @@ As built (`Package.swift`). Zero third-party dependencies.
 
 The planned `KeyloomKeyboard`, `KeyloomExpansion` and `KeyloomSecurity` modules were never split out: the code lives in the agent and Core, and the sync crypto lives in `KeyloomSync`.
 
+### Beta.3 management UI foundation
+
+`KeyloomApp/DesignSystem` owns presentation tokens, adaptive surfaces and reusable SwiftUI views. `KeyloomAppModel.AppSettings` persists the System, Light or Dark choice in UserDefaults. The management app applies it through AppKit, including to the management-hosted form panel. Status views consume existing monitor state. The UI target owns these dependencies and the background agent retains its existing module graph. [Design system and migration plan](design-system.md)
+
 ## 3. Architectural decision records
 
 **ADR-1: Separate agent process, user LaunchAgent via SMAppService.**

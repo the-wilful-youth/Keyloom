@@ -36,7 +36,7 @@ The background agent, **Keyloom Agent**, needs **Input Monitoring** (to recognis
 
 Keyloom never updates itself. Download the new release manually as in *Install*, or use **Check for Updates**: it finds the release on GitHub, verifies a manifest signed with Keyloom's update key, downloads the new version only if you confirm, verifies its size and checksum and shows it in Finder ([updates.md](../development/updates.md); this isn't Apple notarisation, so "Open Anyway" still applies). A beta build is offered later betas and the final release; a stable build only stable releases. Nothing older than what you run is offered. You do the replacement:
 
-1. Back up your snippets: Settings → Import & Export → **Back Up Now…** (or Export Snippets…). Recommended before every upgrade during the beta.
+1. Back up your snippets: Settings → Data & Backups → **Back Up Now…** (or Export Snippets…). Recommended before every upgrade during the beta.
 2. Quit Keyloom from the menu bar icon.
 3. Move the current `Keyloom.app` to a backup folder, for example `~/Applications/Keyloom-previous/`. Don't delete it yet.
 4. Put the new `Keyloom.app` where the old one was (`/Applications` or `~/Applications`; only an installed copy re-registers the background agent). Open it and choose "Open Anyway" if macOS asks.
@@ -52,14 +52,14 @@ What to expect:
 2. Move the new `Keyloom.app` away and put the copy from `Keyloom-previous/` back.
 3. Open it. Rolling back is an update like any other: the first launch re-registers the background agent.
 
-A newer version may have upgraded the database format. If the older version reports a database it can't open, restore the backup you made before upgrading (Settings → Import & Export → Restore from Backup…) or import your export (Import Snippets…).
+A newer version may have upgraded the database format. If the older version reports a database it can't open, restore the backup you made before upgrading (Settings → Data & Backups → Restore from Backup…) or import your export (Import Snippets…).
 
 ## Uninstall
 
 1. Open Keyloom, go to Settings → General and turn off **Open Keyloom in the menu bar at login**. Then quit Keyloom from the menu bar icon.
 2. Remove the background agent and its start-at-login job. In Terminal:
    `/Applications/Keyloom.app/Contents/MacOS/keyloom agent uninstall`
-   (In the app, Settings → Privacy → **Delete All Local Data…** with "Also remove Keyloom's login items" also does this, stopping the agent before it erases anything, but it **deletes all your snippets too**: see step 4.)
+   (In the app, Settings → Data & Backups → **Delete All Local Data…** with "Also remove Keyloom's login items" also does this, stopping the agent before it erases anything, but it **deletes all your snippets too**: see step 4.)
 3. Move `Keyloom.app` to the Trash and empty it. Also delete any other copies (old builds, `Keyloom-previous/`, a DMG you kept mounted).
 4. **Only if you want your data gone:** delete `~/Library/Application Support/Keyloom`. **This permanently deletes every snippet, folder, variable, counter and restore backup.** Export or back up first if you might want them again. Keep the folder if you plan to reinstall.
 5. Remove the permission rows: System Settings → Privacy & Security → **Input Monitoring**, and the typing pane ([permissions.md](permissions.md)): select **Keyloom Agent** and click "−".

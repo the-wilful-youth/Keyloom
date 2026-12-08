@@ -4,6 +4,41 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- Settings → General → Appearance: System, Light or Dark, applied to every Keyloom window and panel without a restart.
+- A design system for the management app (`Sources/KeyloomApp/DesignSystem`): spacing, radius, type and semantic-colour tokens, availability-aware surfaces, and reusable status, feedback, heading, empty-state, shortcut, settings-row and keyboard-shortcut components ([design system](docs/development/design-system.md)).
+- View → Show/Hide Inspector (⌥⌘I).
+- Settings → About shows the full version and build, the licence and the tagline.
+
+### Changed
+- **Snippet editor:**
+  - the name is now a large heading, with the shortcut, trigger and Enabled switch in a compact row below it;
+  - the text fills the editor, with template tools above it (a grouped Insert menu, Help and form fields);
+  - the preview can be collapsed;
+  - Save, Revert and Delete sit in a fixed bar at the bottom;
+  - folder, description, form fields and Try Form are in a collapsible inspector;
+  - switching between Plain text and Dynamic template keeps the caret and undo history.
+- **Main window:**
+  - opens at 1120 × 740 pt (minimum 760 × 480);
+  - the sidebar has separate Library and Folders sections, each item with a count badge;
+  - snippet rows lead with the name, then the shortcut, then one line of text;
+  - the list shows how many snippets or search results it contains;
+  - the toolbar's **+** is a split button (New Snippet; New Folder… and Add from Examples… in its menu);
+  - empty states are clearer, and an empty library offers New Snippet and Browse Examples.
+- The toolbar status, the permission rows, General settings and the snippet editor's messages use the new components: one symbol and one colour per severity, and status icons always paired with text. The snippet editor uses a 14 pt monospaced font.
+- **Settings:** a sidebar (General, Appearance, Expansion, Templates, Permissions, Background Agent, Sync, Privacy, Data & Backups, About) replaces the tabs and remembers the last category. Startup & Agent is now Background Agent. There is one Pause control (Expansion), and Delete All Local Data is last in Data & Backups. Behaviour is unchanged.
+- **Snippet editor refinements:** a new snippet focuses its name; the window title is the name, then the shortcut, then "New Snippet"; the trigger has a visible "Expands" label; the folder label opens the inspector; Live values sits inside the preview, which is at most 120 pt tall. Save ⌘S is bound once, in the Snippet menu. Template Help is grouped by topic.
+- **Menu bar:** reordered (status, Pause/Resume or Start, Stop Expansion Agent…, then snippets, Settings and updates, then Quit Keyloom with a note that expansion keeps running).
+- **Onboarding:** step progress, clearer copy (including a corrected description of when the app goes online), "Start Agent and Continue", and the limited-mode note next to the buttons. The permission panel uses dividers instead of cards and opens its help while a request is pending.
+- **Forms, Examples, Sync, data and update dialogs:** the form panel has a header, inline errors, a collapsible preview and focus on the first field; Examples show a field summary and a side-effect-free sample; the sync recovery code stays hidden until Show Code; dialogs use singular and plural counts and consistent alert styles. Flows are unchanged.
+- **Performance:** typing in the editor no longer re-renders the window and snippet list; the visible list is memoised per library revision, sidebar selection and query; the query is split once per search; row previews read only the first 256 characters; shortcut conflicts are checked against a cached per-revision table; the preview reuses the editor's compiled template.
+- **Accessibility:** VoiceOver labels for snippet rows, the expansion status ("Expansion: …"), permission rows and the hidden recovery code. Row previews and "Off" use secondary instead of tertiary colour.
+
+### Fixed
+- Delete All Local Data ignored development test isolation and targeted the real support folder. It now resolves the folder through the isolation marker and refuses to erase a test database's folder.
+- Messages and user guides still named removed Settings tabs (Startup & Agent, Import & Export, Delete All under Privacy).
+- Accessibility: required form fields no longer read "star"; Templates variable checkboxes name their variable; onboarding's Return key continues in Limited Mode when Get Started is disabled.
+
 ## [1.0.0-beta.2] — 2026-12-09
 
 Reliability, safety and correctness release, published as a GitHub pre-release (build 22). No new snippet features. Release notes, verification and known limitations: [docs/releases/1.0.0-beta.2.md](docs/releases/1.0.0-beta.2.md).

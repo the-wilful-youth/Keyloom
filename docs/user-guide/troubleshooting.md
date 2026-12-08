@@ -69,7 +69,7 @@ The repair relies on undocumented launchd behaviour, verified on macOS 27.3 with
 
 ## Keyloom is switched off in Login Items
 
-Symptom: Settings → Startup & Agent says "Approve Keyloom in System Settings → General → Login Items", or `keyloom agent status` shows "waiting for approval in System Settings → General → Login Items". You (or a cleanup tool) turned Keyloom off under System Settings → General → **Login Items & Extensions** → *Allow in the Background*. Turn it back on, then start the agent from the menu bar or with `keyloom agent start`. This path is unit-tested; it hasn't been exercised by switching the setting off on a real Mac yet.
+Symptom: Settings → Background Agent says "Approve Keyloom in System Settings → General → Login Items", or `keyloom agent status` shows "waiting for approval in System Settings → General → Login Items". You (or a cleanup tool) turned Keyloom off under System Settings → General → **Login Items & Extensions** → *Allow in the Background*. Turn it back on, then start the agent from the menu bar or with `keyloom agent start`. This path is unit-tested; it hasn't been exercised by switching the setting off on a real Mac yet.
 
 ## A template didn't expand
 
