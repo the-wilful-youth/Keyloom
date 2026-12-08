@@ -11,6 +11,15 @@ struct MenuBarContent: View {
     var body: some View {
         let agent = model.agent
         Text(agent.summary)
+        if agent.isRunning, agent.status.secureInputActive {
+            // Secure Input (a password field, or an app that turns it on) hides typing from the agent.
+            Text("Not expanding while Secure Input is on")
+        }
+        if agent.isRunning, agent.status.multilineBlocked {
+            // TerminalSafety: in a terminal every line break would act as Return and run the line as a command.
+            Text("A multi-line snippet wasn't typed into a terminal")
+            Text("Each line could run as a command. Copy it from Keyloom and paste it instead.")
+        }
         if agent.isRunning {
             Button(agent.isPaused ? "Resume Expansion" : "Pause Expansion") {
                 Task { await agent.setPaused(!agent.isPaused) }

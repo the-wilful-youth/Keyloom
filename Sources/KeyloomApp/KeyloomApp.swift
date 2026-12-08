@@ -1,12 +1,18 @@
 import AppKit
 import KeyloomAppModel
 import KeyloomCore
+import KeyloomStorage
 import SwiftUI
 
 @main
 struct KeyloomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = AppModel.shared
+    @State private var model: AppModel
+
+    init() {
+        TestIsolation.enforce("Keyloom") // before the model opens a database (fail closed)
+        _model = State(initialValue: AppModel.shared)
+    }
 
     var body: some Scene {
         Window("Keyloom", id: WindowID.main) {

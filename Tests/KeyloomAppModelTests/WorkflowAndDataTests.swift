@@ -243,11 +243,20 @@ private func request(_ source: String = formSource, id: String = "r1", expires: 
 @MainActor @Test func exclusionsAndVariableFlags() throws {
     let url = try newStore()
     let ex = ExclusionsModel(storeURL: url, notifies: false)
+    let defaults = Set(ExclusionsModel.defaultApps.map(\.bundleID))
+    ex.load()
+    #expect(Set(ex.apps.map(\.bundleID)) == defaults)                     // seeded once (security review A-02)
+    func custom() -> [ExclusionsModel.App] { ex.apps.filter { !defaults.contains($0.bundleID) } }
     ex.add(.init(bundleID: "com.example.Terminal", name: "Terminal"))
     ex.add(.init(bundleID: "com.example.Bank", name: "Bank"))
-    #expect(ex.apps.map(\.name) == ["Bank", "Terminal"])
+    #expect(custom().map(\.name) == ["Bank", "Terminal"])
     ex.remove(.init(bundleID: "com.example.Bank", name: "Bank"))
-    #expect(ex.apps.map(\.bundleID) == ["com.example.Terminal"] && ex.error == nil)
+    #expect(custom().map(\.bundleID) == ["com.example.Terminal"] && ex.error == nil)
+    ex.remove(.init(bundleID: "com.bitwarden.desktop", name: "Bitwarden"))
+    ex.load()
+    #expect(!ex.apps.contains { $0.bundleID == "com.bitwarden.desktop" })   // a removed default stays removed
+    ex.restoreDefaults()
+    #expect(Set(ex.apps.map(\.bundleID)) == defaults.union(["com.example.Terminal"]) && ex.error == nil)
     ex.add(.init(bundleID: "bad id", name: "x"))
     #expect(ex.error != nil)
     #expect(ExclusionsModel.app(at: URL(fileURLWithPath: "/System/Applications/TextEdit.app"))?.bundleID == "com.apple.TextEdit")

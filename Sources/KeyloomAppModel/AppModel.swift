@@ -1,6 +1,7 @@
 import Foundation
 import KeyloomCore
 import KeyloomService
+import KeyloomStorage
 import ServiceManagement
 
 /// App-wide state that outlives windows: settings, agent status, and actions handed from the menu bar or menu
@@ -29,38 +30,107 @@ public final class AppModel {
     /// Optional end-to-end encrypted folder sync, run by the app only while it is running.
     public let sync: SyncCoordinator
 
-    public init(settings: AppSettings? = nil, agent: AgentMonitor? = nil, observeForms: Bool = true, sync: SyncCoordinator? = nil) {
+    /// A restore or Delete All in progress (the UI shows progress and disables both); nil when idle.
+    public enum DataOperation: Equatable, Sendable { case restoring, deletingAllData }
+    public private(set) var dataOperation: DataOperation?
+    /// How long Delete All waits for the agent to exit before giving up (and deleting nothing).
+    @ObservationIgnored public var agentStopTimeout: Duration = .seconds(5)
+    @ObservationIgnored let control: DataOperationControl
+
+    public init(settings: AppSettings? = nil, agent: AgentMonitor? = nil, observeForms: Bool = true, sync: SyncCoordinator? = nil,
+                control: DataOperationControl = .live) {
         self.settings = settings ?? AppSettings()
         let agent = agent ?? AgentMonitor()
         self.agent = agent
         let forms = FormCoordinator(transport: { [weak agent] in agent?.formTransport }, observe: observeForms)
         self.forms = forms
         self.sync = sync ?? SyncCoordinator()
+        self.control = control
         agent.onBecameRunning = { [weak forms] in Task { await forms?.checkPending() } }
     }
 
-    /// "Delete All Local Data" after the user confirmed: stops sync (optionally forgetting its key), unregisters the
-    /// login items (optional) or just stops the agent, then removes the support folder. Returns problems, if any.
-    public func deleteAllLocalData(removeSyncKey: Bool, removeLoginItems: Bool, directory: URL = LocalData.supportDirectory) -> [String] {
+    static let busyMessage = "Another restore or deletion is still running. Try again when it has finished."
+
+    /// "Delete All Local Data" after the user confirmed. The agent is stopped first (login items unregistered if asked,
+    /// then a bounded wait for its exit, off the main thread); if it can't be confirmed stopped, nothing is deleted.
+    /// Then sync is stopped (optionally forgetting its key) and the support folder removed. Returns problems, if any.
+    public func deleteAllLocalData(removeSyncKey: Bool, removeLoginItems: Bool, directory: URL = LocalData.supportDirectory) async -> [String] {
+        guard dataOperation == nil, DataOperationLock.acquire(directory) else { return [Self.busyMessage] }
+        dataOperation = .deletingAllData
+        defer { dataOperation = nil; DataOperationLock.release(directory) }
+        let control = control
         var problems: [String] = []
-        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(UserMessage.text(for: error))") }
-        if removeLoginItems, AgentService.isInsideAppBundle {
-            do { try AgentService.uninstall() } catch { problems.append("Login items: \(error.localizedDescription)") } // launchd stops the agent
+        if removeLoginItems, control.canManageLoginItems() {
+            let failure = await AgentMonitor.offMain { () -> String? in
+                do { try control.uninstallLoginItems(); return nil } catch { return error.localizedDescription } // launchd stops the agent
+            }
+            if let failure { problems.append("Login items: \(failure)") }
             settings.refreshOpenAtLogin()
             if settings.openAtLogin {
                 do { try settings.setOpenAtLogin(false) } catch { problems.append("Open at login: \(error.localizedDescription)") }
             }
             agent.refreshRegistration()
         }
-        // Synchronous (bounded by launchctl's 5 s timeout): the agent must be gone before its folder is erased.
-        if AgentService.isInsideAppBundle, AgentService.isLoaded {
-            AgentService.stop() // returns once SIGTERM is sent: wait (bounded, ≤ 5 s) until the agent has exited
-            let deadline = Date().addingTimeInterval(5)
-            while AgentService.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
-        } else if agent.isRunning { AgentService.stop() }
-        do { try LocalData.erase(directory: directory) } catch { problems.append(UserMessage.text(for: error)) }
+        guard await stopAgent(evenIfUnmanaged: agent.isRunning) else {
+            problems.append("The expansion agent didn't stop, so no data was deleted (login items may already be turned off; you can turn them back on in Settings). Run “keyloom agent stop” (or restart your Mac), then try again.")
+            return problems
+        }
+        do { try sync.disable(forgetKey: removeSyncKey) } catch { problems.append("Sync key: \(UserMessage.text(for: error))") }
+        let erased = await AgentMonitor.offMain { Result { try LocalData.erase(directory: directory) } }
+        if case .failure(let error) = erased { problems.append(UserMessage.text(for: error)) }
+        control.notifyChange() // open windows reopen their (now new, empty) database
         return problems
     }
+
+
+    /// Replaces the database with a validated copy of `backup` off the main thread (SnippetStore.restore); the agent and
+    /// open windows reload through the change notification (windows reopen: the file is new). Returns the kept file.
+    @discardableResult
+    public func restoreBackup(from backup: URL, storeURL: URL = SnippetStore.defaultURL()) async throws -> URL {
+        guard dataOperation == nil, DataOperationLock.acquire(storeURL) else { throw ValidationError(Self.busyMessage) }
+        dataOperation = .restoring
+        defer { dataOperation = nil; DataOperationLock.release(storeURL) }
+        let kept = try await AgentMonitor.offMain { Result { try SnippetStore.restore(from: backup, to: storeURL) } }.get()
+        control.notifyChange()
+        return kept
+    }
+
+    /// Stops the agent's job if it is loaded (or `evenIfUnmanaged`) and waits, bounded and without blocking the main
+    /// thread, until launchd no longer reports it running. False: still running at the deadline, or cancelled.
+    func stopAgent(evenIfUnmanaged: Bool) async -> Bool {
+        let control = control
+        guard await AgentMonitor.offMain({ control.isManaged() }) || evenIfUnmanaged else { return true }
+        await AgentMonitor.offMain { control.stop() }
+        let deadline = ContinuousClock.now + agentStopTimeout
+        while await AgentMonitor.offMain({ control.isRunning() }) {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return true
+    }
+}
+
+/// What restore and Delete All need from the agent's launchd job and the change notification. Injectable, so tests
+/// never touch launchd or notify the real agent. Every closure may block (launchctl, ≤ 5 s): call them off the main thread.
+public struct DataOperationControl: Sendable {
+    public var isManaged: @Sendable () -> Bool
+    public var isRunning: @Sendable () -> Bool
+    public var stop: @Sendable () -> Void
+    public var canManageLoginItems: @Sendable () -> Bool
+    public var uninstallLoginItems: @Sendable () throws -> Void
+    public var notifyChange: @Sendable () -> Void
+
+    public init(isManaged: @escaping @Sendable () -> Bool, isRunning: @escaping @Sendable () -> Bool, stop: @escaping @Sendable () -> Void,
+                canManageLoginItems: @escaping @Sendable () -> Bool, uninstallLoginItems: @escaping @Sendable () throws -> Void,
+                notifyChange: @escaping @Sendable () -> Void) {
+        self.isManaged = isManaged; self.isRunning = isRunning; self.stop = stop
+        self.canManageLoginItems = canManageLoginItems; self.uninstallLoginItems = uninstallLoginItems; self.notifyChange = notifyChange
+    }
+
+    public static let live = DataOperationControl(
+        isManaged: { AgentService.isInsideAppBundle && AgentService.isLoaded }, isRunning: { AgentService.isRunning },
+        stop: { _ = AgentService.stop() }, canManageLoginItems: { AgentService.isInsideAppBundle },
+        uninstallLoginItems: { try AgentService.uninstall() }, notifyChange: { ChangeNotification.post() })
 }
 
 /// User preferences (UserDefaults). Only app-side preferences live here; snippet data lives in the database.

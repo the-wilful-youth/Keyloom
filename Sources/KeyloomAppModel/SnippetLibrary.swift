@@ -38,6 +38,7 @@ public final class SnippetLibrary {
     @ObservationIgnored private var changeToken: Int32 = 0
     @ObservationIgnored private var listening = false
     @ObservationIgnored private var lastStamp: SnippetStore.FileStamp?
+    @ObservationIgnored private var openedStamp: SnippetStore.FileStamp?
 
     /// `notifies: false` in tests: no Darwin notifications are posted or observed.
     public init(storeURL: URL = SnippetStore.defaultURL(), notifies: Bool = true) {
@@ -66,17 +67,29 @@ public final class SnippetLibrary {
         if listening { notify_cancel(changeToken); listening = false }
         store?.close()
         store = nil
+        openedStamp = nil
         snippets = []
         folders = []
         variables = [:]
     }
 
+    /// The connection, reopened when the file at `storeURL` is no longer the one it was opened on (restore, repair,
+    /// Delete All), so nothing reads or writes a replaced file. Refused while a restore or deletion is running.
     func withStore<T>(_ body: (SnippetStore) throws -> T) throws -> T {
-        if store == nil { store = try SnippetStore(url: storeURL) }
+        if DataOperationLock.isBusy(storeURL) { throw ValidationError("Keyloom is replacing or deleting its data. Try again in a moment.") }
+        if let open = store, !(SnippetStore.fileStamp(storeURL)?.isSameFile(as: openedStamp) ?? false) {
+            open.close()
+            store = nil
+        }
+        if store == nil {
+            store = try SnippetStore(url: storeURL)
+            openedStamp = SnippetStore.fileStamp(storeURL)
+        }
         return try body(store!)
     }
 
     public func reload() {
+        guard !DataOperationLock.isBusy(storeURL) else { return } // the end of the operation posts a change; reload then
         do {
             lastStamp = SnippetStore.fileStamp(storeURL)
             try withStore { store in
@@ -160,4 +173,24 @@ public final class SnippetLibrary {
         if notifies { ChangeNotification.post() }
         reload()
     }
+}
+
+/// Store locations a restore or Delete All is replacing or removing right now. Libraries neither read nor reopen them
+/// meanwhile (a reopen would recreate the database mid-deletion). Keyed by path, so unrelated stores are unaffected.
+@MainActor
+enum DataOperationLock {
+    private static var paths: Set<String> = []
+
+    static func isBusy(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return paths.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    static func acquire(_ url: URL) -> Bool {
+        guard !isBusy(url) else { return false }
+        paths.insert(url.standardizedFileURL.path)
+        return true
+    }
+
+    static func release(_ url: URL) { paths.remove(url.standardizedFileURL.path) }
 }
