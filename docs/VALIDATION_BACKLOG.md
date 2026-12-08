@@ -4,7 +4,7 @@ Tests that need real macOS runtime, hardware, other apps or long durations, and 
 
 | ID | Check | Needs | Source | Status |
 |---|---|---|---|---|
-| V-01 | App compatibility, 9 installed apps × 10 behaviours ([PLATFORM_COMPATIBILITY_MATRIX.md](PLATFORM_COMPATIBILITY_MATRIX.md)) | signed beta.2 test build + manual session | K-02 | done: 7 apps automated on build 22 (harness); Pages visual; chat/mail never driven |
+| V-01 | App compatibility, 9 installed apps × 10 behaviours ([release notes](releases/1.0.0-beta.2.md#what-was-verified)) | signed beta.2 test build + manual session | K-02 | done: 7 apps automated on build 22 (harness); Pages visual; chat/mail never driven |
 | V-02 | ⌥⌫ / ⌘⌫ fix in real apps (no erase, no expansion) | manual session | K-01 | done: ⌥⌫ and ⌘⌫ in 7 apps (one Xcode ⌥⌫ one-off on build 22) |
 | V-03 | Long-body integrity (`--verify-long`, 2k and 20k chars) and typing during insertion | manual session | P1-1, E2 | done for long bodies (2k/20k intact in 7 apps; 20k takes ~91 s in Chrome/VS Code); deletion race at 12 ms/key open (VS Code 2/26) |
 | V-04 | Newline behaviour in Discord, Teams and Terminal (`\n` as Unicode vs Return) | manual session | E17 | fixed: multi-line refused in terminals (TerminalSafety), verified in Terminal with 0 submitted lines |

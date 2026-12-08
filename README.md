@@ -6,19 +6,19 @@
 
 Native, local-first text expansion for macOS.
 
-[![Release](https://img.shields.io/badge/release-v1.0.0--beta.1-orange?style=flat-square)](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1)
+[![Release](https://img.shields.io/badge/release-v1.0.0--beta.2-orange?style=flat-square)](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](docs/user-guide/installation.md)
 [![Build](https://github.com/the-wilful-youth/Keyloom/actions/workflows/build.yml/badge.svg)](https://github.com/the-wilful-youth/Keyloom/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square)](LICENSE)
 
-[Download](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1) · [Install](docs/user-guide/installation.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md)
+[Download](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2) · [Install](docs/user-guide/installation.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
 Keyloom expands short abbreviations such as `;sig` into longer text, dynamic templates or fill-in forms, in any app. A small background agent recognises your shortcuts with a listen-only event tap and types the expansion. It has no network code, keeps at most the last 66 typed characters in memory, and never stores what you type. Free and open source, no account, no server, no third-party dependencies.
 
 > [!NOTE]
-> **Public beta: 1.0.0-beta.1 (build 15).** Verified on one Mac (macOS 27.3, Apple M1); reported working on macOS 27.2.1. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.1.md) before installing, and back up your snippets.
+> **Public beta: 1.0.0-beta.2 (build 22).** Verified on one Mac (macOS 27.3, Apple M1), including automated checks in seven apps. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.2.md), including the known limitations, before installing, and back up your snippets.
 
 ## Features
 
@@ -32,7 +32,7 @@ Keyloom expands short abbreviations such as `;sig` into longer text, dynamic tem
 
 ## Installation
 
-1. Download `Keyloom-1.0.0-beta.1.dmg` or `.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1), and check it: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
+1. Download `Keyloom-1.0.0-beta.2.dmg` or `.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2), and check it: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
 2. Drag `Keyloom.app` to `/Applications` and open it.
 3. Keyloom is **not notarised**: approve the first launch in System Settings → Privacy & Security → **Open Anyway**. Never disable Gatekeeper.
 

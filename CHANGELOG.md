@@ -4,8 +4,44 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] — 2026-12-09
+
+Reliability, safety and correctness release, published as a GitHub pre-release (build 22). No new snippet features. Release notes, verification and known limitations: [docs/releases/1.0.0-beta.2.md](docs/releases/1.0.0-beta.2.md).
+
+### Added
+- Terminal safety: multi-line text is never typed into terminal apps (Terminal, iTerm2, kitty, Alacritty, WezTerm, Warp, Ghostty, Hyper, Tabby, Rio). It is refused before the shortcut is erased, with a beep and a menu-bar explanation; forms offer the text for copying. Single-line expansion is unchanged.
+- Default exclusions for Apple Passwords, Keychain Access, 1Password, Bitwarden and KeePassXC, seeded once; Settings → Restore Default Exclusions.
+- Secure Input notice in the menu bar.
+- Permission rows show Active, Allowed (not active yet), Checking… or not allowed, from the running agent plus a fresh check with macOS.
+- Fail-closed test-database isolation for development (a marker file; invalid markers make every process refuse to start with exit 78).
+- Development tools, not shipped: an application-compatibility harness (`Tools/KeyloomCompat`, `Scripts/compat-run.sh`) and an isolated benchmark wrapper (`Scripts/bench-isolated.sh`).
+
 ### Changed
-- Documentation reorganised into `docs/user-guide`, `docs/development`, `docs/security` and `docs/releases`; internal development records removed from the tree (they remain in git history). Added a code of conduct and issue and pull request templates.
+- Restore treats backups as untrusted: read-only defensive SQLite, exact schema checks, row validation, import into a fresh database; the previous database is kept.
+- Delete All Local Data and Restore run in the background; the agent is stopped first, and nothing is deleted if it can't be stopped.
+- `keyloom agent start` and the app report the agent's real state (running, permission needed, stopped by macOS, failed, needs re-registration).
+- Permission handling: separate one-time start and restart per request (an Input Monitoring start no longer delays the Text Expansion restart by ~40 s). A permission revoked while running is detected on the permission screen and the agent is restarted to match.
+- The snippet editor keeps text literal (no smart quotes, dashes or autocorrection). Resetting a counter and removing a variable ask for confirmation.
+- `keyloom var set --sensitive` stores the value and flag in one transaction.
+- Documentation reorganised into `docs/user-guide`, `docs/development`, `docs/security` and `docs/releases`. Internal development records removed from the tree (they remain in git history). Added a code of conduct and issue and pull request templates.
+
+### Fixed
+- K-01: ⌥⌫, ⌘⌫ and other edits Keyloom can't follow left a stale typing buffer, so a later expansion could erase text that wasn't part of the shortcut.
+- The permission drag tile copied Keyloom Agent into `~/Library/Caches/com.apple.SwiftUI.Drag-*`, which produced duplicate System Settings rows. It now drags a file reference through AppKit.
+- After a permission was revoked, the running agent kept reporting itself as ready.
+- Exit 77 (no Input Monitoring) is reported as a permission problem, not a launchctl timeout.
+- The typing buffer is overwritten when it is discarded.
+
+### Verified (macOS 27.3 (26C5056a), Apple M1)
+- Unit and CLI suites: 463/463 and 210/210.
+- In-place upgrade from beta.1 with permissions, data and settings kept. Permission onboarding from zero, plus revoke and restore while running.
+- Automated compatibility, build 22: TextEdit, Xcode, Safari, Chrome, VS Code, Word, Terminal. Multi-line refused in Terminal with 0 lines submitted to the shell.
+- Benchmark on build 21 (same conditions as beta.1): 999/1,000, p50 6.70 / p95 11.38 / p99 15.57 / max 17.91 ms, 6.9 MB after 1,000 expansions, 0 leaks, 0 idle wakeups. Build 22 not re-measured.
+
+### Known issues
+- Expansion latency of build 22 unmeasured (build 21: p95 11.38 ms vs beta.1 8.76 ms).
+- Terminals inside editors aren't detected. A key typed within ~10–15 ms after a shortcut can rarely corrupt an expansion (Electron apps). 20,000-character snippets take ~90 s in Chrome and VS Code.
+- P3: agent start can hold the app's service queue for ~3 s; `agent start` can exit non-zero on a slow spawn; Delete All unregisters login items before the agent stop is confirmed.
 
 ## [1.0.0-beta.1] — 2026-12-07
 

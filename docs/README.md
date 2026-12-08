@@ -40,7 +40,7 @@
 
 ## Releases
 
-- [1.0.0-beta.2 (draft)](RELEASE_NOTES_1.0.0-beta.2.md)
+- [1.0.0-beta.2](releases/1.0.0-beta.2.md)
 - [1.0.0-beta.1](releases/1.0.0-beta.1.md)
 - [Changelog](../CHANGELOG.md)
 
