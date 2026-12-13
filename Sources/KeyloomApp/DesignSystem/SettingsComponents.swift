@@ -29,33 +29,53 @@ struct AppearanceTile: View {
     let isSelected: Bool
     let action: () -> Void
     @Environment(\.interfaceDensity) private var density
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous)
+        let thumbnailShape = RoundedRectangle(cornerRadius: DesignRadius.standard, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: DesignSpacing.small) {
                 AppearanceThumbnail(appearance: appearance)
                     .aspectRatio(1.6, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: DesignRadius.compact, style: .continuous))
+                    .clipShape(thumbnailShape)
                     .overlay {
-                        RoundedRectangle(cornerRadius: DesignRadius.compact, style: .continuous)
-                            .strokeBorder(DesignColor.separator, lineWidth: 0.75)
+                        thumbnailShape.strokeBorder(
+                            isSelected ? DesignColor.accent.opacity(0.35) : DesignColor.separator.opacity(0.75),
+                            lineWidth: 0.75
+                        )
                     }
-                HStack(alignment: .firstTextBaseline, spacing: 6) { // M2: caption under the title, not the radio
+                HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.small) { // M2: caption under the title, not the radio
                     Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                        .font(DesignType.body.weight(isSelected ? .medium : .regular))
                         .foregroundStyle(isSelected ? DesignColor.accent : DesignColor.secondary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(appearance.title).font(.body.weight(.semibold))
+                        Text(appearance.title).font(DesignType.listTitle)
                         Text(appearance.detail)
                             .font(DesignType.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(DesignColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 2)
+                .padding(.bottom, 2)
+            }
+            .padding(max(6, density.cardPadding - 4))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassBackground(.regular, radius: GlassRadius.card, elevated: isSelected, selected: false)
+            .overlay {
+                if isSelected {
+                    cardShape
+                        .fill(DesignColor.accent.opacity(colorScheme == .dark ? 0.10 : 0.05))
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    cardShape
+                        .strokeBorder(DesignColor.accent.opacity(contrast == .increased ? 1.0 : 0.75), lineWidth: 1.5)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .padding(density.cardPadding - 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassBackground(.regular, radius: GlassRadius.card, elevated: isSelected, selected: isSelected)
-            .contentShape(RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous))
+            .contentShape(cardShape)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -96,15 +116,17 @@ private struct MiniWindow: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let titleHeight = size.height * 0.12
+            let titleHeight = size.height * 0.14
             let line = Color(white: dark ? 0.35 : 0.75)
+            let hairline = Color(white: dark ? 0.25 : 0.86)
             VStack(spacing: 0) {
                 HStack(spacing: 3) {
                     ForEach(0..<3, id: \.self) { _ in Circle().fill(Color(white: 0.6)).frame(width: 4, height: 4) }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .frame(height: titleHeight)
+                hairline.frame(height: 0.5)
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(Array([0.6, 0.45, 0.5].enumerated()), id: \.offset) { index, width in
@@ -117,6 +139,7 @@ private struct MiniWindow: View {
                     .frame(width: size.width * 0.3, alignment: .leading)
                     .frame(maxHeight: .infinity)
                     .background(Color(white: dark ? 0.12 : 0.90))
+                    hairline.frame(width: 0.5)
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(Array([0.8, 0.6, 0.7, 0.4].enumerated()), id: \.offset) { _, width in
                             Capsule().fill(line).frame(width: max(0, size.width * 0.7 * width - 12), height: 3)

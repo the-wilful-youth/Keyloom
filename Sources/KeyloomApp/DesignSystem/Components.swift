@@ -9,19 +9,21 @@ struct InlineFeedback<Action: View>: View {
             switch self {
             case .information: return "info.circle"
             case .warning: return "exclamationmark.triangle"
-            case .error: return "exclamationmark.circle"
-            case .success: return "checkmark.circle"
+            case .error: return "xmark.circle"
+            case .success: return "checkmark.seal"
             }
         }
 
-        var tint: Color {
+        var nsTint: NSColor {
             switch self {
-            case .information: return DesignColor.secondary
-            case .warning: return DesignColor.warning
-            case .error: return DesignColor.error
-            case .success: return DesignColor.success
+            case .information: return .secondaryLabelColor
+            case .warning: return .systemOrange
+            case .error: return .systemRed
+            case .success: return .systemGreen
             }
         }
+
+        var tint: Color { Color(nsColor: nsTint) }
 
         var accessibilityTitle: String {
             switch self {
@@ -36,19 +38,36 @@ struct InlineFeedback<Action: View>: View {
     let message: String
     let tone: Tone
     @ViewBuilder var action: Action
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: DesignRadius.standard, style: .continuous)
+        let foreground = DesignColor.tagForeground(tone.nsTint)
         HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.small) {
             Label {
-                Text(message).foregroundStyle(DesignColor.primary)
+                Text(message).foregroundStyle(foreground)
                     .accessibilityLabel("\(tone.accessibilityTitle): \(message)")
             } icon: {
-                Image(systemName: tone.symbol).foregroundStyle(tone.tint).accessibilityHidden(true)
+                Image(systemName: tone.symbol)
+                    .font(DesignType.secondary)
+                    .foregroundStyle(foreground)
+                    .accessibilityHidden(true)
             }
             .labelStyle(.titleAndIcon)
             .font(DesignType.secondary)
             .fixedSize(horizontal: false, vertical: true)
             action
+        }
+        .padding(.horizontal, DesignSpacing.medium)
+        .padding(.vertical, DesignSpacing.small)
+        .background(tone.tint.opacity(dark ? 0.16 : 0.10), in: shape)
+        .overlay {
+            if contrast == .increased {
+                shape.strokeBorder(tone.tint.opacity(0.9), lineWidth: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
     }
 }
@@ -56,6 +75,71 @@ struct InlineFeedback<Action: View>: View {
 extension InlineFeedback where Action == EmptyView {
     init(_ message: String, tone: Tone) {
         self.init(message: message, tone: tone) { EmptyView() }
+    }
+}
+
+/// Soft pastel tag: pale hue fill with darker blended text and icon in the same hue (status, kind, Off).
+/// Borderless at normal contrast; solid outline under Increase Contrast or subtle hairline on a selected row.
+/// On a selected list row pass its `ListRowForeground`, so the tag follows the selection colours.
+struct TintedChip: View {
+    let title: String
+    var symbol: String? = nil
+    var tint: NSColor = .secondaryLabelColor
+    var monospaced = false
+    var rowForeground = ListRowForeground.unselected
+    /// Lets a long title (a user's shortcut) truncate in the middle instead of overflowing a narrow column.
+    var truncates = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: DesignRadius.chip, style: .continuous)
+        let selected = rowForeground != .unselected
+        let hue = Color(nsColor: tint)
+        let foreground = selected ? rowForeground.primary : AnyShapeStyle(DesignColor.tagForeground(tint))
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(DesignType.caption.weight(.medium))
+                    .accessibilityHidden(true)
+            }
+            Text(title).lineLimit(1).truncationMode(.middle)
+        }
+        .font(monospaced ? DesignType.shortcutCompact.weight(.medium) : DesignType.caption.weight(.semibold))
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(selected ? AnyShapeStyle(.white.opacity(0.18)) : AnyShapeStyle(hue.opacity(dark ? 0.18 : 0.11)), in: shape)
+        .overlay {
+            // Increase Contrast: a solid outline, since the pale fill alone can vanish.
+            if contrast == .increased {
+                shape.strokeBorder(selected ? AnyShapeStyle(.white.opacity(0.8))
+                                            : AnyShapeStyle(hue.opacity(0.9)), lineWidth: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            } else if selected {
+                shape.strokeBorder(.white.opacity(0.25), lineWidth: 0.5)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .fixedSize(horizontal: !truncates, vertical: true)
+    }
+}
+
+/// Small all-caps group label with an optional count: "FOLDERS 4".
+struct GroupLabel: View {
+    let title: String
+    var count: Int? = nil
+
+    var body: some View {
+        HStack(spacing: DesignSpacing.extraSmall) {
+            Text(title.uppercased()).tracking(0.6)
+            if let count { Text("\(count)").monospacedDigit() }
+        }
+        .font(DesignType.groupLabel)
+        .foregroundStyle(DesignColor.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
