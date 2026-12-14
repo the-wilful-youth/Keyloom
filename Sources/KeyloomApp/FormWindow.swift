@@ -212,8 +212,16 @@ private struct DateFieldRow: View {
                                displayedComponents: isDate ? .date : .hourAndMinute)
                         .labelsHidden()
                     if !session.isRequired(field) {
-                        Button { session.set(field.name, .text("")) } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.borderless).help("Clear").accessibilityLabel("Clear \(label)")
+                        Button { session.set(field.name, .text("")) } label: {
+                            Image(systemName: "xmark.circle")
+                                .font(DesignType.body)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .symbolRenderingMode(.monochrome)
+                        .symbolVariant(.none)
+                        .help("Clear")
+                        .accessibilityLabel("Clear \(label)")
                     }
                 } else {
                     Button(isDate ? "Set Date" : "Set Time") { session.set(field.name, .text(formatter.string(from: Date()))) }
@@ -321,7 +329,16 @@ private struct FormPanelContent: View {
     ) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-                Label(title, systemImage: symbol).font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+                Label {
+                    Text(title).font(DesignType.sectionHeading)
+                } icon: {
+                    Image(systemName: symbol)
+                        .font(DesignType.icon)
+                        .foregroundStyle(.secondary)
+                }
+                .symbolRenderingMode(.monochrome)
+                .symbolVariant(.none)
+                .accessibilityAddTraits(.isHeader)
                 Text(detail).font(DesignType.body).foregroundStyle(DesignColor.secondary).fixedSize(horizontal: false, vertical: true)
                 content()
             }

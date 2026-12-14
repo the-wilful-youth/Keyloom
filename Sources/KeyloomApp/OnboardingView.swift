@@ -125,7 +125,11 @@ struct OnboardingView: View {
         Label {
             Text(text).fixedSize(horizontal: false, vertical: true)
         } icon: {
-            Image(systemName: symbol).foregroundStyle(DesignColor.secondary).frame(width: 24)
+            Image(systemName: symbol)
+                .font(DesignType.icon)
+                .foregroundStyle(DesignColor.secondary)
+                .frame(width: 22, height: 22)
+                .accessibilityHidden(true)
         }
     }
 

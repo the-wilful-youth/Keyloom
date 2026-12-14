@@ -21,6 +21,9 @@ struct SyncSettingsView: View {
             if sync.isEnabled, let s = sync.settings {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
+                    SettingsRow(title: "Status") {
+                        Self.statusChip(running: sync.isRunning, failed: sync.error != nil || s.lastError != nil, hasKey: sync.hasKey)
+                    }
                     SettingsRow(title: "Storage location", description: "A folder your Macs share. Only encrypted files are written there.") {
                         Button(s.folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.folder)]) }
                             .buttonStyle(.link)
@@ -30,7 +33,6 @@ struct SyncSettingsView: View {
                     SettingsRow(title: "This Mac") { Text(sync.deviceName).foregroundStyle(DesignColor.secondary) }
                     SettingsRow(title: "Last sync") {
                         HStack(spacing: DesignSpacing.small) {
-                            if sync.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Syncing") }
                             Text(s.lastSuccess.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Never")
                                 .foregroundStyle(DesignColor.secondary)
                             Button("Sync Now") { sync.requestSync() }.disabled(sync.isRunning)
@@ -39,7 +41,9 @@ struct SyncSettingsView: View {
                     if let e = s.lastError { InlineFeedback(e, tone: .warning) }
                     SettingsRow(title: "Conflicts", description: sync.conflicts.isEmpty ? nil : "Choose which version to keep.") {
                         HStack(spacing: DesignSpacing.small) {
-                            Text("\(sync.conflicts.count)").monospacedDigit().foregroundStyle(DesignColor.secondary)
+                            TintedChip(title: sync.conflicts.isEmpty ? "None" : "\(sync.conflicts.count)",
+                                       symbol: sync.conflicts.isEmpty ? "checkmark.circle" : "exclamationmark.triangle",
+                                       tint: sync.conflicts.isEmpty ? .systemGreen : .systemOrange)
                             if !sync.conflicts.isEmpty { Button("Resolve…") { sheet = .conflicts } }
                         }
                     }
@@ -49,7 +53,7 @@ struct SyncSettingsView: View {
                     ForEach(sync.peers, id: \.deviceID) { peer in
                         SettingsRow(title: peer.name,
                                     description: peer.lastSeen.map { "Last seen \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Not seen yet") {
-                            if peer.removed { Text("Removed").foregroundStyle(DesignColor.secondary) } else {
+                            if peer.removed { TintedChip(title: "Removed", symbol: "xmark.circle") } else {
                                 Button("Remove…", role: .destructive) { deviceToRemove = peer }.buttonStyle(.borderless)
                                     .accessibilityLabel("Remove \(peer.name)…")
                                     .disabled(busy)
@@ -71,12 +75,15 @@ struct SyncSettingsView: View {
             } else {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
+                    SettingsRow(title: "Status") {
+                        TintedChip(title: "Off")
+                    }
                     Text("Keep your snippets in step across your Macs through a folder in iCloud Drive (your Apple ID), Google Drive or Dropbox. Keyloom never signs in: the drive's own app moves the files. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers.")
                     HStack {
                         Button("Set Up Sync…") { sheet = .setUp }.prominentButton()
                         Button("Join from Another Mac…") { sheet = .join }.buttonStyle(.bordered)
                     }
-                } header: { Text("Sync is off") }
+                } header: { Text("Status") }
             }
             Section {
                 Text("Snippets, folders and templates, and variables you mark Sync in Settings → Templates.")
@@ -115,6 +122,14 @@ struct SyncSettingsView: View {
         } message: {
             Text("Your snippets stay on this Mac. Keeping the key lets you turn sync back on without the recovery code.")
         }
+    }
+
+    /// Error first, then a missing key, then a running pass; otherwise connected.
+    static func statusChip(running: Bool, failed: Bool, hasKey: Bool) -> TintedChip {
+        if failed { return TintedChip(title: "Error", symbol: "exclamationmark.triangle", tint: .systemRed) }
+        if !hasKey { return TintedChip(title: "Key missing", symbol: "key", tint: .systemOrange) }
+        if running { return TintedChip(title: "Syncing", symbol: "arrow.triangle.2.circlepath", tint: .systemBlue) }
+        return TintedChip(title: "Connected", symbol: "checkmark.circle", tint: .systemGreen)
     }
 
     private func turnOff(forgetKey: Bool) {
@@ -235,7 +250,9 @@ private struct RecoveryCodeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            Label("Recovery Code", systemImage: "key").font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+            Label("Recovery Code", systemImage: "key")
+                .font(DesignType.sectionHeading)
+                .accessibilityAddTraits(.isHeader)
             HStack(spacing: DesignSpacing.small) {
                 Text(RecoveryCodeDisplay.text(code, revealed: revealed))
                     .font(.title3.monospaced())

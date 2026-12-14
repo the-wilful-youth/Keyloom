@@ -51,9 +51,9 @@ struct PermissionsPanel: View {
         let waiting = state == .notAllowed && (inFlight.contains(kind) || pending.contains(kind))
         return HStack(alignment: .center, spacing: DesignSpacing.medium) {
             Image(systemName: kind.symbol)
-                .font(.system(size: 20))
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
+                .font(DesignType.icon)
+                .foregroundStyle(DesignColor.secondary)
+                .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title).font(.headline)
@@ -71,7 +71,7 @@ struct PermissionsPanel: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: DesignSpacing.extraSmall) {
-                PermissionStatus(state: state, waiting: waiting)
+                PermissionStatus(state: state, waiting: waiting, style: .chip)
                     .help(state == .allowedNotActive
                           ? "Keyloom restarts its agent to use this permission. If this doesn't change, click Check Again."
                           : "")
@@ -153,8 +153,8 @@ private struct AgentDragSource: View {
                 Text("Drag KeyloomAgent into the list, then switch it on.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(6)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .padding(DesignSpacing.small)
+        .containerSurface(DesignColor.inset)
         // An AppKit drag of a file-URL reference, so the drop names the installed agent. SwiftUI's .onDrag (with
         // NSItemProvider(contentsOf:) and, still, with NSItemProvider(object: NSURL)) copied the bundle into
         // ~/Library/Caches/com.apple.SwiftUI.Drag-*: a second, registered KeyloomAgent that System Settings listed as a
