@@ -65,17 +65,25 @@ public enum TestIsolation {
             return .failure(Refusal("the test-isolation marker is unreadable or empty"))
         }
         guard path.hasPrefix("/") else { return .failure(Refusal("the test database path isn't absolute: \(path)")) }
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        let support = supportDirectory(home: home).standardizedFileURL.path
-        guard !url.path.hasPrefix(support + "/") else {
+        let requested = URL(fileURLWithPath: path).standardizedFileURL
+        let parentURL = requested.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let url = parentURL.appendingPathComponent(requested.lastPathComponent, isDirectory: false)
+        let support = supportDirectory(home: home).resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        let parent = parentURL.path.lowercased()
+        guard resolved != support, !resolved.hasPrefix(support + "/"), parent != support,
+              !parent.hasPrefix(support + "/") else {
             return .failure(Refusal("the test database must not live in the real data folder: \(url.path)"))
         }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-            return .failure(Refusal("the test database doesn't exist: \(url.path)"))
+        var file = stat()
+        guard lstat(url.path, &file) == 0, (file.st_mode & S_IFMT) == S_IFREG else {
+            return .failure(Refusal("the test database must be an existing regular file: \(url.path)"))
+        }
+        guard file.st_nlink == 1 else {
+            return .failure(Refusal("the test database must be a separate copy, not a hard link: \(url.path)"))
         }
         if let env = environment["KEYLOOM_DB"], !env.isEmpty,
-           URL(fileURLWithPath: env).standardizedFileURL.path != url.path {
+           URL(fileURLWithPath: env).resolvingSymlinksInPath().standardizedFileURL.path != url.path {
             return .failure(Refusal("KEYLOOM_DB (\(env)) differs from the test database (\(url.path))"))
         }
         return .success(url)

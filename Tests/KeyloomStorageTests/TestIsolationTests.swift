@@ -26,7 +26,7 @@ import Testing
     }
     @Test func validMarkerSelectsTheTestDatabaseWithoutEnvironment() throws {
         let db = try testDB(); try mark(db.path + "\n")
-        #expect(resolve([:]) == .success(db.standardizedFileURL))
+        #expect(resolve([:]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
     }
     @Test func missingTestDatabaseRefuses() throws {
         try mark(home.appendingPathComponent("gone/keyloom.sqlite3").path)
@@ -39,12 +39,51 @@ import Testing
             guard case .failure = resolve([:]) else { Issue.record("must refuse \(text)"); continue }
         }
     }
+
+    @Test func productionDirectoryAliasesAreRefused() throws {
+        let files = FileManager.default
+        let support = TestIsolation.supportDirectory(home: home)
+        let database = support.appendingPathComponent("keyloom.sqlite3")
+        try Data().write(to: database)
+        let alias = home.appendingPathComponent("symlink-to-support")
+        try files.createSymbolicLink(at: alias, withDestinationURL: support)
+        for path in [alias.appendingPathComponent("keyloom.sqlite3").path,
+                     support.deletingLastPathComponent().appendingPathComponent("KEYLOOM/keyloom.sqlite3").path] {
+            try mark(path)
+            guard case .failure(let refusal) = resolve([:]) else { Issue.record("must refuse \(path)"); continue }
+            #expect(refusal.message.contains("real data folder"))
+        }
+    }
+
+    @Test func latchesCanonicalParentAndRefusesRetargetedAlias() throws {
+        let files = FileManager.default
+        let first = try testDB()
+        let otherFolder = home.appendingPathComponent("other")
+        try files.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+        try Data().write(to: otherFolder.appendingPathComponent(first.lastPathComponent))
+        let alias = home.appendingPathComponent("alias")
+        try files.createSymbolicLink(at: alias, withDestinationURL: first.deletingLastPathComponent())
+        try mark(alias.appendingPathComponent(first.lastPathComponent).path)
+        #expect(resolve([:]) == .success(first.resolvingSymlinksInPath().standardizedFileURL))
+        try files.removeItem(at: alias)
+        try files.createSymbolicLink(at: alias, withDestinationURL: otherFolder)
+        guard case .failure = resolve([:]) else { Issue.record("must refuse after retargeting the parent"); return }
+    }
+
+    @Test func hardLinkedDatabaseIsRefused() throws {
+        let db = try testDB()
+        let alias = home.appendingPathComponent("hardlink.sqlite3")
+        try FileManager.default.linkItem(at: db, to: alias)
+        try mark(alias.path)
+        guard case .failure(let refusal) = resolve([:]) else { Issue.record("must refuse a hard link"); return }
+        #expect(refusal.message.contains("separate copy"))
+    }
     @Test func conflictingEnvironmentRefusesMatchingIsAccepted() throws {
         let db = try testDB(); try mark(db.path)
         guard case .failure = resolve(["KEYLOOM_DB": "/tmp/other.sqlite3"]) else {
             Issue.record("must refuse a differing KEYLOOM_DB"); return
         }
-        #expect(resolve(["KEYLOOM_DB": db.path]) == .success(db.standardizedFileURL))
+        #expect(resolve(["KEYLOOM_DB": db.path]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
     }
 
     // Latch: a process bound to a test database never switches (beta.3 teardown removed the marker under a live process).
@@ -57,16 +96,16 @@ import Testing
     }
     @Test func latchRefusesWhenTheMarkerDisappears() throws {
         let db = try testDB(); try mark(db.path)
-        #expect(resolve([:]) == .success(db.standardizedFileURL))
+        #expect(resolve([:]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
         try FileManager.default.removeItem(at: TestIsolation.markerURL(home: home))
         guard case .failure = resolve([:]) else { Issue.record("must refuse, not fall back to the real database"); return }
         guard case .failure = resolve(["KEYLOOM_DB": "/tmp/other.sqlite3"]) else { Issue.record("KEYLOOM_DB must not unbind"); return }
         try mark(db.path) // the same marker again is accepted
-        #expect(resolve([:]) == .success(db.standardizedFileURL))
+        #expect(resolve([:]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
     }
     @Test func latchRefusesAnotherTestDatabase() throws {
         let db = try testDB(); try mark(db.path)
-        #expect(resolve([:]) == .success(db.standardizedFileURL))
+        #expect(resolve([:]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
         let other = home.appendingPathComponent("test/other.sqlite3")
         FileManager.default.createFile(atPath: other.path, contents: Data())
         try mark(other.path)

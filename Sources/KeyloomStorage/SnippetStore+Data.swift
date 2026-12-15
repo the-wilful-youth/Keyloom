@@ -152,12 +152,18 @@ extension SnippetStore {
     // MARK: backup and restore
 
     /// Consistent online copy (sqlite3_backup) to `url`, created owner-only (0600) and moved into place atomically.
-    /// Fails if `url` exists. Sensitive variables are removed from the copy (securely) unless
+    /// Fails if `url` exists unless replacement was confirmed. Sensitive variables are removed from the copy unless
     /// `includeSensitiveVariables` (security review S-18). Copies the file as it is on disk: a read-only store of an older
     /// schema produces a copy of that schema, and the source file is never written.
-    public func backup(to url: URL, includeSensitiveVariables: Bool = false) throws {
+    public func backup(to url: URL, includeSensitiveVariables: Bool = false, replacingExisting: Bool = false) throws {
         guard let target = Self.resolved(url) else { throw StoreError.invalid("cannot resolve \(url.deletingLastPathComponent().path)") }
-        if FileManager.default.fileExists(atPath: target.path) { throw StoreError.conflict("\(target.path) already exists") }
+        guard target != self.url else { throw StoreError.invalid("a backup cannot replace its source database") }
+        if let sourceStamp = Self.fileStamp(self.url), Self.fileStamp(target)?.isSameFile(as: sourceStamp) == true {
+            throw StoreError.invalid("a backup cannot replace its source database")
+        }
+        if !replacingExisting, FileManager.default.fileExists(atPath: target.path) {
+            throw StoreError.conflict("\(target.path) already exists")
+        }
         let temp = try OwnerOnlyFile.createTemp(near: target)
         do {
             var dest: OpaquePointer?
@@ -178,7 +184,8 @@ extension SnippetStore {
                     throw StoreError.sqlite(code: sqlite3_errcode(dest), message: String(cString: sqlite3_errmsg(dest)))
                 }
             }
-            guard link(temp.path, target.path) == 0 else { throw StoreError.conflict("cannot create \(target.path): errno \(errno)") }
+            let installed = replacingExisting ? rename(temp.path, target.path) : link(temp.path, target.path)
+            guard installed == 0 else { throw StoreError.conflict("cannot save \(target.path): errno \(errno)") }
             unlink(temp.path)
         } catch {
             unlink(temp.path)
