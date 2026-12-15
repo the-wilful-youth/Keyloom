@@ -50,7 +50,7 @@ All Git, security, privacy, signing and resource-efficiency rules in this file s
 
 ## Architecture budgets (non-negotiable)
 
-- **Agent:** idle CPU < 0.1 % with 0 idle wakeups, < 10 MiB footprint at 1,000 snippets, expansion p95 < 20 ms.
+- **Agent:** idle CPU < 0.1 % with 0 idle wakeups, < 10 MiB footprint at 1,000 snippets, expansion p95 < 20 ms (hard release ceiling; preferred target < 10 ms, see docs/development/benchmarks.md).
 - **No** polling, timers in the agent, network code in the agent, persisted keystrokes, third-party dependencies, or paid Apple services as requirements.
 - **Agent ↔ GUI separation:** the agent links neither AppKit, SwiftUI nor ServiceManagement. Business logic lives in Core/Storage/Templates, not in views.
 - **Templates:** no code evaluation, scripting runtimes, shell or filesystem access (docs/user-guide/templates.md).

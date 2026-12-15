@@ -19,6 +19,16 @@ import Testing
         #expect(!TerminalSafety.blocks("para\u{2029}graph", inApp: "com.apple.Terminal")) // not a Return
     }
 
+    /// Template output (clipboard, form values) can carry C0 controls that a shell runs as commands (⌃O accepts the
+    /// line in bash and zsh). Only CR/LF were refused before.
+    @Test func controlCharactersAreRefusedInTerminals() {
+        for c in ["\u{0F}", "\u{04}", "\u{03}", "\u{1B}[A", "\u{0B}", "\u{0C}", "\u{00}"] {
+            #expect(TerminalSafety.blocks("rm -rf build" + c, inApp: "com.apple.Terminal"))
+            #expect(!TerminalSafety.blocks("rm -rf build" + c, inApp: "com.apple.TextEdit"))
+        }
+        #expect(!TerminalSafety.blocks("a\tb\u{7F}\u{85}", inApp: "com.apple.Terminal")) // Tab, DEL, NEL: no command
+    }
+
     @Test func otherAppsAreUnaffected() {
         #expect(!TerminalSafety.blocks("line 1\nline 2", inApp: "com.apple.TextEdit"))
         #expect(!TerminalSafety.blocks("line 1\nline 2", inApp: "com.microsoft.VSCode")) // editor (its terminal: known limit)

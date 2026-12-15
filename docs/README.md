@@ -20,6 +20,7 @@
 | Document | Contents |
 |---|---|
 | [Architecture](development/architecture.md) | processes, modules, design decisions (ADRs), data flow, lifecycle |
+| [Design system](development/design-system.md) | beta.3 UI tokens, components, appearance and screen specifications |
 | [Building](development/building.md) | build commands, local signing, branches, CI, branch protection |
 | [Testing](development/testing.md) | test commands, CI, validation status, known defects |
 | [Compatibility harness](development/compat-harness.md) | automated multi-app compatibility runs |
@@ -40,6 +41,7 @@
 
 ## Releases
 
+- [1.0.0-beta.3](releases/1.0.0-beta.3.md) (draft, not released)
 - [1.0.0-beta.2](releases/1.0.0-beta.2.md)
 - [1.0.0-beta.1](releases/1.0.0-beta.1.md)
 - [Changelog](../CHANGELOG.md)

@@ -14,7 +14,7 @@ See [installation.md](installation.md): download, checksum, the one-time "Open A
 
 Opening Keyloom for the first time shows a short welcome guide (**Welcome to Keyloom**, **Background agent**, **Allow access**). The last step is **one permission screen** with two rows, **Input Monitoring** (recognise your shortcuts) and **Text Expansion** (insert your saved snippets). Click **Allow Access** in each row; Keyloom starts the background agent and, where macOS doesn't grant access right away, opens the right System Settings pane. Drag the **Keyloom Agent** tile into the list and switch it on. Keyloom notices the change by itself. **Get Started** appears once both are allowed; **Continue in Limited Mode** lets you finish later. Step by step, with the pane names for each macOS version: [permissions.md](permissions.md).
 
-Expansion is handled by **Keyloom Agent**, a separate lightweight process that keeps working when the Keyloom window or app is closed. Both permissions belong to it, not to Keyloom or Terminal. **Start expansion automatically at login** is your choice in Settings → Startup & Agent. The permission screen is also in **Settings → Permissions**. What Keyloom does with what it sees: [privacy.md](privacy.md).
+Expansion is handled by **Keyloom Agent**, a separate lightweight process that keeps working when the Keyloom window or app is closed. Both permissions belong to it, not to Keyloom or Terminal. **Start expansion automatically at login** is your choice in Settings → Background Agent. The permission screen is also in **Settings → Permissions**. What Keyloom does with what it sees: [privacy.md](privacy.md).
 
 ## Menu bar
 
@@ -117,18 +117,18 @@ Field kinds: text, multiline text, number, select, radio, checkbox, multi-select
 
 ## Pause and exclusions
 
-- **Pause expansion** (menu bar, Settings → Expansion or Settings → Privacy): Keyloom ignores typing completely. It stays paused across restarts until you resume.
+- **Pause expansion** (menu bar or Settings → Expansion): Keyloom ignores typing completely. It stays paused across restarts until you resume.
 - **Excluded apps** (Settings → Expansion → **Add App…**, or `keyloom exclude add BUNDLE_ID`): shortcuts never expand while one of these apps is in front.
 - Keyloom never expands in **password fields** (Secure Input), pauses while a **Japanese, Chinese, Korean or other input method** is selected, and forgets what you were typing when the Mac sleeps or the screen locks.
 
 ## Import, export and backup
 
-Settings → Import & Export, or the CLI.
+Settings → Data & Backups, or the CLI.
 
 - **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML or macOS text replacements (plist); **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Text Blaze isn't supported yet (its export format isn't documented). Details and limits: [migration.md](migration.md).
 - **Export Snippets…**: all, one folder or chosen snippets, as Keyloom JSON or CSV (snippets only); optionally named variables and counters. Exports are clear text, saved readable only by you. Don't open CSV files from untrusted sources in a spreadsheet (formula risk).
 - **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. **Restore from Backup…** checks the file, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). Pause expansion while restoring.
-- **Delete All Local Data…** (Settings → Privacy) removes every snippet, folder, variable, counter and kept restore backup after stopping the agent. You can **Export First…**. The second confirmation offers to **also remove the sync key** from this Mac's keychain and **also remove Keyloom's login items**.
+- **Delete All Local Data…** (Settings → Data & Backups) removes every snippet, folder, variable, counter and kept restore backup after stopping the agent. You can **Export First…**. The second confirmation offers to **also remove the sync key** from this Mac's keychain and **also remove Keyloom's login items**.
 
 ## Sync
 
@@ -148,7 +148,7 @@ CLI: `keyloom sync join FOLDER --recovery-code -` (reads the code from standard 
 
 ### Day to day
 
-The Sync tab shows the folder, **This Mac**, **Last sync**, **Conflicts** and **Other Macs** (with last seen). **Sync Now** runs immediately. CLI: `keyloom sync status`, `keyloom sync now`, `keyloom sync devices`.
+Settings → Sync shows the folder, **This Mac**, **Last sync**, **Conflicts** and **Other Macs** (with last seen). **Sync Now** runs immediately. CLI: `keyloom sync status`, `keyloom sync now`, `keyloom sync devices`.
 
 **What syncs:** snippets, folders and templates, and variables you mark **Sync** in Settings → Templates. **Never:** typed text, the clipboard, counters, sensitive variables, permissions or logs. Encryption protects the sync folder; the database on each Mac is protected by your macOS account and FileVault, as before.
 
@@ -166,7 +166,7 @@ CLI: `keyloom sync conflicts`, `keyloom sync resolve ID keep-local|keep-remote|k
 - **Remove…** next to a Mac (**Remove and Replace Key**): its changes are ignored from now on and a new recovery code is created. Enter it on every Mac you keep. The removed Mac can't read anything new, but keeps what it already had. CLI: `keyloom sync remove-device ID --show-recovery-code`.
 - **Replace Sync Key…** creates a new code without removing a Mac. CLI: `keyloom sync rotate-key --show-recovery-code`.
 - **Turn Off Sync…**: **Turn Off, Keep Key** (turn it back on later without the code) or **Turn Off and Forget Key**. Your snippets stay on this Mac. CLI: `keyloom sync disable [--forget-key]`.
-- If the Sync tab says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
+- If Settings → Sync says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
 
 Settings are stored next to the database as `sync.json` (owner-only), shared by the app and the CLI. Details: [sync.md](sync.md).
 

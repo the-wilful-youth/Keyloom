@@ -27,15 +27,17 @@ private final class FakeAgent: @unchecked Sendable {
     private(set) var notifications = 0
     let callDelay: TimeInterval
     let exitAfter: TimeInterval?
+    /// A temp stand-in for the agent's single-instance lock (never the real one).
+    let agentLockURL = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-agentlock-\(UUID().uuidString)/agent.lock")
 
     init(callDelay: TimeInterval = 0.15, exitAfter: TimeInterval? = 0.5) { self.callDelay = callDelay; self.exitAfter = exitAfter }
 
     var control: DataOperationControl {
         DataOperationControl(
-            isManaged: { true },
-            isRunning: { [self] in
-                Thread.sleep(forTimeInterval: callDelay) // a blocking launchctl call: must never run on the main thread
-                return lock.withLock { stoppedAt.map { at in exitAfter.map { Date().timeIntervalSince(at) < $0 } ?? true } ?? true }
+            holdAgentLock: { [self] in
+                Thread.sleep(forTimeInterval: callDelay) // a blocking call: must never run on the main thread
+                let exited = lock.withLock { stoppedAt.map { at in exitAfter.map { Date().timeIntervalSince(at) >= $0 } ?? false } ?? false }
+                return exited ? DatabaseMaintenanceLock.tryHoldAgentLock(at: agentLockURL) : nil
             },
             stop: { [self] in lock.withLock { stops += 1; stoppedAt = stoppedAt ?? Date() } },
             canManageLoginItems: { false }, uninstallLoginItems: {},
@@ -48,7 +50,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
     let defaults = try #require(UserDefaults(suiteName: "keyloom-test-\(UUID().uuidString)"))
     return AppModel(settings: AppSettings(defaults: defaults), agent: AgentMonitor(observe: false), observeForms: false,
                     sync: SyncCoordinator(storeURL: storeURL, keys: InMemoryKeyStore(), makeWatcher: { _ in nil }, notifies: false),
-                    control: agent.control)
+                    control: agent.control, isTestIsolated: { false })
 }
 
 // MARK: K-07: the library reopens a replaced or deleted database
@@ -126,7 +128,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
     let app = try model(agent, storeURL: db)
     app.agentStopTimeout = .milliseconds(300)
     let problems = await app.deleteAllLocalData(removeSyncKey: true, removeLoginItems: false, directory: dir)
-    #expect(problems.count == 1 && problems[0].contains("no data was deleted"))
+    #expect(problems == [AppModel.agentNotStoppedMessage])
     #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"])
     #expect(agent.notifications == 0 && app.dataOperation == nil)
     // Consistent afterwards: a retry once the agent can stop succeeds.
@@ -167,10 +169,78 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
     let kept = try await app.restoreBackup(from: backup, storeURL: db)
     #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"])
     #expect(try SnippetStore(url: kept).all().map(\.shortcut) == [";a", ";b"])
-    #expect(agent.notifications == 1 && agent.stops == 0 && app.dataOperation == nil)
+    #expect(agent.notifications == 1 && agent.stops == 1 && app.dataOperation == nil)
     // A rejected backup changes nothing and leaves the model idle.
     let junk = dir.appendingPathComponent("junk.sqlite3")
     try Data("junk".utf8).write(to: junk)
     await #expect(throws: StoreError.self) { try await app.restoreBackup(from: junk, storeURL: db) }
     #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";a"] && app.dataOperation == nil && agent.notifications == 1)
+}
+
+@MainActor @Test func restoreAbortsWhenAgentShutdownCannotBeConfirmed() async throws {
+    let (dir, db) = try supportFolder([Snippet(name: "Before", shortcut: ";before", content: "backup")])
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let backup = dir.appendingPathComponent("backup.sqlite3")
+    try SnippetStore(url: db, mode: .readOnly).backup(to: backup)
+    try SnippetStore(url: db).insert(Snippet(name: "After", shortcut: ";after", content: "live"))
+    let agent = FakeAgent(callDelay: 0.01, exitAfter: nil)
+    let app = try model(agent, storeURL: db)
+    app.agentStopTimeout = .milliseconds(100)
+    await #expect(throws: ValidationError.self) { try await app.restoreBackup(from: backup, storeURL: db) }
+    #expect(try SnippetStore(url: db).all().map(\.shortcut) == [";after", ";before"])
+    #expect(agent.stops == 1 && agent.notifications == 0 && app.dataOperation == nil)
+}
+
+@MainActor @Test func archiveWorkRunsOffMainAndClearsTheProgressState() async throws {
+    let (dir, db) = try supportFolder()
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let app = try model(FakeAgent(), storeURL: db)
+    #expect(try await app.performArchiveOperation { !Thread.isMainThread })
+    await #expect(throws: ValidationError.self) {
+        try await app.performArchiveOperation { () throws -> Int in throw ValidationError("test failure") }
+    }
+    #expect(app.dataOperation == nil)
+}
+
+@MainActor @Test func databaseMaintenanceRefusesAgentLifecycleAndSettingsWrites() async throws {
+    let (dir, db) = try supportFolder()
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let monitor = AgentMonitor(observe: false, isTestIsolated: { false })
+    monitor.isDatabaseMaintenanceInProgress = { true }
+    let actions: [(AgentMonitor) -> Void] = [{ $0.start() }, { $0.restart() }, { $0.setStartAtLogin(true) }]
+    for action in actions {
+        monitor.lastError = nil
+        action(monitor)
+        #expect(monitor.lastError == AgentMonitor.databaseMaintenanceMessage)
+    }
+    let blockedStart = await monitor.startAndWait()
+    #expect(blockedStart == .couldNotStart(AgentMonitor.databaseMaintenanceMessage))
+
+    let variables = TemplateData(storeURL: db, notifies: false)
+    let exclusions = ExclusionsModel(storeURL: db, notifies: false)
+    try #require(DataOperationLock.acquire(db))
+    defer { DataOperationLock.release(db) }
+    variables.setVariable("blocked", "value")
+    exclusions.add(.init(bundleID: "example.blocked", name: "Blocked"))
+    #expect(variables.error == AppModel.busyMessage)
+    #expect(exclusions.error == AppModel.busyMessage)
+}
+
+@Test func confirmedBackupReplacementKeepsOriginalUntilNewCopyExists() throws {
+    let (dir, db) = try supportFolder([Snippet(name: "First", shortcut: ";first", content: "original")])
+    defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+    let backup = dir.appendingPathComponent("backup.sqlite3")
+    try ArchiveService.backup(to: backup, storeURL: db)
+    let original = try Data(contentsOf: backup)
+    try SnippetStore(url: db).insert(Snippet(name: "Second", shortcut: ";second", content: "new"))
+    #expect(throws: StoreError.self) { try ArchiveService.backup(to: backup, storeURL: db) }
+    #expect(try Data(contentsOf: backup) == original)
+    let missingSource = dir.appendingPathComponent("missing.sqlite3")
+    #expect(throws: StoreError.self) {
+        try ArchiveService.backup(to: backup, storeURL: missingSource, replacingExisting: true)
+    }
+    #expect(try Data(contentsOf: backup) == original)
+    #expect(throws: StoreError.self) { try ArchiveService.backup(to: db, storeURL: db, replacingExisting: true) }
+    try ArchiveService.backup(to: backup, storeURL: db, replacingExisting: true)
+    #expect(try ArchiveService.inspectBackup(at: backup).snippets == 2)
 }

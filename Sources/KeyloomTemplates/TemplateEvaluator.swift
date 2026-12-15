@@ -379,19 +379,57 @@ struct Evaluator {
             date = moved
         }
         if args.format == "iso" {
-            let f = ISO8601DateFormatter()
-            f.timeZone = zone
-            f.formatOptions = time ? [.withInternetDateTime] : [.withFullDate]
+            let f = DateFormatterCache.shared.formatter("iso|\(time)|\(zone.identifier)") { () -> ISO8601DateFormatter in
+                let f = ISO8601DateFormatter()
+                f.timeZone = zone
+                f.formatOptions = time ? [.withInternetDateTime] : [.withFullDate]
+                return f
+            }
             return f.string(from: date)
         }
-        let f = DateFormatter()
-        f.locale = context.locale
-        f.timeZone = zone
-        if args.format.isEmpty {
-            if time { f.dateStyle = .none; f.timeStyle = .short } else { f.dateStyle = .medium; f.timeStyle = .none }
-        } else {
-            f.dateFormat = args.format
+        let locale = context.locale
+        let key = "df|\(time)|\(locale.identifier)|\(zone.identifier)|\(args.format)"
+        let f = DateFormatterCache.shared.formatter(key) { () -> DateFormatter in
+            let f = DateFormatter()
+            f.locale = locale
+            f.timeZone = zone
+            if args.format.isEmpty {
+                if time { f.dateStyle = .none; f.timeStyle = .short } else { f.dateStyle = .medium; f.timeStyle = .none }
+            } else {
+                f.dateFormat = args.format
+            }
+            return f
         }
         return f.string(from: date)
     }
+}
+
+/// Configured date formatters, reused (PERF-9): creating one costs far more than formatting with it, and a configured
+/// formatter is safe to use from several threads. Bounded; emptied when the user's locale, its preferences (such as
+/// 24-hour time) or the system time zone change, so output never goes stale.
+final class DateFormatterCache: @unchecked Sendable {
+    static let shared = DateFormatterCache()
+    static let limit = 32
+
+    private let lock = NSLock()
+    private var formatters: [String: Formatter] = [:]
+
+    private init() {
+        for name in [NSLocale.currentLocaleDidChangeNotification, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.removeAll() }
+        }
+    }
+
+    func formatter<F: Formatter>(_ key: String, make: () -> F) -> F {
+        lock.withLock {
+            if let cached = formatters[key] as? F { return cached }
+            if formatters.count >= Self.limit { formatters.removeAll() }
+            let made = make()
+            formatters[key] = made
+            return made
+        }
+    }
+
+    var count: Int { lock.withLock { formatters.count } }
+    func removeAll() { lock.withLock { formatters.removeAll() } }
 }

@@ -40,6 +40,7 @@ public final class TemplateData {
     public static func isValidName(_ name: String) -> Bool { TemplateNames.isValid(name) }
 
     private func perform(notify: Bool = true, _ body: (SnippetStore) throws -> Void) {
+        guard !DataOperationLock.isBusy(storeURL) else { error = AppModel.busyMessage; return }
         do {
             let store = try SnippetStore(url: storeURL)
             defer { store.close() }

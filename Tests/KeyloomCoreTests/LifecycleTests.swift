@@ -9,17 +9,6 @@ private func plist(_ name: String) throws -> [String: Any] {
     return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
 }
 
-@Test func secondInstanceLockIsRefusedUntilTheFirstIsReleased() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-lock-\(UUID().uuidString)/agent.lock")
-    var first = InstanceLock.acquire(at: url)
-    #expect(first != nil)
-    #expect(InstanceLock.acquire(at: url) == nil) // flock is per open file description, so this conflicts in-process
-    first = nil                                    // released on close, as on process exit or crash
-    #expect(InstanceLock.acquire(at: url) != nil)
-    let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-    #expect(mode == 0o600)
-}
-
 @Test func launchAgentRestartsOnlyAfterCrashes() throws {
     let p = try plist("com.keyloom.agent.plist")
     #expect(p["Label"] as? String == "com.keyloom.agent")

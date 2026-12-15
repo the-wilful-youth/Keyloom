@@ -36,16 +36,22 @@ public struct ShortcutIndex: Sendable {
 
     private let immediate: [String: Body]
     private let delimited: [String: Body]
-    private let immediateLengths: [Int]
-    private let delimitedLengths: [Int]
+    /// Distinct shortcut lengths, longest first, grouped by the shortcut's last character: a keystroke probes only the
+    /// lengths of shortcuts that can end in the character just typed, so it builds no strings for the rest (PERF-4).
+    private let immediateLengths: [Character: [Int]]
+    private let delimitedLengths: [Character: [Int]]
     public let longestShortcut: Int
     /// Entries dropped because they are invalid or duplicate a previous entry. Storage validates on write, so normally empty.
+    /// Bodies are re-checked too: a row that bypassed write validation (edited or foreign database) must not be typed
+    /// unbounded (S-02) or erase the shortcut for nothing.
     public let rejected: [String]
 
     public init(_ entries: [Entry]) {
         var imm: [String: Body] = [:], del: [String: Body] = [:], rejected: [String] = []
         for e in entries {
-            if SnippetRules.shortcutProblem(e.shortcut) != nil || imm[e.shortcut] != nil || del[e.shortcut] != nil {
+            if SnippetRules.shortcutProblem(e.shortcut) != nil || imm[e.shortcut] != nil || del[e.shortcut] != nil
+                || e.expansion.isEmpty || SnippetRules.lengthProblem("content", e.expansion, characters: SnippetRules.maxContentLength,
+                                                                   utf16: SnippetRules.maxContentUTF16) != nil {
                 rejected.append(e.shortcut)
             } else if e.trigger == .immediate {
                 imm[e.shortcut] = Body(text: e.expansion, isTemplate: e.isTemplate)
@@ -54,9 +60,12 @@ public struct ShortcutIndex: Sendable {
             }
         }
         immediate = imm; delimited = del; self.rejected = rejected
-        immediateLengths = Set(imm.keys.map(\.count)).sorted(by: >)
-        delimitedLengths = Set(del.keys.map(\.count)).sorted(by: >)
-        longestShortcut = max(immediateLengths.first ?? 0, delimitedLengths.first ?? 0)
+        func lengthsByLast(_ keys: Dictionary<String, Body>.Keys) -> [Character: [Int]] {
+            Dictionary(grouping: keys.filter { !$0.isEmpty }, by: { $0.last! }).mapValues { Set($0.map(\.count)).sorted(by: >) }
+        }
+        immediateLengths = lengthsByLast(imm.keys)
+        delimitedLengths = lengthsByLast(del.keys)
+        longestShortcut = max(imm.keys.map(\.count).max() ?? 0, del.keys.map(\.count).max() ?? 0)
     }
 
     /// Convenience for immediate-only snippets.
@@ -76,14 +85,15 @@ public struct ShortcutIndex: Sendable {
     /// Immediate snippets win over delimiter snippets on the same keystroke; within a kind, the longest shortcut wins.
     public func match(_ buffer: TypingBuffer) -> Match? {
         let n = buffer.count
-        for length in immediateLengths where length <= n {
+        guard let last = buffer.last else { return nil }
+        for length in immediateLengths[last] ?? [] where length <= n {
             let key = buffer.string(from: n - length, to: n)
             if let body = immediate[key] {
                 return Match(shortcut: key, expansion: body.text, deleteCount: length, trailing: "", isTemplate: body.isTemplate)
             }
         }
-        guard !delimitedLengths.isEmpty, n >= 2, let last = buffer.last, SnippetRules.isDelimiter(last) else { return nil }
-        for length in delimitedLengths where length + 1 <= n {
+        guard !delimitedLengths.isEmpty, n >= 2, SnippetRules.isDelimiter(last), let end = buffer.character(at: n - 2) else { return nil }
+        for length in delimitedLengths[end] ?? [] where length + 1 <= n {
             let start = n - 1 - length
             if start > 0, let before = buffer.character(at: start - 1), before.isLetter || before.isNumber { continue }
             let key = buffer.string(from: start, to: n - 1)

@@ -3,77 +3,136 @@ import KeyloomAppModel
 import KeyloomTemplates
 import SwiftUI
 
-/// The interactive form, used for agent requests (in FormPanel) and for the editor's "Try form" (trial session).
+/// The agent's form panel: its own grouped Form around `FormSections`, with Cancel/Insert in an action bar.
 /// All state and rules live in FormSession; this view only binds to it.
 struct FormView: View {
     @Bindable var session: FormSession
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
 
+    /// The snippet's title, or its shortcut when it has none.
+    static func headerTitle(title: String, shortcut: String) -> String { title.isEmpty ? shortcut : title }
+
     var body: some View {
-        Form {
-            Section {
-                ForEach(session.visibleFields, id: \.name) { field in
-                    FieldRow(session: session, field: field)
-                }
-            } header: {
-                if !session.isTrial { Text(session.title.isEmpty ? session.shortcut : session.title) }
-            } footer: {
-                if let message = session.message {
-                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+        Form { FormSections(session: session, autofocus: !session.isTrial) }
+            .formStyle(.grouped)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !session.isTrial, session.phase == .editing || session.phase == .submitting {
+                    VStack(spacing: 0) {
+                        if let message = session.message {
+                            ScrollView {
+                                InlineFeedback(message, tone: .warning)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 64)
+                            .padding(.horizontal, DesignSpacing.large)
+                            .padding(.vertical, DesignSpacing.small)
+                            .background(DesignColor.window)
+                        }
+                        ActionBar {
+                            if session.phase == .submitting { ProgressView().controlSize(.small).accessibilityLabel("Inserting") }
+                        } trailing: {
+                            Button("Cancel", role: .cancel, action: onCancel).buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                            Button("Insert", action: onSubmit)
+                                .prominentButton(enabled: session.phase != .submitting)
+                                .keyboardShortcut(.defaultAction)
+                        }
+                    }
                 }
             }
-            Section {
+    }
+}
+
+/// The form's fields and preview as bare `Section`s, so they compose into any parent `Form`: the panel's own
+/// (FormView) or the editor inspector's (Try form, a trial session) without nesting a Form and its scroll view.
+struct FormSections: View {
+    @Bindable var session: FormSession
+    /// Panel only: the editor's trial form must not take focus from the editor.
+    var autofocus: Bool
+    @FocusState private var focusedField: String?
+    @State private var previewExpanded = true
+    @State private var didAutofocus = false
+
+    static let trialFooter = "Sample input. Nothing is typed; counters and variables stay unchanged."
+
+    static func initialTextField(in visibleFields: [TemplateField]) -> String? {
+        visibleFields.first { $0.kind == .text || $0.kind == .number || $0.kind == .multiline }?.name
+    }
+
+    var body: some View {
+        Section {
+            ForEach(session.visibleFields, id: \.name) { field in
+                FieldRow(session: session, field: field, focus: $focusedField)
+            }
+        } header: {
+            if session.isTrial {
+                Text("Try form")
+            } else {
+                SectionHeading(title: FormView.headerTitle(title: session.title, shortcut: session.shortcut)) {
+                    if !session.title.isEmpty { ShortcutLabel(shortcut: session.shortcut) }
+                }
+            }
+        }
+        // Deferred one turn: onAppear runs before the panel is key. Focus the first visible text-entry control.
+        // Guarded, so rows reappearing (scrolling, conditional fields) never move focus again.
+        .onAppear {
+            guard autofocus, !didAutofocus else { return }
+            didAutofocus = true
+            let first = Self.initialTextField(in: session.visibleFields)
+            DispatchQueue.main.async { focusedField = first }
+        }
+        Section {
+            DisclosureGroup(isExpanded: $previewExpanded) {
                 switch session.preview(clipboard: currentClipboardText) {
                 case .success(let out):
                     Text(out.text).font(.body.monospaced()).textSelection(.enabled).lineLimit(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityLabel("Preview: \(out.text)")
                 case .failure(let error):
-                    Label(error.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    InlineFeedback(error.message, tone: .warning)
                 }
-            } header: {
+            } label: {
                 HStack {
-                    Text("Preview")
-                    Spacer()
-                    Toggle("Live clipboard", isOn: $session.liveValues).toggleStyle(.switch).controlSize(.mini)
-                        .help("Off: a sample clipboard is shown. On: reads your clipboard now. Counters are never changed by previews.")
+                    Text("Preview").font(DesignType.sectionHeading)
+                    Spacer(minLength: DesignSpacing.small)
+                    PreviewValuesPicker(live: $session.liveValues)
                 }
             }
-        }
-        .formStyle(.grouped)
-        .safeAreaInset(edge: .bottom) {
-            if !session.isTrial { buttons.padding([.horizontal, .bottom]) }
+        } footer: {
+            if session.isTrial { Text(Self.trialFooter).font(DesignType.secondary).foregroundStyle(.secondary) }
         }
     }
+}
 
-    @ViewBuilder private var buttons: some View {
-        HStack {
-            switch session.phase {
-            case .editing, .submitting:
-                if session.phase == .submitting { ProgressView().controlSize(.small).accessibilityLabel("Inserting") }
-                Spacer()
-                Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Insert", action: onSubmit).keyboardShortcut(.defaultAction).disabled(session.phase == .submitting)
-            default:
-                EmptyView()
-            }
+/// "Example values / Live values" for template previews (editor and form panel). Live is the only mode that reads
+/// the clipboard; counters are never changed by previews either way.
+struct PreviewValuesPicker: View {
+    @Binding var live: Bool
+
+    var body: some View {
+        Picker("Values", selection: $live) {
+            Text("Example values").tag(false)
+            Text("Live values").tag(true)
         }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .help("Example values: a sample clipboard and fixed choices. Live values: reads your clipboard now. Counters are never changed by previews.")
     }
 }
 
 private struct FieldRow: View {
     let session: FormSession
     let field: TemplateField
+    var focus: FocusState<String?>.Binding
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
             control
-                .accessibilityHint(session.isRequired(field) ? "Required" : "") // VoiceOver reads " *" as "star"
-            if let help = field.help { Text(help).font(.caption).foregroundStyle(.secondary) }
-            if let error = session.error(for: field.name) {
-                Label(error, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.red)
-            }
+                .accessibilityLabel(field.label ?? field.name) // the visible " *" would be read as "star"
+                .accessibilityHint(session.isRequired(field) ? "Required" : "")
+            if let help = field.help { Text(help).font(DesignType.secondary).foregroundStyle(DesignColor.secondary) }
+            if let error = session.error(for: field.name) { InlineFeedback(error, tone: .error) }
         }
     }
 
@@ -83,10 +142,12 @@ private struct FieldRow: View {
         switch field.kind {
         case .text, .number:
             TextField(label, text: text, prompt: field.placeholder.map { Text($0) })
+                .focused(focus, equals: field.name)
         case .multiline:
             LabeledContent(label) {
                 TextField(label, text: text, prompt: field.placeholder.map { Text($0) }, axis: .vertical)
                     .lineLimit(3...8).labelsHidden()
+                    .focused(focus, equals: field.name)
             }
         case .select:
             Picker(label, selection: text) {
@@ -173,7 +234,7 @@ final class FormPanelController: NSObject, NSWindowDelegate {
         let old = panel
         panel = nil
         old?.close() // windowWillClose ignores it: it is no longer `panel`
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 420),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
                             styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         panel.title = "Keyloom: \(session.shortcut)"
         panel.isReleasedWhenClosed = false
@@ -191,16 +252,18 @@ final class FormPanelController: NSObject, NSWindowDelegate {
 
     /// Hide first so macOS hands focus back to the original app (the agent verifies it before typing).
     private func submit() {
-        guard let session = forms.session else { return }
+        guard let session = forms.session, session.phase == .editing, let submittingPanel = panel,
+              submittingPanel.isVisible, shownID == session.id else { return }
         if session.hasErrors { Task { await forms.submit(id: session.id) }; return } // shows the inline errors, nothing is sent
-        panel?.orderOut(nil)
+        submittingPanel.orderOut(nil)
         NSApp.hide(nil)
         Task {
             await forms.submit(id: session.id) // a replaced (stale) id is never sent
+            guard panel === submittingPanel else { return }
 
             switch forms.session?.phase {
-            case .inserted?, .cancelled?, nil: panel?.close()
-            default: NSApp.activate(); panel?.makeKeyAndOrderFront(nil) // show the outcome
+            case .inserted?, .cancelled?, nil: submittingPanel.close()
+            default: NSApp.activate(); submittingPanel.makeKeyAndOrderFront(nil) // show the outcome
             }
         }
     }
@@ -228,38 +291,44 @@ private struct FormPanelContent: View {
                     symbol: "doc.on.clipboard") {
                 ScrollView { Text(text).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 180)
-                HStack {
-                    if copied { Label("Copied", systemImage: "checkmark").foregroundStyle(.secondary) }
-                    Spacer()
-                    Button("Close", action: cancel).keyboardShortcut(.cancelAction)
-                    Button("Copy to Clipboard") { copyConcealed(text); copied = true }.keyboardShortcut(.defaultAction)
-                }
+            } status: {
+                if copied { InlineFeedback("Copied", tone: .success) }
+            } buttons: {
+                Button("Close", action: cancel).buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                Button("Copy to Clipboard") { copyConcealed(text); copied = true }.prominentButton().keyboardShortcut(.defaultAction)
             }
         case .expired:
             outcome("This form has expired", detail: "Requests expire after two minutes, or when the expansion agent restarts. Type the shortcut again.",
-                    symbol: "clock.badge.exclamationmark") { closeButton }
+                    symbol: "clock.badge.exclamationmark") { EmptyView() } buttons: { closeButton }
         case .failed(let message):
-            outcome("Nothing was typed", detail: message, symbol: "exclamationmark.triangle") { closeButton }
+            outcome("Nothing was typed", detail: message, symbol: "exclamationmark.triangle") { EmptyView() } buttons: { closeButton }
         case .noReply: // no Copy: the agent may still type, and a copy could repeat a counter number
             outcome("No reply in time", detail: FormSession.noReplyMessage,
-                    symbol: "questionmark.circle") { closeButton }
+                    symbol: "questionmark.circle") { EmptyView() } buttons: { closeButton }
         case .inserted, .cancelled:
             Color.clear.frame(width: 1, height: 1)
         }
     }
 
     private var closeButton: some View {
-        HStack { Spacer(); Button("Close", action: cancel).keyboardShortcut(.defaultAction) }
+        Button("Close", action: cancel).prominentButton().keyboardShortcut(.defaultAction)
     }
 
-    private func outcome<Content: View>(_ title: String, detail: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: symbol).font(.headline)
-            Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            content()
+    private func outcome<Content: View, Status: View, Buttons: View>(
+        _ title: String, detail: String, symbol: String, @ViewBuilder content: () -> Content,
+        @ViewBuilder status: () -> Status = { EmptyView() }, @ViewBuilder buttons: () -> Buttons
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+                Label(title, systemImage: symbol).font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+                Text(detail).font(DesignType.body).foregroundStyle(DesignColor.secondary).fixedSize(horizontal: false, vertical: true)
+                content()
+            }
+            .padding(DesignSpacing.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(20)
-        .frame(width: 420)
+        .frame(minWidth: 420, minHeight: 320)
+        .safeAreaInset(edge: .bottom, spacing: 0) { ActionBar { status() } trailing: { buttons() } }
         .onExitCommand(perform: cancel) // Esc closes the outcome too
     }
 }

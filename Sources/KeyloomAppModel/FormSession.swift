@@ -208,8 +208,9 @@ public final class FormCoordinator {
     /// submit; that path checks again once the agent answers.
     public func checkPending(now: Date = Date(), afterStaleSubmit: Bool = false) async {
         let shown = session
-        guard shown?.phase != .submitting, let transport = transport(), let data = await transport.pendingForm(),
-              session === shown, shown?.phase != .submitting,
+        guard !DataOperationLock.isBusy(storeURL), shown?.phase != .submitting,
+              let transport = transport(), let data = await transport.pendingForm(),
+              !DataOperationLock.isBusy(storeURL), session === shown, shown?.phase != .submitting,
               let next = try? FormSession.decode(data, now: now, sources: PreviewSources.load(storeURL: storeURL)),
               next.id != shown?.id else { return }
         if let shown, shown.phase == .editing || afterStaleSubmit {
@@ -232,7 +233,9 @@ public final class FormCoordinator {
 
     /// The window closed: an open request is cancelled, and the session (with its values) is released.
     public func close() async {
-        if session?.phase.isOpen == true { await cancel() }
+        let closing = session
+        if let closing, closing.phase.isOpen { await closing.cancel(via: transport()) }
+        guard session === closing else { return } // a new request can appear while cancellation is in flight
         session = nil
         await checkPending() // a request that arrived while this one was being submitted
     }

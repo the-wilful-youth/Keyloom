@@ -65,6 +65,20 @@ As built (`Package.swift`). Zero third-party dependencies.
 
 The planned `KeyloomKeyboard`, `KeyloomExpansion` and `KeyloomSecurity` modules were never split out: the code lives in the agent and Core, and the sync crypto lives in `KeyloomSync`.
 
+### Beta.3 management UI foundation
+
+`KeyloomApp/DesignSystem` owns presentation tokens, adaptive surfaces and reusable SwiftUI views. `KeyloomAppModel.AppSettings` persists the System, Light or Dark choice in UserDefaults. The management app applies it through AppKit, including to the management-hosted form panel. Status views consume existing monitor state. The UI target owns these dependencies and the background agent retains its existing module graph. [Design system and migration plan](design-system.md)
+
+The workspace reserves room for the editor before sizing its navigation columns. Short or narrow windows can present the preview or inspector in native sheets backed by the same editor state. A single AppKit text view keeps the caret and undo history across layout and template-mode changes. List rows use semantic foregrounds for native active and inactive selection.
+
+Archive reads and writes run on a user-initiated worker separate from the agent-service queue. The app serializes archive actions with restore and Delete All, waits for local sync writes to finish before replacing or removing the database. A confirmed backup replacement is installed atomically after the new file is ready.
+
+**Database maintenance protocol.** Restore, Delete All, `keyloom restore` and `keyloom doctor --repair` take `data-maintenance.lock` in the data folder exclusively (`DatabaseMaintenanceLock`). Cooperating writers take it shared without waiting: library, template, exclusion and sync writes in the app, and every CLI write. A conflict refuses the operation; nothing blocks or polls. After `flock`, every acquisition compares `fstat(fd)` with `lstat(path)` (device, inode) and treats a mismatch as busy, so a lock on a file Delete All already renamed away is never trusted. The CLI releases its exclusive lock before posting the change notification.
+
+The agent's own read-write connections take the lock shared like any writer. A reload refused by it (or by `SQLITE_BUSY`) doesn't record the file stamp, so the next notification or `keyloom reload` re-reads the file. `KeyloomAgent --diagnose` takes no lock and opens the database read-only. For maintenance the app relies on stopping the agent: it asks launchd to stop the agent and then takes the agent's own single-instance lock (`agent.lock`). That lock is proof that no agent process is alive, whoever started it, independent of launchd's "not found" and of PID reuse. While maintenance holds it, any restarted agent exits at once (exit 0, which KeepAlive doesn't restart).
+
+Delete All changes login items, the sync key and the folder only after both locks are held, so no temporary registration change or rollback is needed. Sync records its configuration (`sync.json`, and a digest of the Keychain key taken after in-flight sync work drains) when maintenance begins. At the end it reloads from disk and resumes only if that configuration is unchanged. A restored database gets a new device ID by design. The agent's counter writes aren't coordinated by the lock; they are excluded by stopping the agent.
+
 ## 3. Architectural decision records
 
 **ADR-1: Separate agent process, user LaunchAgent via SMAppService.**
@@ -79,7 +93,7 @@ For each keystroke and each distinct length L (longest first), look up `suffix(L
 **ADR-4: SQLite through the system `libsqlite3`, with no third-party wrapper.**
 It keeps the project at zero third-party dependencies. `KeyloomStorage/SnippetStore.swift` is a small wrapper (cached prepared statements, `BEGIN IMMEDIATE` transactions, `user_version` migrations, `quick_check`, salvage). *As built in Phase 1:*
 - Rollback journal, not WAL. The only reader, the agent, reads for milliseconds at startup and on reload. The writer is the short-lived CLI.
-- The agent opens a connection per reload and closes it, so it holds no file descriptor while idle. It opens read-write so SQLite can roll back a hot journal left by a crashed writer, but the agent never writes.
+- The agent opens a connection per reload and closes it, so it holds no file descriptor while idle. It opens read-write so SQLite can roll back a hot journal left by a crashed writer. The agent writes only counter transactions (ADR-12), each on its own short-lived connection. Every read-write connection holds the shared maintenance lock for its lifetime (DatabaseMaintenanceLock), so a restore or repair elsewhere can't replace the file under it. `quick_check` runs on the first open only; later reloads skip it (PERF-5).
 - Snippet bodies are held in the in-memory index, so a match does no I/O. This is measured: 4.2 MB footprint at 1k snippets, 14 MB at 10k. Fetching the body by id when a match fires is the documented upgrade if large libraries exceed the budget.
 - Templates come later (parsed ASTs, bounded LRU).
 

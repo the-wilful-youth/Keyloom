@@ -210,3 +210,16 @@ private func compileError(_ source: String) -> String? {
     #expect(spans.contains(TemplateSyntax.Span(location: 2, length: 4, kind: .name)))
     #expect(spans.contains { $0.kind == .escape && $0.location == 11 })
 }
+
+// PERF-9: configured formatters are reused, keyed by everything that shapes the output, and dropped on locale changes.
+@Test func dateFormattersAreReusedWithoutChangingOutput() throws {
+    DateFormatterCache.shared.removeAll()
+    let first = try run("{date:yyyy-MM-dd} {date} {time} {date:iso}").text
+    let cached = DateFormatterCache.shared.count
+    #expect(try run("{date:yyyy-MM-dd} {date} {time} {date:iso}").text == first)
+    #expect(DateFormatterCache.shared.count == cached && cached > 0)
+    let paris = try run("{time}", context { $0.timeZone = TimeZone(identifier: "Europe/Paris")! }).text
+    #expect(paris != (try run("{time}").text)) // another zone is another formatter
+    NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+    #expect(DateFormatterCache.shared.count == 0)
+}

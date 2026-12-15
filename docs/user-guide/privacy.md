@@ -62,6 +62,6 @@ Snippets, folders and variables marked as synced, **never sensitive variables**.
 
 ## Exporting and deleting your data
 
-- **Export:** Settings → Import & Export, or `keyloom export FILE` (JSON or CSV, clear text, 0600). `keyloom backup FILE` copies the whole database.
-- **Delete everything on this Mac:** Settings → Privacy → **Delete All Local Data…** (stops the agent first; optional checkboxes also remove the sync key from the keychain and Keyloom's login items), or quit Keyloom, run `keyloom agent uninstall` and delete `~/Library/Application Support/Keyloom`. Also delete exports or backups you made, the `com.keyloom.sync` Keychain item, and the sync folder if you used one.
+- **Export:** Settings → Data & Backups, or `keyloom export FILE` (JSON or CSV, clear text, 0600). `keyloom backup FILE` copies the whole database.
+- **Delete everything on this Mac:** Settings → Data & Backups → **Delete All Local Data…** (stops the agent first; optional checkboxes also remove the sync key from the keychain and Keyloom's login items), or quit Keyloom, run `keyloom agent uninstall` and delete `~/Library/Application Support/Keyloom`. Also delete exports or backups you made, the `com.keyloom.sync` Keychain item, and the sync folder if you used one.
 - **Revoke permissions:** System Settings → Privacy & Security → Input Monitoring and the typing pane ([permissions.md](permissions.md)): turn Keyloom Agent off or remove it.

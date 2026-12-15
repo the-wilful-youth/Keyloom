@@ -1,42 +1,55 @@
 import AppKit
 import KeyloomAppModel
+import KeyloomStorage
 import UniformTypeIdentifiers
 
 /// Native panels and alerts around ArchiveService / LocalData / UpdateChecker (KeyloomAppModel), which hold the logic.
 @MainActor
 enum ArchiveTransfer {
+    static func progressTitle(_ operation: AppModel.DataOperation) -> String {
+        switch operation {
+        case .restoring: return "Restoring Backup…"
+        case .deletingAllData: return "Deleting Local Data…"
+        case .transferringArchive: return "Working with Archive…"
+        }
+    }
+
     static func runImport(format: ImportFormat?) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.message = "Choose a file to import: a Keyloom export, CSV/TSV, Espanso YAML or macOS text replacements"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await previewImport(from: url, format: format) }
+    }
+
+    private static func previewImport(from url: URL, format: ImportFormat?) async {
+        let model = AppModel.shared
         do {
-            let plan = try ArchiveService.prepareImport(from: url, format: format) // validates everything, writes nothing
+            let plan = try await model.performArchiveOperation {
+                try ArchiveService.prepareImport(from: url, format: format)
+            }
             let confirm = NSAlert()
-            confirm.messageText = "Import \(plan.snippets.count) snippet(s)?"
-            var lines = ["Format: \(plan.format.rawValue). They are added to your library, with their folders. Existing snippets are not changed."]
-            if plan.rejectedCount > 0 { lines.append("\(plan.rejectedCount) record(s) can't be imported and will be skipped.") }
-            if !plan.notes.isEmpty { lines.append("Check before importing:\n• " + plan.notes.joined(separator: "\n• ")) }
-            if !plan.warnings.isEmpty {
-                lines.append("Warnings:\n• " + plan.warnings.prefix(10).joined(separator: "\n• ")
-                             + (plan.warnings.count > 10 ? "\n(+\(plan.warnings.count - 10) more)" : ""))
-            }
+            confirm.messageText = "Import \(counted(plan.snippets.count, "snippet"))?"
+            var lines = ["Format: \(plan.format.rawValue). They are added to your library, with their folders. Existing snippets aren't changed."]
+            if plan.rejectedCount > 0 { lines.append("\(counted(plan.rejectedCount, "record")) can't be imported and will be skipped.") }
+            if !plan.notes.isEmpty { lines.append(bulleted("Check before importing:", plan.notes)) }
+            if !plan.warnings.isEmpty { lines.append(bulleted("Warnings:", plan.warnings, limit: 10)) }
             confirm.informativeText = lines.joined(separator: "\n\n")
-            let variables = NSButton(checkboxWithTitle: "Also import \(plan.variableCount) variable(s) (replaces same-named ones)", target: nil, action: nil)
-            let counters = NSButton(checkboxWithTitle: "Also import \(plan.counterCount) counter(s) (never moves one back)", target: nil, action: nil)
+            let variables = checkbox("Also import \(counted(plan.variableCount, "variable"))",
+                                     help: "Replaces variables with the same name.")
+            let counters = checkbox("Also import \(counted(plan.counterCount, "counter"))",
+                                    help: "A counter is never moved back to a lower number.")
             let extras = [plan.variableCount > 0 ? variables : nil, plan.counterCount > 0 ? counters : nil].compactMap { $0 }
-            if !extras.isEmpty {
-                let stack = NSStackView(views: extras)
-                stack.orientation = .vertical
-                stack.alignment = .leading
-                stack.frame = NSRect(x: 0, y: 0, width: 360, height: CGFloat(extras.count) * 22)
-                confirm.accessoryView = stack
-            }
+            if !extras.isEmpty { confirm.accessoryView = accessoryStack(extras) }
             confirm.addButton(withTitle: "Import")
             confirm.addButton(withTitle: "Cancel")
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
-            try ArchiveService.commitImport(plan, includeVariables: variables.state == .on, includeCounters: counters.state == .on)
-            inform("Imported \(plan.snippets.count) snippet(s).")
+            let includeVariables = variables.state == .on, includeCounters = counters.state == .on
+            try await model.performArchiveOperation {
+                try ArchiveService.commitImport(plan, includeVariables: includeVariables, includeCounters: includeCounters, notify: false)
+            }
+            ChangeNotification.post()
+            inform("Imported \(counted(plan.snippets.count, "snippet")).")
         } catch {
             inform("Nothing was imported.", detail: UserMessage.withDetails(error), style: .warning)
         }
@@ -48,12 +61,17 @@ enum ArchiveTransfer {
         panel.nameFieldStringValue = "Keyloom snippets.\(format.rawValue)"
         panel.message = "Exports are clear text. The file is readable only by you."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let n = try ArchiveService.export(to: url, scope: scope, format: format, variableNames: format == .csv ? [] : variables,
+        guard allowsArchiveDestination(url) else { return }
+        Task {
+            do {
+                let n = try await AppModel.shared.performArchiveOperation {
+                    try ArchiveService.export(to: url, scope: scope, format: format, variableNames: format == .csv ? [] : variables,
                                               includeCounters: format == .json && counters)
-            inform("Exported \(n) snippet(s).")
-        } catch {
-            inform("Export failed.", detail: UserMessage.withDetails(error), style: .warning)
+                }
+                inform("Exported \(counted(n, "snippet")).", detail: url.path)
+            } catch {
+                inform("Export failed.", detail: UserMessage.withDetails(error), style: .warning)
+            }
         }
     }
 
@@ -62,48 +80,62 @@ enum ArchiveTransfer {
         panel.nameFieldStringValue = "Keyloom backup \(Date().formatted(.iso8601.year().month().day())).sqlite3"
         panel.message = includeSensitive ? "The backup includes sensitive variables." : "Sensitive variables are left out of the backup."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard url.resolvingSymlinksInPath().deletingLastPathComponent().path != LocalData.supportDirectory.resolvingSymlinksInPath().path else {
-            inform("Choose another folder.", detail: "A backup can't be saved inside Keyloom's own data folder.", style: .warning)
-            return
+        guard allowsArchiveDestination(url) else { return }
+        Task {
+            do {
+                // The save panel confirms replacement. Keep the previous backup until the new file is complete.
+                try await AppModel.shared.performArchiveOperation {
+                    try ArchiveService.backup(to: url, includeSensitiveVariables: includeSensitive, replacingExisting: true)
+                }
+                inform("Backup saved.", detail: url.path)
+            } catch {
+                inform("Backup failed.", detail: UserMessage.withDetails(error), style: .warning)
+            }
         }
-        // NSSavePanel already confirmed replacing; the store refuses to overwrite, so remove the old file first.
-        try? FileManager.default.removeItem(at: url)
-        do {
-            try ArchiveService.backup(to: url, includeSensitiveVariables: includeSensitive)
-            inform("Backup saved.", detail: url.path)
-        } catch {
-            inform("Backup failed.", detail: UserMessage.withDetails(error), style: .warning)
+    }
+
+    private static func allowsArchiveDestination(_ url: URL) -> Bool {
+        let production = TestIsolation.supportDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
+        let databaseDirectory = SnippetStore.defaultURL().deletingLastPathComponent()
+        guard isInsideDataDirectory(url, directories: [production, LocalData.supportDirectory, databaseDirectory]) else { return true }
+        inform("Choose another folder.", detail: "Save exports and backups outside Keyloom's data folder.", style: .warning)
+        return false
+    }
+
+    nonisolated static func isInsideDataDirectory(_ url: URL, directories: [URL]) -> Bool {
+        let destination = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        let containingDirectory = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        return directories.contains { directory in
+            let path = directory.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+            return destination == path || destination.hasPrefix(path + "/")
+                || containingDirectory == path || containingDirectory.hasPrefix(path + "/")
         }
     }
 
     static func runRestore(model: AppModel) {
-        let agent = model.agent
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.message = "Choose a Keyloom backup"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await previewRestore(from: url, model: model) }
+    }
+
+    private static func previewRestore(from url: URL, model: AppModel) async {
         do {
-            let info = try ArchiveService.inspectBackup(at: url)
+            let info = try await model.performArchiveOperation { try ArchiveService.inspectBackup(at: url) }
             let confirm = NSAlert()
             confirm.messageText = "Replace your library with this backup?"
             confirm.informativeText = """
-                The backup holds \(info.snippets) snippet(s) in \(info.folders) folder(s). Everything in your current library is replaced; \
+                The backup holds \(counted(info.snippets, "snippet")) in \(counted(info.folders, "folder")). Everything in your current library is replaced; \
                 the current database is kept next to it (…before-restore-…) in case you need it back.
-                \(agent.isRunning && !agent.isPaused ? "\nTip: pause expansion first, then resume after restoring." : "")
+
+                Keyloom stops the expansion agent first if it is running. You can start it again after restoring.
                 """
             confirm.alertStyle = .warning
-            confirm.addButton(withTitle: "Restore")
-            confirm.addButton(withTitle: "Cancel")
+            addDestructiveConfirmation(to: confirm, title: "Restore")
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
-            // Validated restore off the main thread; refuses while another data operation runs.
-            Task { @MainActor in
-                do {
-                    let kept = try await model.restoreBackup(from: url)
-                    inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
-                } catch {
-                    inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
-                }
-            }
+            let kept = try await model.restoreBackup(from: url)
+            inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
         } catch {
             inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
         }
@@ -113,7 +145,12 @@ enum ArchiveTransfer {
     static func runDeleteAll(model: AppModel) {
         let first = NSAlert()
         first.messageText = "Delete all Keyloom data on this Mac?"
-        first.informativeText = "This removes every snippet, folder, variable, counter and the backups Keyloom kept when restoring, from \(LocalData.supportDirectory.path). It can't be undone. Export your snippets first if you might want them back."
+        first.informativeText = """
+            This removes every snippet, folder, variable and counter, and the backups Keyloom kept when restoring, from:
+            \(LocalData.supportDirectory.path)
+
+            It can't be undone. Export your snippets first if you might want them back.
+            """
         first.alertStyle = .critical
         first.addButton(withTitle: "Continue…")
         first.addButton(withTitle: "Cancel")
@@ -127,20 +164,14 @@ enum ArchiveTransfer {
         second.messageText = "Delete everything now?"
         second.informativeText = "The expansion agent is stopped first. Shortcuts stop working until you add snippets again."
         second.alertStyle = .critical
-        let key = NSButton(checkboxWithTitle: "Also remove the sync key from this Mac's keychain", target: nil, action: nil)
+        let key = checkbox("Also remove the sync key from this Mac's keychain",
+                           help: "Without it, this Mac can't read the sync folder again until you join with the recovery code.")
         key.state = .on
-        key.toolTip = "Without it, this Mac can't read the sync folder again until you join with the recovery code."
-        let login = NSButton(checkboxWithTitle: "Also remove Keyloom's login items (agent and app)", target: nil, action: nil)
+        let login = checkbox("Also remove Keyloom's login items (agent and app)",
+                             help: "Nothing of Keyloom starts at login any more. You can turn it back on in Settings.")
         login.state = .on
-        login.toolTip = "Nothing of Keyloom starts at login any more. You can turn it back on in Settings."
-        let stack = NSStackView(views: [key, login])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame = NSRect(x: 0, y: 0, width: 380, height: 46)
-        second.accessoryView = stack
-        second.addButton(withTitle: "Delete All Data")
-        second.addButton(withTitle: "Cancel")
-        second.buttons.first?.hasDestructiveAction = true
+        second.accessoryView = accessoryStack([key, login])
+        addDestructiveConfirmation(to: second, title: "Delete All Data")
         guard second.runModal() == .alertFirstButtonReturn else { return }
         let removeKey = key.state == .on, removeLogin = login.state == .on
         // Off the main thread: stops the agent (bounded) first and deletes nothing if it can't be confirmed stopped.
@@ -149,6 +180,45 @@ enum ArchiveTransfer {
             if problems.isEmpty { inform("All local data was deleted.") }
             else { inform("Some data couldn't be deleted.", detail: problems.joined(separator: "\n"), style: .warning) }
         }
+    }
+
+    private static func addDestructiveConfirmation(to alert: NSAlert, title: String) {
+        let action = alert.addButton(withTitle: title)
+        action.hasDestructiveAction = true
+        action.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+    }
+
+    /// "1 snippet", "3 snippets".
+    nonisolated static func counted(_ n: Int, _ singular: String, plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? singular : plural ?? singular + "s")"
+    }
+
+    /// A heading followed by one "• item" per line, capped at `limit` with a "(+N more)" line.
+    nonisolated static func bulleted(_ heading: String, _ items: [String], limit: Int = .max) -> String {
+        let shown = items.prefix(limit).map { "• \($0)" }
+        let more = items.count > limit ? ["(+\(items.count - limit) more)"] : []
+        return ([heading] + shown + more).joined(separator: "\n")
+    }
+
+    /// Checkbox for an alert's accessory view; the help text is both its tooltip and its VoiceOver help.
+    private static func checkbox(_ title: String, help: String) -> NSButton {
+        let box = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        box.toolTip = help
+        box.setAccessibilityHelp(help)
+        return box
+    }
+
+    /// Stacks accessory checkboxes vertically, sized to fit so long titles aren't clipped.
+    private static func accessoryStack(_ views: [NSView]) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.setAccessibilityLabel("Options")
+        let size = stack.fittingSize
+        stack.frame = NSRect(x: 0, y: 0, width: max(360, size.width), height: size.height)
+        return stack
     }
 
     static func inform(_ message: String, detail: String = "", style: NSAlert.Style = .informational) {
@@ -163,42 +233,53 @@ enum ArchiveTransfer {
 /// "Check for Updates…": alerts around UpdateChecker. Never installs; reveals the verified download.
 @MainActor
 enum UpdateFlow {
+    static func actionTitle(_ state: UpdateChecker.State) -> String {
+        switch state {
+        case .checking: return "Checking for Updates…"
+        case .downloading: return "Downloading Update…"
+        default: return "Check for Updates…"
+        }
+    }
+
     static func run(_ updates: UpdateChecker) async {
+        guard updates.state == .idle else { return }
         NSApp.activate()
         await updates.check()
         switch updates.state {
         case .unverifiable:
-            offerReleasesPage("Updates can't be verified in this build", detail: "This copy of Keyloom has no update signing key, so it won't download anything. You can check the releases page yourself.")
+            offerReleasesPage("Updates can't be verified in this build.", detail: "This copy of Keyloom has no update signing key, so it won't download anything. You can check the releases page yourself.")
         case .upToDate(let v):
-            ArchiveTransfer.inform("Keyloom \(v) is up to date.")
+            ArchiveTransfer.inform("Keyloom is up to date.", detail: "You have the latest version, \(v).")
         case .unsupported(let v, let min):
-            ArchiveTransfer.inform("Keyloom \(v) needs macOS \(min) or later.")
+            ArchiveTransfer.inform("This update needs a newer macOS.", detail: "Keyloom \(v) needs macOS \(min) or later.", style: .warning)
         case .available(let v, let notes):
             let alert = NSAlert()
-            alert.messageText = "Keyloom \(v) is available"
+            alert.messageText = "Keyloom \(v) is available."
             alert.informativeText = String(notes.prefix(2000))
+            alert.alertStyle = .informational
             alert.addButton(withTitle: "Download")
             alert.addButton(withTitle: "Later")
             guard alert.runModal() == .alertFirstButtonReturn else { updates.reset(); return }
             await updates.download()
             if case .downloaded(let file) = updates.state {
                 NSWorkspace.shared.activateFileViewerSelecting([file])
-                ArchiveTransfer.inform("Download verified", detail: "To update: quit Keyloom, move the current Keyloom.app to a backup folder, unzip the new one into its place and open it. macOS may ask you to allow the permissions again.")
+                ArchiveTransfer.inform("Download verified.", detail: "It's selected in Finder. To update: quit Keyloom, move the current Keyloom.app to a backup folder, unzip the new one into its place and open it. macOS may ask you to allow the permissions again.")
             } else if case .failed(let m) = updates.state {
-                ArchiveTransfer.inform("Update failed", detail: m, style: .warning)
+                ArchiveTransfer.inform("Couldn't download the update.", detail: m, style: .warning)
             }
         case .failed(let m):
-            offerReleasesPage("Couldn't check for updates", detail: m)
+            offerReleasesPage("Couldn't check for updates.", detail: m, style: .warning)
         default:
             break
         }
         updates.reset()
     }
 
-    private static func offerReleasesPage(_ title: String, detail: String) {
+    private static func offerReleasesPage(_ title: String, detail: String, style: NSAlert.Style = .informational) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
+        alert.alertStyle = style
         alert.addButton(withTitle: "Open Releases Page")
         alert.addButton(withTitle: "OK")
         if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(UpdateChecker.releasesPage) }

@@ -4,7 +4,7 @@ Source-level security findings and their current status. Assets, trust boundarie
 
 Scope and method: a source review of the whole tree (2026-12-05), a permission-free security pass with fuzzing (2026-12-06), a release-candidate re-check and a beta re-audit (2026-12-07). No external audit; no CVEs or advisories are cited. "Fixed" means fixed in code with unit tests; runtime confirmation is listed in [testing.md](../development/testing.md#validation-status).
 
-## Status summary (1.0.0-beta.1)
+## Status summary (1.0.0-beta.1; later changes are noted per finding, e.g. B5-1)
 
 - **No open P0–P2 (critical, high or medium) findings.**
 - Open: low/informational items listed under *Open and accepted* below.
@@ -49,7 +49,7 @@ Scope and method: a source review of the whole tree (2026-12-05), a permission-f
 | RC-S4 | P3 | `launchctl` calls had no timeout; output could race with its reader. | **Fixed:** 5 s timeout per call, output collected under a lock. |
 | RC-S5 | P3 | Update size caps were checked after buffering. | **Fixed:** streamed downloads with hard caps (manifest 1 MiB, signature 4 KiB, artifact stops past the signed size). |
 | RC-S6 | P3 | `.gitignore` didn't cover certificate and key files. | **Fixed.** |
-| B5-1 | P3 | Delete All Local Data could erase while the agent was still stopping. | **Mitigated:** the stop is now sent synchronously before erasing; waiting for the agent to exit isn't implemented (its SIGTERM handler writes no files). Not re-checked at runtime. |
+| B5-1 | P3 | Delete All Local Data could erase while the agent was still stopping. | **Fixed in code (beta.3):** Delete All and restore wait, bounded, until they can hold the agent's single-instance lock (proof that no agent process is alive) and refuse otherwise; covered by unit tests with a real child process (`MaintenanceCrossProcessTests`). Live launchd check pending (V-09). |
 | B5-2 | P3 | Reconcile and login-start verification ran outside the app's serial `launchctl` queue. | Open. |
 | B5-3 | P3 / info | Redirect targets of update downloads aren't re-checked against the GitHub host allowlist. Impact is limited: manifests are signature-checked and the artifact is hash-checked. | Accepted. |
 

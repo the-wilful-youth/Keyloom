@@ -21,6 +21,16 @@ public enum StoreError: Error, Equatable, CustomStringConvertible {
         case .sqlite(let c, let m): return "SQLite error \(c): \(m)"
         }
     }
+
+    /// Another process holds the maintenance lock, or SQLite is busy or locked: the same file can open fine moments
+    /// later, so a reader must not remember it as "already tried" (the agent's reload stamp).
+    public var isTransient: Bool {
+        switch self {
+        case .conflict(let m): return m == DatabaseMaintenanceLock.busyMessage
+        case .sqlite(let c, _): return c & 0xFF == SQLITE_BUSY || c & 0xFF == SQLITE_LOCKED
+        default: return false
+        }
+    }
 }
 
 /// One SQLite connection. Not thread-safe: use from one thread, open per task, close when done
@@ -64,8 +74,13 @@ public final class SnippetStore {
 
     /// Opens (creating if needed), checks integrity and migrates. `busyTimeoutMs` bounds waits for another writer
     /// (the agent uses a short one for counter reservations so an expansion never waits long).
+    /// The shared maintenance lock this read-write connection holds for its lifetime (DatabaseMaintenanceLock).
+    private var maintenanceAccess: DatabaseMaintenanceLock?
+
+    /// `coordinated` = false only for owners that revalidate an idle connection under their own per-access lock
+    /// (SnippetLibrary); every other read-write connection holds the shared maintenance lock until `close()`.
     public init(url: URL = SnippetStore.defaultURL(), mode: OpenMode = .readWrite, checkIntegrity: Bool = true,
-                busyTimeoutMs: Int = 5000) throws {
+                busyTimeoutMs: Int = 5000, coordinated: Bool = true) throws {
         self.mode = mode
         if mode != .readWrite {
             let real = Self.resolved(url)
@@ -82,6 +97,13 @@ public final class SnippetStore {
         try FileManager.default.createDirectory(at: requestedDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let url = Self.resolved(url) else { throw StoreError.sqlite(code: SQLITE_CANTOPEN, message: "cannot resolve \(requestedDir.path)") }
         self.url = url
+        if coordinated {
+            // Before the file is created or opened: a replacement in progress elsewhere refuses the connection.
+            guard let access = try DatabaseMaintenanceLock.tryAcquire(forDatabase: url, .shared) else {
+                throw StoreError.conflict(DatabaseMaintenanceLock.busyMessage)
+            }
+            maintenanceAccess = access
+        }
         do {
             // Owner-only from the first byte: private directory, file created 0600 without following symlinks.
             try OwnerOnlyFile.ensurePrivateDirectory(url.deletingLastPathComponent())
@@ -205,6 +227,7 @@ public final class SnippetStore {
         if let db, db != fileDB { sqlite3_close_v2(db) }
         if let fileDB { sqlite3_close_v2(fileDB) }
         db = nil; fileDB = nil
+        maintenanceAccess = nil // after the connection is closed
     }
 
     // MARK: schema

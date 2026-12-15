@@ -57,7 +57,7 @@ private func library(_ seed: [Snippet] = []) throws -> SnippetLibrary {
                            Snippet(name: "T", shortcut: "/t", content: "{date}", isTemplate: true)])
     let work = try lib.createFolder("Work")
     let empty = try lib.createFolder("Empty")
-    #expect(lib.folders.map(\.name) == ["Empty", "Work"] && lib.count(in: empty) == 0) // empty folders are listed
+    #expect(lib.folders.map(\.name) == ["Empty", "Work"] && lib.count(.folder(empty.id)) == 0) // empty folders are listed
     try lib.move([lib.snippet(lib.snippets.first { $0.shortcut == "/a" }?.id)!.id], to: work.id)
     lib.sidebar = .folder(work.id)
     #expect(lib.visible.map(\.shortcut) == ["/a"])
@@ -117,3 +117,47 @@ private func library(_ seed: [Snippet] = []) throws -> SnippetLibrary {
     #expect(AgentMonitor.summary(for: AgentStatus(inputMonitoringDenied: true)).contains("Input Monitoring"))
     #expect(AgentMonitor.summary(for: AgentStatus(crashLoop: true)).contains("crashes"))
 }
+
+/// Sidebar badges come from one pass per reload, not per render; every item, folders included, adds up.
+@Test func sidebarCountsCoverEveryItemInOnePass() {
+    let work = UUID()
+    let snippets = [
+        Snippet(name: "a", shortcut: ";a", content: "x"),
+        Snippet(name: "b", shortcut: ";b", content: "{date}", folderID: work, isTemplate: true),
+        Snippet(name: "c", shortcut: ";c", content: "y", folderID: work, enabled: false),
+    ]
+    let counts = SidebarItem.counts(snippets)
+    #expect(counts[.all] == 3 && counts[.enabled] == 2 && counts[.disabled] == 1)
+    #expect(counts[.templates] == 1 && counts[.unfiled] == 1 && counts[.folder(work)] == 2)
+    #expect(SidebarItem.counts([]) == [.all: 0])
+}
+
+@MainActor @Test func libraryCountsFollowWritesAndClose() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-counts-\(UUID().uuidString)/keyloom.sqlite3")
+    let lib = SnippetLibrary(storeURL: url, notifies: false)
+    lib.open()
+    #expect(lib.count(.all) == 0)
+    let folder = try lib.createFolder("Work")
+    _ = try lib.save(Snippet(name: "a", shortcut: ";a", content: "x", folderID: folder.id), isNew: true)
+    #expect(lib.count(.all) == 1 && lib.count(.folder(folder.id)) == 1 && lib.count(.unfiled) == 0)
+    try lib.move([lib.snippets[0].id], to: nil)
+    #expect(lib.count(.folder(folder.id)) == 0 && lib.count(.unfiled) == 1)
+    lib.close()
+    #expect(lib.count(.all) == 0)
+}
+
+/// The editor caches one compile per template text; every derived value must follow edits, not the cached text.
+@MainActor @Test func editorCompileCacheFollowsEdits() {
+    let editor = EditorModel.newSnippet(folderID: nil, trigger: .immediate)
+    editor.draft.isTemplate = true
+    editor.draft.content = "{field:name|label=Name}"
+    #expect(editor.templateError == nil && editor.fields.map(\.name) == ["name"])
+    editor.draft.content = "{field:name"                     // broken
+    #expect(editor.templateError != nil && editor.fields.isEmpty && editor.trialForm(in: SnippetLibrary(storeURL: URL(fileURLWithPath: "/dev/null/x"), notifies: false)) == nil)
+    editor.draft.content = "{number:qty|1} {snippet:;nope}"  // fixed again, with a missing reference
+    #expect(editor.templateError == nil && editor.fields.map(\.name) == ["qty"])
+    #expect(editor.missingReferences(among: []) == [";nope"])
+    editor.draft.isTemplate = false
+    #expect(editor.templateError == nil && editor.fields.isEmpty)
+}
+

@@ -39,6 +39,7 @@ let package = Package(
         .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
         // Application-compatibility harness: drives real apps against a running agent on an isolated test database (not shipped).
         .executableTarget(name: "KeyloomCompat", dependencies: ["KeyloomCore", "KeyloomStorage"], path: "Tools/KeyloomCompat"),
+        .testTarget(name: "KeyloomAppTests", dependencies: ["KeyloomApp", "KeyloomAppModel", "KeyloomCore", "KeyloomService"]),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
         .testTarget(name: "KeyloomTemplatesTests", dependencies: ["KeyloomTemplates", "KeyloomCore"]),
         .testTarget(name: "KeyloomAppModelTests", dependencies: ["KeyloomAppModel", "KeyloomCore", "KeyloomStorage", "KeyloomTemplates",

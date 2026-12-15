@@ -29,6 +29,7 @@ private final class FakeTransport: FormTransport {
     var reply: FormReply?
     var submitted: [(String, [String: TemplateFieldValue])] = []
     var cancelled: [String] = []
+    var onCancel: (() async -> Void)?
     func pendingForm() async -> Data? { pending }
     func submitForm(_ id: String, values: Data) async -> FormReply? {
         submitted.append((id, try! JSONDecoder().decode([String: TemplateFieldValue].self, from: values)))
@@ -37,6 +38,7 @@ private final class FakeTransport: FormTransport {
     func cancelForm(_ id: String) async -> Bool? {
         cancelled.append(id)
         if let p = pending, (try? FormRequest.decode(p))?.id == id { pending = nil } // the agent drops it
+        await onCancel?()
         return true
     }
 }
@@ -153,6 +155,26 @@ private func request(_ source: String = formSource, id: String = "r1", expires: 
     #expect(c2.session?.id == "a" && c2.session?.phase == .inserted)
     await c2.close()
     #expect(shown == ["a", "b"] && c2.session?.id == "b" && t2.cancelled.isEmpty)
+}
+
+@MainActor @Test func closingOldFormPreservesTheReplacementPresentedDuringCancellation() async throws {
+    let transport = FakeTransport()
+    let coordinator = FormCoordinator(transport: { transport }, storeURL: try newStore())
+    var presented: [String] = []
+    coordinator.onPresent = { presented.append($0.id) }
+    transport.pending = try request(id: "old")
+    await coordinator.checkPending()
+    let replacement = try request(id: "new")
+    transport.onCancel = { [weak coordinator, weak transport] in
+        transport?.pending = replacement
+        await coordinator?.checkPending()
+        coordinator?.session?.set("name", .text("Already entering a value"))
+    }
+    await coordinator.close()
+    #expect(transport.cancelled == ["old"])
+    #expect(presented == ["old", "new"])
+    #expect(coordinator.session?.id == "new")
+    #expect(coordinator.session?.value("name") == .text("Already entering a value"))
 }
 
 @MainActor @Test func trialFormNeverLeavesTheApp() async throws {
