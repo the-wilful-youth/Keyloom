@@ -192,8 +192,11 @@ the observation.
 | M5 (V-31) | Tab expands in Terminal; ⌃O expands in TextEdit | reported as expected | no record (debug level) | USER-OBSERVED |
 | M6 (V-04) | `;kml` refused in Terminal sink | reported as expected | no refusal notice from pid 99756 | NOT VERIFIED (contradicting evidence); block E verified the same refusal automatically |
 | M8 (B1, B2) | 5 × alternating restore with the agent running, then repair | – | runbook fixtures b5/b6 were **rejected** by restore ("`;kempty`: content is empty", rc 4, nothing replaced): correct fail-closed backup validation, runbook fixture error. Rerun with clean c5 (5) / c6 (6) built on the test DB: 10/10 restores rc 0, index count matched each time (5/6), `;kextra` present only after c6, integrity passed, no journal, agent pid unchanged, 10 kept copies; repair clean. M8.log | PASS (with fixture deviation) |
-| M8 | `;kextra` expands only from the restored snippets | pending | live debug stream (live-agent.log) | pending |
-| M7, M9, L | V-27, V-33, V-09 | – | – | NOT RUN (at the time of writing) |
+| M8 | `;kextra` expands after restoring c6 (TextEdit) | maintainer replied "done"; outcome not described | live debug stream (live-agent.log, 02:35 → 20:50): no entry; no agent activity in the system log after 02:34 | USER-OBSERVED, NOT VERIFIED |
+| M7, M9, L | V-27, V-33, V-09 | – | maintainer directed teardown after M8 (no agent restart) | NOT RUN |
+| T | Teardown | – | agent stopped by name, no Keyloom process; marker removed; clipboard restored (RTF + text, text SHA-256 identical); `com.keyloom.agent` domain still absent; real DB `48ed6b42…b30c4`, 110592 bytes, mtime Dec 7 20:32 = baseline; `com.keyloom.app.plist` `95a0d9c7…` = baseline; launchd job not running = baseline | PASS (harness grants and bundles: pending) |
 
 Observation (not a defect): `keyloom doctor` reports "index 6 vs 8 enabled in database (try `keyloom reload`)" when
 rows the agent deliberately skips (empty, over-limit) are present; reload doesn't change it. Wording could name skipped rows.
+
+Evidence gap: from 02:11 on, the agent (pid 99756) logged no expansion, refusal or other keystroke event, although the maintainer reports M3–M6 and M8 behaved as expected; block E's agent logged refusals normally. Cause unknown (not investigated in this session). Before release, repeat M4/M6 and one plain expansion with `log stream --level debug` running, so each event has a log line.
