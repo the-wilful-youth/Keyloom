@@ -20,7 +20,9 @@ Native, local-first text expansion for macOS.
 Keyloom expands short abbreviations such as `;sig` into longer text, dynamic templates or fill-in forms, in any app. A small background agent recognises your shortcuts with a listen-only event tap and types the expansion. It has no network code, keeps at most the last 66 typed characters in memory, and never stores what you type. Free and open source, no account, no server, no third-party dependencies.
 
 > [!NOTE]
-> **Public beta: 1.0.0-beta.2 (build 22).** Verified on one Mac (macOS 27.3, Apple M1), including automated checks in seven apps. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.2.md), including the known limitations, before installing, and back up your snippets.
+> **Public beta: 1.0.0-beta.2 (build 22)** is the current download. Verified on one Mac (macOS 27.3, Apple M1), including automated checks in seven apps. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.2.md), including the known limitations, before installing, and back up your snippets.
+>
+> **1.0.0-beta.3 (build 23) is in preparation** and not yet published or runtime-tested; its download will be published with the release. [Draft notes](docs/releases/1.0.0-beta.3.md).
 
 ## Features
 
@@ -74,9 +76,9 @@ More: [using Keyloom](docs/user-guide/usage.md).
 
 ## Performance
 
-Measured on an Apple M1 (macOS 27.3) with 1,000 snippets ([benchmarks](docs/development/benchmarks.md)):
+Measured on an Apple M1 (macOS 27.3) with 1,000 snippets on the **beta.1 candidate (2026-12-07)**, before the beta.2 and beta.3 engine changes ([benchmarks](docs/development/benchmarks.md)). These are not beta.3 results: build 21 (beta.2) measured p95 11.38 ms, build 22 has no valid plain-latency run, and build 23 is not yet measured. Release ceiling p95 < 20 ms; preferred target p95 < 10 ms.
 
-| Metric | Budget | Measured |
+| Metric | Budget | Measured (beta.1 candidate) |
 |---|---|---|
 | Expansion success | 100 % | 1,000 / 1,000 |
 | Expansion latency | p95 < 20 ms | p50 6.13, p95 8.76, p99 11.07, max 14.33 ms |
@@ -92,7 +94,7 @@ Measured on an Apple M1 (macOS 27.3) with 1,000 snippets ([benchmarks](docs/deve
 
 Full index: [docs/README.md](docs/README.md).
 
-The beta.3 source includes **Settings → General → Appearance** with System, Light and Dark. The native UI foundation and subsequent screen plans are documented in the [design system reference](docs/development/design-system.md).
+The beta.3 source includes **Settings → Appearance** with System, Light and Dark and three interface densities. In narrow windows the inspector opens as a sheet, and the editor keeps Save and Revert in view. Revert asks before discarding edits. [Design system reference](docs/development/design-system.md)
 
 ## Building from source
 

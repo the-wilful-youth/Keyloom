@@ -4,6 +4,10 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.0.0-beta.3] — Unreleased (draft, build 23)
+
+Draft, not released: runtime acceptance and the V-26 benchmark are pending (see Known issues). Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
+
 ### Added
 - Settings → General → Appearance: System, Light or Dark, applied to every Keyloom window and panel without a restart.
 - A design system for the management app (`Sources/KeyloomApp/DesignSystem`): spacing, radius, type and semantic-colour tokens, availability-aware surfaces, and reusable status, feedback, heading, empty-state, shortcut, settings-row and keyboard-shortcut components ([design system](docs/development/design-system.md)).
@@ -35,9 +39,44 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 - **Accessibility:** VoiceOver labels for snippet rows, the expansion status ("Expansion: …"), permission rows and the hidden recovery code. Row previews and "Off" use secondary instead of tertiary colour.
 
 ### Fixed
+- **Terminals refuse control characters, not only line breaks.** Template or form output containing a C0 control character other than Tab (for example ⌃O, ⌃D or Esc, which shells bind to commands) is no longer typed into a terminal; it is refused like a multi-line snippet.
+- **Insertion is all or nothing.** Every keyboard event is built before the first is posted; if one can't be created, nothing is typed or erased (before, that chunk or backspace was skipped silently, typing a corrupted body).
+- **A second form can no longer weaken the first one's safety check.** While a submitted form waited for focus to return, opening another form stopped typing in the first app from invalidating the first result, which could then erase the newly typed characters instead of the shortcut.
+- The menu bar notice for a refused terminal expansion now says "line breaks or control characters", not only "multi-line".
+- **The agent re-checks snippet bodies when it loads them.** A stored body that is empty or longer than the content limit (possible only in a database edited outside Keyloom) is left out of the index instead of erasing the shortcut for nothing or typing an unbounded body.
+- Beta.3 keeps editing and template controls available in small windows, improves selected-row legibility, and allows long Settings category labels to wrap.
+- Revert asks before discarding edits. Interactive forms keep validation visible and a stale panel cannot clear a replacement request.
+- Import, export, backup and restore inspection run in the background. Replacing a backup keeps the old copy until the new copy is ready.
+- **Restore, Delete All and `keyloom restore` / `doctor --repair` coordinate across processes.** They take an exclusive lock on the data folder, and every app and CLI write takes it shared, so neither side overwrites the other.
+- **The app proves the agent has exited before changing anything.** It holds the agent's single-instance lock, so launchd can't restart the agent meanwhile.
+- **Delete All changes nothing unless the agent stops.** It now removes login items and the sync key only after that proof, so a failed stop changes nothing.
+- **Sync after maintenance.** Sync reloads its configuration and resumes only if that configuration is unchanged.
+- **Isolation.** Delete All is blocked entirely under test isolation.
+- **Read-write connections hold the maintenance lock for their lifetime**, so a restore or repair can't replace the database under an open writer. Examples are the agent's counter transaction and an import.
+- **Delete All renames the data folder away before removing it**, so no process can lock or create files at the old path mid-deletion.
+- **Sync stays paused after maintenance if the sync key was replaced**, not only when it's missing. The key is compared after in-flight sync work drains, so this Mac's own key merge or rotation no longer pauses sync.
+- **The agent recovers after `keyloom restore` or `doctor --repair`.** A reload refused by the maintenance lock no longer counts as done, so `keyloom reload` re-reads the file. The CLI releases the lock before announcing the change.
+- **Lock acquisition checks the locked file is still the one at the path**, so a lock taken on a file Delete All already removed is refused. The agent's single-instance lock uses the same check. Releasing a lock now unlocks explicitly, so a child process the app is starting at that moment can no longer keep it held briefly.
+- **`KeyloomAgent --diagnose` opens the database read-only**, so it can't create or migrate it (for example during Delete All).
+- **Expansion engine:**
+  - A key typed right after a shortcut now drops that expansion instead of risking a wrong erase (pending-key guard, V-03).
+  - Keys typed while an expansion is being inserted no longer count toward the next shortcut, so a later match can't erase the wrong text. A shortcut partly typed during an insertion must be retyped.
+  - Fewer string allocations per keystroke with many shortcut lengths.
+  - No integrity check on every reload.
+  - The Secure Input check is warmed at launch.
+  - Date formatters are reused.
+- **Terminals inside editors:** editors can be opted in as terminals (`defaults write com.keyloom.agent AdditionalTerminalBundleIDs -array-add <bundle id>`), which blocks multi-line snippets there. Bundle IDs match ignoring case and surrounding spaces. See [compatibility.md](docs/user-guide/compatibility.md).
 - Delete All Local Data ignored development test isolation and targeted the real support folder. It now resolves the folder through the isolation marker and refuses to erase a test database's folder.
 - Messages and user guides still named removed Settings tabs (Startup & Agent, Import & Export, Delete All under Privacy).
 - Accessibility: required form fields no longer read "star"; Templates variable checkboxes name their variable; onboarding's Return key continues in Limited Mode when Get Started is disabled.
+
+### Known issues
+- Beta.3 native rendering, focus, assistive-technology checks and live agent shutdown verification are pending. Tools that don't use the lock, such as a `sqlite3` shell, are not coordinated. [Validation status](docs/development/testing.md#validation-status)
+- Not yet measured or checked live on build 23: performance (V-26), the terminal control-character refusal (V-31), the agent skipping invalid stored bodies at expansion time (V-32), and Restore and Delete All with the real launchd agent (V-09).
+- No runtime acceptance on build 23 at all; the release is not declared ready. Evidence so far is unit tests and fixtures, plus a CLI cross-process lock run (52/52, throwaway database) and the V-32 load path with a real agent binary built without the event tap (7/7). The form race fix and all-or-nothing insertion are compiled only (V-33). The interface overhaul is not visually verified (V-28).
+- Performance: release ceiling p95 < 20 ms, preferred target p95 < 10 ms; build 23 not measured. Last valid plain-latency p95: 8.76 ms (beta.1 candidate), 11.38 ms (build 21); the build 22 run stopped before plain latency was recorded.
+- Compatibility results (TextEdit, Xcode, Safari, Chrome, VS Code, Word, Terminal) are for build 22 (V-01) and were not re-run on build 23.
+- Terminal and iTerm behaviour with control characters is unverified; the refusal is fail-closed. Terminals inside editors are blocked only when opted in.
 
 ## [1.0.0-beta.2] — 2026-12-09
 
@@ -171,5 +210,6 @@ First public beta, published as a GitHub pre-release (build 15). It contains eve
 ### Measured on the RC (one Mac, direct execution)
 - 1,000/1,000 expansions in TextEdit; p95 7.64 ms; 7.0 MB after 1,000 expansions at 1k snippets; 0.000 % CPU and 0 wakeups over 60 s idle; 0 leaks ([benchmarks](docs/development/benchmarks.md)).
 
-[Unreleased]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.1...HEAD
+[Unreleased]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
+[1.0.0-beta.2]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1

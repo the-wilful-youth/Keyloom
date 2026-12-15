@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom 1.0.0-beta.1 is a public beta, verified on one Mac (macOS 27.3, Apple M1; [release notes](../releases/1.0.0-beta.1.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
+Keyloom 1.0.0-beta.2 is the current public beta, verified on one Mac (macOS 27.3, Apple M1; [release notes](../releases/1.0.0-beta.2.md)). 1.0.0-beta.3 is in preparation and not yet runtime-tested ([draft notes](../releases/1.0.0-beta.3.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
@@ -87,7 +87,7 @@ Expected occasionally: a number is saved before the text is typed, so an expansi
 
 ## Text lands wrong in some apps
 
-Some apps (terminals, Electron apps, web editors) handle synthetic keystrokes, multiline text or ← cursor moves differently. See [compatibility.md](compatibility.md); apps other than TextEdit are untested, so reports are welcome. Workarounds: avoid `{cursor}` in that app, use a single-line snippet, or exclude the app.
+Some apps (terminals, Electron apps, web editors) handle synthetic keystrokes, multiline text or ← cursor moves differently. See [compatibility.md](compatibility.md): beta.2 (build 22) was checked automatically in TextEdit, Xcode, Safari, Chrome, VS Code, Word and Terminal; other apps are untested, so reports are welcome. Workarounds: avoid `{cursor}` in that app, use a single-line snippet, or exclude the app.
 
 ## Import refused
 

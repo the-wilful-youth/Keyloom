@@ -148,7 +148,7 @@ CLI: `keyloom sync join FOLDER --recovery-code -` (reads the code from standard 
 
 ### Day to day
 
-The Sync tab shows the folder, **This Mac**, **Last sync**, **Conflicts** and **Other Macs** (with last seen). **Sync Now** runs immediately. CLI: `keyloom sync status`, `keyloom sync now`, `keyloom sync devices`.
+Settings → Sync shows the folder, **This Mac**, **Last sync**, **Conflicts** and **Other Macs** (with last seen). **Sync Now** runs immediately. CLI: `keyloom sync status`, `keyloom sync now`, `keyloom sync devices`.
 
 **What syncs:** snippets, folders and templates, and variables you mark **Sync** in Settings → Templates. **Never:** typed text, the clipboard, counters, sensitive variables, permissions or logs. Encryption protects the sync folder; the database on each Mac is protected by your macOS account and FileVault, as before.
 
@@ -166,7 +166,7 @@ CLI: `keyloom sync conflicts`, `keyloom sync resolve ID keep-local|keep-remote|k
 - **Remove…** next to a Mac (**Remove and Replace Key**): its changes are ignored from now on and a new recovery code is created. Enter it on every Mac you keep. The removed Mac can't read anything new, but keeps what it already had. CLI: `keyloom sync remove-device ID --show-recovery-code`.
 - **Replace Sync Key…** creates a new code without removing a Mac. CLI: `keyloom sync rotate-key --show-recovery-code`.
 - **Turn Off Sync…**: **Turn Off, Keep Key** (turn it back on later without the code) or **Turn Off and Forget Key**. Your snippets stay on this Mac. CLI: `keyloom sync disable [--forget-key]`.
-- If the Sync tab says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
+- If Settings → Sync says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
 
 Settings are stored next to the database as `sync.json` (owner-only), shared by the app and the CLI. Details: [sync.md](sync.md).
 

@@ -12,11 +12,33 @@ This page keeps three kinds of numbers apart:
 | Metric | Budget |
 |---|---|
 | Expansion success | 100 % |
-| Expansion latency | p95 < 20 ms |
+| Expansion latency | p95 < 20 ms (hard release ceiling); preferred target p95 < 10 ms |
 | Agent idle CPU / wakeups | < 0.1 % / 0 |
 | Agent footprint at 1,000 snippets | < 10 MiB |
 | Leaks | 0 |
 | Network in the agent | none |
+
+**Performance standard (agreed for beta.3, 2026-12-15).** A release may ship only with plain-expansion p95 below
+20 ms on the release-signed build (hard ceiling; AGENTS.md). Below 10 ms is the preferred target: missing it is
+recorded and investigated, but doesn't block. Earlier documents used "< 10 ms" as V-26's pass mark; that is now the
+preferred target, not the gate. Templates are reported separately and are not gated (counters write to the database).
+
+**What "expansion latency" measures (checked 2026-12-15 against `Benchmarks/KeyloomBench`):** the harness's own
+listen-only tap timestamps its last shortcut key and the agent's last inserted text event, so the number covers
+agent detection, the main-queue hop and event posting. It excludes the target app's handling and drawing, which is
+what the agent budget is meant to bound. One sample per expansion: 1,000 plain expansions on a 1,000-snippet dataset,
+40 ms between iterations, p50/p95/p99/max reported. A run is **invalid** (re-run allowed) if it aborts, if TextEdit loses
+focus, or if it measured a build other than the one under test (the output folder is named
+`<KeyloomVersion>-<build>-<time>` from the installed app's Info.plist).
+
+**V-26 status (build 23): not run.** `Scripts/bench-isolated.sh` drives the installed `/Applications/Keyloom.app`,
+which is beta.2 build 22; measuring build 23 needs it installed (release-signed, so existing grants still match) and
+`KeyloomBench.app` with its own grants: both need the maintainer's approval
+([acceptance session](acceptance-session-beta3.md), step D). The last attempt, build 22 on 2026-12-08
+(`~/KeyloomTest/bench/1.0.0-beta.2-22-20261208-235753`), is **invalid**: it aborted ("TextEdit is no longer frontmost")
+after the template cases (p95 `/kdate` 7.41, `/kcnt` 14.19, `/kmlu` 8.57 ms, 0 failures, counter strictly increasing;
+9 edge cases passed; 0 leaks; footprint 7.0 MB) and before plain latency was recorded. The last valid plain figures are
+build 21 (p95 11.38 ms) and the beta.1 builds below.
 
 ## Methodology
 

@@ -41,6 +41,7 @@
 
 ## Releases
 
+- [1.0.0-beta.3](releases/1.0.0-beta.3.md) (draft, not released)
 - [1.0.0-beta.2](releases/1.0.0-beta.2.md)
 - [1.0.0-beta.1](releases/1.0.0-beta.1.md)
 - [Changelog](../CHANGELOG.md)

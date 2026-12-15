@@ -70,6 +70,8 @@ The initial integrations:
 
 ## Appearance and accessibility
 
+Selected snippet and sidebar content use AppKit's active and inactive selection palettes. A foreground fallback aims for 4.5:1 against the corresponding semantic background. Actual list rendering depends on macOS appearance and accessibility settings. Settings category labels wrap and the sidebar can widen as text scales.
+
 **Settings → General → Appearance** offers System, Light and Dark. `AppSettings` stores the raw choice in the management app's UserDefaults. Missing or unfamiliar values resolve to System. AppKit inherits the system appearance with a nil override, or applies Aqua or Dark Aqua across app windows, sheets, popovers and AppKit panels. The app applies the stored value during launch and updates the appearance on selection changes. The agent requests interactive forms, and the management app owns and hosts their panel, so the same appearance applies there. [Apple NSApplication appearance documentation](https://developer.apple.com/documentation/AppKit/NSApplication/appearance)
 
 Use system focus indicators and labelled native actions. Pair state colours with symbols and text, allow text to wrap, and provide an explicit VoiceOver label for glyph-only equivalents. The foundation uses no custom motion or animations. Live appearance and assistive-technology checks are tracked in [testing](testing.md#validation-status).
@@ -194,7 +196,8 @@ There's no row border or card. Selection, focus, context menus, Delete and the u
 **Layout:**
 - A fixed header, then the text, which takes all remaining height (min 100 pt), then a status line, a collapsible preview (at most 120 pt since Phase 3.5, scrolls) and a fixed action bar.
 - Nothing scrolls except the text and the preview, so the text is never nested in a scrolling form.
-- **Narrow windows:** at narrow widths the shortcut controls wrap onto a second line (`ViewThatFits`). Collapsing the preview and the inspector gives the text the rest.
+- **Narrow windows:** width budgeting gives the editor priority. Shortcut controls and template tools wrap or use compact labels. The inspector opens in a sheet where its column would crowd the editor. Widening the window restores the preferred inline layout.
+- **Short windows:** the action bar stays pinned and the preview can open in a bounded sheet if the inline card would crowd the editor.
 
 **Header:** a new or duplicated snippet focuses the Shortcut field. The window title is the name, else the shortcut, else "New Snippet".
 - the folder (or Unfiled) as context; clicking it opens the inspector;
@@ -226,7 +229,7 @@ There's no row border or card. Selection, focus, context menus, Delete and the u
 **Action bar:**
 - The quiet state ("Saved", "Unsaved changes", "New snippet, not saved yet"), why Save is unavailable, or a save error.
 - Then **Delete** (borderless trash icon, so it doesn't compete with Save), **Revert** and **Save** (prominent). The button binds no shortcut: Snippet → Save ⌘S is the single binding.
-- No auto-save and no pop-up after saving. The unsaved-change dialog, navigation protection and delete confirmation are unchanged.
+- No auto-save and no pop-up after saving. Revert asks for confirmation before resetting the draft. Navigation and delete keep their separate confirmations.
 - **Moved:** Save/Revert/Delete moved from the window toolbar to this bar. The toolbar now holds **Show/Hide Inspector**, also in the View menu (⌥⌘I).
 
 **Inspector:**
