@@ -16,6 +16,8 @@ public final class EditorModel {
     public var saveError: String?
     /// Preview with live values (real clipboard, real randomness) instead of samples; set only by an explicit user action.
     public var livePreview = false
+    /// A duplicate is already unsaved work before its initial fields are edited.
+    private var isDuplicate = false
     /// The last compile of `draft.content`. The editor asks for the error, fields, references and trial form several
     /// times per update; one entry, replaced whenever the text changes.
     @ObservationIgnored private var compileCache: (source: String, result: Result<CompiledTemplate, Error>)?
@@ -44,11 +46,12 @@ public final class EditorModel {
         let copy = Snippet(name: s.name + " copy", shortcut: "", content: s.content, description: s.description,
                            folderID: s.folderID, isTemplate: s.isTemplate, trigger: s.trigger, enabled: s.enabled)
         let model = EditorModel(snippet: copy, isNew: true)
-        model.original.content = "" // dirty from the start: leaving asks before discarding the copy
+        model.isDuplicate = true
         return model
     }
 
-    public var isDirty: Bool { draft != original }
+    public var isDirty: Bool { canRevert || (isNew && isDuplicate) }
+    public var canRevert: Bool { draft != original }
 
     /// Trimmed name (blank: the shortcut); blank description stored as nil. The folder is referenced by id.
     public var normalized: Snippet {

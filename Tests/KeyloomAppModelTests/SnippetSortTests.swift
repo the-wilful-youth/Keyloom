@@ -13,7 +13,8 @@ import KeyloomStorage
         Snippet(name: "alpha", shortcut: ";c", content: "x", createdAt: t0.addingTimeInterval(30), modifiedAt: t0.addingTimeInterval(10)),
     ]
 
-    func names(_ sort: SnippetSort, _ s: [Snippet] = seed) -> [String] { sort.sorted(s).map(\.name) }
+    // An optional, not `= seed`: a default argument is evaluated outside the suite's main-actor isolation (Swift 6).
+    func names(_ sort: SnippetSort, _ s: [Snippet]? = nil) -> [String] { sort.sorted(s ?? Self.seed).map(\.name) }
 
     @Test func eachOrder() {
         #expect(names(.nameAscending) == ["alpha", "Élan", "Item 2", "item 10"]) // case/diacritic-insensitive, numeric

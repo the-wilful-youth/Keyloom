@@ -118,6 +118,9 @@ public final class SyncCoordinator {
     @ObservationIgnored private var listening = false
     @ObservationIgnored private var ignoreChangesUntil = Date.distantPast
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var maintainingDatabase = false
+    /// What sync looked like when maintenance began; the database found afterwards must match it before sync resumes.
+    @ObservationIgnored private var baseline: SyncIdentity?
 
     public init(storeURL: URL = SnippetStore.defaultURL(), keys: SyncKeyStore = SyncCoordinator.defaultKeys(isTestIsolated: TestIsolation.isActive),
                 makeRunner: @escaping RunnerFactory = SyncCoordinator.engine,
@@ -150,6 +153,7 @@ public final class SyncCoordinator {
     }
 
     public func refresh() {
+        guard !maintainingDatabase else { return }
         do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error) }
         hasKey = ((try? keys.load()) ?? nil) != nil
         guard let store = try? SnippetStore(url: storeURL) else { return }
@@ -206,6 +210,7 @@ public final class SyncCoordinator {
 
     /// Sync Now and every trigger. While a run is active, further requests collapse into one pending run.
     public func requestSync() {
+        guard !maintainingDatabase else { return }
         if isRunning { pending = true; return }
         // The CLI may have disabled sync or moved it to another folder since we last looked (I-4): never run on stale settings.
         do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error); return }
@@ -263,6 +268,69 @@ public final class SyncCoordinator {
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
+    /// Sync configuration that maintenance must not change: `sync.json` (next to the database, never part of a backup)
+    /// and the sync key itself (a digest, so a replaced key is a change, not just a missing one). The device identity is not part of it: a restored database always gets a new device ID
+    /// by design (SnippetStore restore) and is reloaded before any run.
+    struct SyncIdentity: Equatable {
+        var enabled: Bool
+        var folder: String?
+        var keyDigest: Data?
+    }
+
+    private func currentKeyDigest() -> Data? { ((try? keys.load()) ?? nil)?.comparisonDigest }
+
+    static let configurationChangedMessage = "Sync is paused because its settings changed while Keyloom was replacing its data. Check Settings → Sync, then choose Sync Now."
+
+    /// Before the app replaces or removes the database:
+    /// 1. record the current configuration;
+    /// 2. stop watching and discard queued work (pending request, debounce, change notifications);
+    /// 3. let in-flight runs and key operations finish, then record the key they leave behind (a merge or rotation by
+    ///    this process is not a change made during maintenance).
+    ///
+    /// New requests are refused until `endDatabaseMaintenance`.
+    func beginDatabaseMaintenance() async {
+        if !maintainingDatabase { refresh() }
+        baseline = SyncIdentity(enabled: isEnabled, folder: settings?.folder, keyDigest: nil)
+        maintainingDatabase = true
+        pending = false
+        stopWatching() // also cancels the debounce and the change-notification registration
+        await waitUntilIdle()
+        // Key rotation and device removal use this same queue.
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume() }
+        }
+        baseline?.keyDigest = currentKeyDigest() // new key operations are refused from here on (maintainingDatabase)
+        pending = false
+    }
+
+    /// Runs after every outcome (success, failure, interruption), synchronously on the main actor, so no queued work
+    /// can run in between:
+    /// 1. forget everything read before maintenance;
+    /// 2. reload from the database now on disk (a deleted database is not recreated);
+    /// 3. resume only if the configuration still matches the one recorded at the start.
+    ///
+    /// On a mismatch, sync stays paused with a message until the user chooses Sync Now or changes the setup.
+    /// Encryption and the recovery-code design are unchanged.
+    func endDatabaseMaintenance() {
+        maintainingDatabase = false
+        pending = false
+        debounce?.cancel()
+        debounce = nil
+        let before = baseline
+        baseline = nil
+        settings = nil; deviceID = ""; deviceName = ""; peers = []; conflicts = []; hasKey = false
+        guard FileManager.default.fileExists(atPath: storeURL.path) else { return } // Delete All: nothing to reload or resume
+        refresh()
+        guard let current = settings, current.enabled else { return } // off or unreadable: nothing resumes
+        let now = SyncIdentity(enabled: true, folder: current.folder, keyDigest: currentKeyDigest())
+        guard now == before, !deviceID.isEmpty else {
+            error = Self.configurationChangedMessage
+            return
+        }
+        startWatching()
+        requestSync()
+    }
+
     // MARK: setup and management
 
     /// Starts a new sync group. Returns the recovery code, to show once.
@@ -280,6 +348,7 @@ public final class SyncCoordinator {
     }
 
     private func configure(folder: URL, deviceName: String, keyring: SyncKeyring) throws {
+        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before setting up sync.") }
         guard !isEnabled else { throw ValidationError("sync is already on; disable it first") }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
@@ -303,9 +372,16 @@ public final class SyncCoordinator {
     public func disable(forgetKey: Bool) throws {
         stopWatching()
         pending = false
-        if var s = settings { s.enabled = false; try s.save(storeURL: storeURL) }
-        if forgetKey { try keys.delete() }
-        refresh()
+        if var s = settings {
+            s.enabled = false
+            try s.save(storeURL: storeURL)
+            if maintainingDatabase { settings = s }
+        }
+        if forgetKey {
+            try keys.delete()
+            if maintainingDatabase { hasKey = false }
+        }
+        refresh() // During Delete All, keep the state above without reopening the database.
     }
 
     public func rotateKey() async throws -> String { try await onSyncQueue { try $0.rotateKey() } }
@@ -318,6 +394,7 @@ public final class SyncCoordinator {
 
     /// Key operations wait for any active run (same queue), so they never block the UI.
     private func onSyncQueue(_ body: @escaping @Sendable (SyncRunner) throws -> String) async throws -> String {
+        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before changing sync.") }
         guard let settings else { throw ValidationError("sync isn't set up") }
         let (storeURL, keys, makeRunner) = (self.storeURL, self.keys, self.makeRunner)
         let code: String = try await withCheckedThrowingContinuation { c in
@@ -328,6 +405,10 @@ public final class SyncCoordinator {
     }
 
     public func resolve(_ id: UUID, _ resolution: SyncConflictResolution) {
+        guard !maintainingDatabase else {
+            error = "Finish the current data operation before resolving conflicts."
+            return
+        }
         do {
             let store = try SnippetStore(url: storeURL)
             defer { store.close() }

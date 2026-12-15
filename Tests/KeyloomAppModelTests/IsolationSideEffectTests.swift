@@ -14,11 +14,14 @@ private final class RecordingControl: @unchecked Sendable {
     private var calls: [String] = []
     private var stopped = false
     var log: [String] { lock.withLock { calls } }
+    let agentLockURL = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-agentlock-\(UUID().uuidString)/agent.lock")
 
     var control: DataOperationControl {
         DataOperationControl(
-            isManaged: { [self] in lock.withLock { calls.append("isManaged") }; return true },
-            isRunning: { [self] in lock.withLock { calls.append("isRunning"); return !stopped } },
+            holdAgentLock: { [self] in
+                let exited = lock.withLock { calls.append("holdAgentLock"); return stopped }
+                return exited ? DatabaseMaintenanceLock.tryHoldAgentLock(at: agentLockURL) : nil
+            },
             stop: { [self] in lock.withLock { calls.append("stop"); stopped = true } },
             canManageLoginItems: { [self] in lock.withLock { calls.append("canManageLoginItems") }; return false },
             uninstallLoginItems: { [self] in lock.withLock { calls.append("uninstallLoginItems") } },
@@ -51,7 +54,9 @@ private func deleteAll(isolated: Bool) async throws -> (problems: [String], call
 
 @MainActor @Test func deleteAllWithoutIsolationStillStopsTheAgentAndForgetsTheKey() async throws {
     let r = try await deleteAll(isolated: false)
-    #expect(r.calls.contains("canManageLoginItems") && r.calls.contains("stop"))
+    let stop = try #require(r.calls.firstIndex(of: "stop"))
+    let loginItems = try #require(r.calls.firstIndex(of: "canManageLoginItems"))
+    #expect(stop < loginItems) // registration changes only after the agent is proven gone
     #expect(!r.keyKept)
     #expect(r.problems.isEmpty)
 }

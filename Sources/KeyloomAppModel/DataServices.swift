@@ -9,7 +9,7 @@ public typealias ImportFormat = KeyloomMigration.ImportFormat
 /// Import and export logic (the app shows the panels and alerts). Same adapters, limits and all-or-nothing import as
 /// `keyloom import/export`.
 public enum ArchiveService {
-    public struct Plan {
+    public struct Plan: Sendable {
         public let format: ImportFormat
         public let archive: SnippetArchive
         public let warnings: [String]
@@ -99,10 +99,11 @@ public enum ArchiveService {
     // MARK: backup and restore
 
     /// A consistent copy of the database (0600). Sensitive variables are left out unless asked for.
-    public static func backup(to url: URL, includeSensitiveVariables: Bool = false, storeURL: URL = SnippetStore.defaultURL()) throws {
+    public static func backup(to url: URL, includeSensitiveVariables: Bool = false, storeURL: URL = SnippetStore.defaultURL(),
+                              replacingExisting: Bool = false) throws {
         let store = try SnippetStore(url: storeURL, mode: .readOnly)
         defer { store.close() }
-        try store.backup(to: url, includeSensitiveVariables: includeSensitiveVariables)
+        try store.backup(to: url, includeSensitiveVariables: includeSensitiveVariables, replacingExisting: replacingExisting)
     }
 
     /// Read-only check of a backup, for the confirmation.
@@ -157,6 +158,7 @@ public final class ExclusionsModel {
     public func restoreDefaults() { perform { try $0.restoreDefaultExclusions() } }
 
     private func perform(notify: Bool = true, _ body: (SnippetStore) throws -> Void) {
+        guard !DataOperationLock.isBusy(storeURL) else { error = AppModel.busyMessage; return }
         do {
             let store = try SnippetStore(url: storeURL)
             defer { store.close() }
@@ -186,8 +188,7 @@ public enum LocalData {
         case .success(nil): return TestIsolation.supportDirectory(home: home)
         case .success(let test?):
             let folder = test.deletingLastPathComponent()
-            // The marker check is a case-sensitive prefix match, so a "Keyloom" folder reached by another spelling or a
-            // symlinked parent could still be the real one: refuse any folder erase() would accept.
+            // Keep Delete All from touching the review database even when its directory is named "Keyloom".
             return folder.lastPathComponent.caseInsensitiveCompare("Keyloom") == .orderedSame ? refused : folder
         case .failure: return refused
         }
@@ -204,6 +205,13 @@ public enum LocalData {
         guard directory.lastPathComponent == "Keyloom", (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else {
             throw ValidationError("refusing to delete \(directory.path): not Keyloom's own data folder")
         }
-        try FileManager.default.removeItem(at: directory) // removes symlinks inside, never their targets
+        // Rename first, atomically: the data (and the lock files maintenance holds) become unreachable at once, so no
+        // process can lock a new lock file or create a database at the old path while the old one is still being removed.
+        let trash = directory.deletingLastPathComponent().appendingPathComponent(".\(directory.lastPathComponent)-deleting-\(UUID().uuidString)")
+        guard rename(directory.path, trash.path) == 0 else {
+            throw ValidationError("cannot delete \(directory.path): errno \(errno); nothing was deleted")
+        }
+        do { try FileManager.default.removeItem(at: trash) } // removes symlinks inside, never their targets
+        catch { throw ValidationError("Keyloom's data was moved to \(trash.path) but not fully deleted: \(error.localizedDescription). Delete that folder in Finder.") }
     }
 }

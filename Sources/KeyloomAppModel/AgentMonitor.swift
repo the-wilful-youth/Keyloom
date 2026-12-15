@@ -49,6 +49,13 @@ public final class AgentMonitor {
 
     /// TestIsolation.isActive; injectable so tests never depend on the real marker.
     @ObservationIgnored private let isTestIsolated: () -> Bool
+    @ObservationIgnored var isDatabaseMaintenanceInProgress: () -> Bool = { false }
+    @ObservationIgnored private var pendingRegistrationChanges = 0
+    @ObservationIgnored private var registrationWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    /// Covers AgentService's own registration lock wait (≤ 60 s) plus one launchctl round.
+    @ObservationIgnored var registrationWaitLimit: Duration = .seconds(75)
+
+    static let databaseMaintenanceMessage = "Finish the current data operation before changing the expansion agent."
 
     public init(observe: Bool = true, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
         self.isTestIsolated = isTestIsolated
@@ -244,6 +251,7 @@ public final class AgentMonitor {
         systemGrants = fresh
         await refreshDetails()
         let action = Self.activationAction(published: published, fresh: fresh, done: done)
+        guard !isDatabaseMaintenanceInProgress() else { return .none }
         switch action {
         case .none: return .none
         case .restart: await restartAndWait()
@@ -409,7 +417,9 @@ public final class AgentMonitor {
     /// After an app update, re-registers jobs registered by an older build (AgentService.reconcile). Re-registering
     /// stops the old agent, so start the new one if it was running or the user wants it running from login.
     func reconcileRegistration() async {
-        guard AgentService.isInsideAppBundle, !isTestIsolated() else { return }
+        guard AgentService.isInsideAppBundle, !isTestIsolated(), !isDatabaseMaintenanceInProgress() else { return }
+        pendingRegistrationChanges += 1
+        defer { registrationChangeFinished() }
         // An agent replaced on disk fails the identity check in readStatus, but it was running: keep expansion on.
         var state: UInt64 = 0
         notify_get_state(token, &state)
@@ -481,7 +491,7 @@ public final class AgentMonitor {
 
     /// Restarts the agent off-main and waits (bounded, woken by status notifications) for its fresh published status.
     private func restartAndWait() async {
-        guard !refusedUnderIsolation() else { return }
+        guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
         let events = statusEvents
         await Self.offMain { _ = AgentService.restart() }
@@ -584,7 +594,7 @@ public final class AgentMonitor {
 
     /// Manual start. Installs the agent job if needed; does not turn on start at login.
     public func start() {
-        guard !refusedUnderIsolation() else { return }
+        guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         startRequests += 1
         Task { await launch() }
     }
@@ -592,6 +602,7 @@ public final class AgentMonitor {
     /// One verified launchd start (AgentService.start: ≤ ~3 s off-main); nil once it runs or is still starting.
     @discardableResult private func launch() async -> PostAccessOutcome? {
         guard !refusedUnderIsolation() else { return .couldNotStart("test isolation is active") }
+        guard !refusedDuringDatabaseMaintenance() else { return .couldNotStart(Self.databaseMaintenanceMessage) }
         let state = await Self.offMain { AgentService.start() }
         lastStart = state
         refreshRegistration()
@@ -620,8 +631,59 @@ public final class AgentMonitor {
     }
 
     public func restart() {
-        guard !refusedUnderIsolation() else { return }
-        Task { await Self.offMain { _ = AgentService.restart() } }
+        guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
+        Task {
+            guard !refusedDuringDatabaseMaintenance() else { return }
+            await Self.offMain { _ = AgentService.restart() }
+        }
+    }
+
+    private func refusedDuringDatabaseMaintenance() -> Bool {
+        guard isDatabaseMaintenanceInProgress() else { return false }
+        lastError = Self.databaseMaintenanceMessage
+        return true
+    }
+
+    /// Registration verification can start an agent outside the service queue, so destructive data operations first
+    /// let accepted registration changes finish. Any number of callers can wait. Each one resumes exactly once:
+    /// - true when no change is pending;
+    /// - false on timeout (`registrationWaitLimit`) or cancellation, so the caller aborts (fail closed).
+    ///
+    /// No polling: completion, the per-waiter timer and cancellation each resume the waiter directly.
+    func waitForRegistrationChanges() async -> Bool {
+        guard pendingRegistrationChanges > 0 else { return true }
+        let id = UUID(), limit = registrationWaitLimit
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            self?.resumeRegistrationWaiter(id, false)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume(returning: false); return }
+                registrationWaiters[id] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resumeRegistrationWaiter(id, false) }
+        }
+    }
+
+    private func resumeRegistrationWaiter(_ id: UUID, _ finished: Bool) {
+        registrationWaiters.removeValue(forKey: id)?.resume(returning: finished)
+    }
+
+    private func registrationChangeFinished() {
+        pendingRegistrationChanges -= 1
+        guard pendingRegistrationChanges == 0 else { return }
+        let waiters = registrationWaiters
+        registrationWaiters = [:]
+        waiters.values.forEach { $0.resume(returning: true) }
+    }
+
+    /// Tests: a registration change that stays pending until `finish` is called.
+    func beginRegistrationChangeForTesting() -> () -> Void {
+        pendingRegistrationChanges += 1
+        return { [weak self] in self?.registrationChangeFinished() }
     }
 
     /// In a test-isolated process the real agent job and login items are off limits: say so instead (true = refused).
@@ -634,9 +696,12 @@ public final class AgentMonitor {
     /// The user's choice; independent of starting or stopping the agent now. Turning it on verifies the login starter,
     /// then undoes the agent start that registering and verifying it cause (AgentService.verifyLoginStart).
     public func setStartAtLogin(_ on: Bool) {
-        guard !refusedUnderIsolation() else { return }
+        guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         let starts = startRequests
         Task {
+            guard !refusedDuringDatabaseMaintenance() else { return }
+            pendingRegistrationChanges += 1
+            defer { registrationChangeFinished() }
             let result: Result<Bool, Error> = await Self.offMain {
                 let wasRunning = AgentService.isInsideAppBundle && AgentService.isRunning
                 do { try AgentService.setStartAtLogin(on) } catch { return .failure(error) }

@@ -152,12 +152,14 @@ public final class SnippetLibrary {
     /// Delete All), so nothing reads or writes a replaced file. Refused while a restore or deletion is running.
     func withStore<T>(_ body: (SnippetStore) throws -> T) throws -> T {
         if DataOperationLock.isBusy(storeURL) { throw ValidationError("Keyloom is replacing or deleting its data. Try again in a moment.") }
+        let access = try DataOperationLock.crossProcessAccess(storeURL)
+        defer { withExtendedLifetime(access) {} }
         if let open = store, !(SnippetStore.fileStamp(storeURL)?.isSameFile(as: openedStamp) ?? false) {
             open.close()
             store = nil
         }
         if store == nil {
-            store = try SnippetStore(url: storeURL)
+            store = try SnippetStore(url: storeURL, coordinated: false) // revalidated under `access` on every use
             openedStamp = SnippetStore.fileStamp(storeURL)
         }
         return try body(store!)
@@ -270,4 +272,13 @@ enum DataOperationLock {
     }
 
     static func release(_ url: URL) { paths.remove(url.standardizedFileURL.path) }
+
+    /// Shared access across processes: refused while another cooperating process (the CLI's restore or repair, or
+    /// another Keyloom) maintains this database. Hold the result for the duration of the access.
+    nonisolated static func crossProcessAccess(_ storeURL: URL) throws -> DatabaseMaintenanceLock {
+        guard let lock = try DatabaseMaintenanceLock.tryAcquire(forDatabase: storeURL, .shared) else {
+            throw ValidationError(DatabaseMaintenanceLock.busyMessage)
+        }
+        return lock
+    }
 }
