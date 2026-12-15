@@ -240,7 +240,7 @@ extension SnippetRules {
 
 /// JSON interchange format for `keyloom import/export`. v2 adds opt-in variables and counters and export metadata;
 /// v1 archives (snippets and folders only) still decode.
-public struct SnippetArchive: Codable {
+public struct SnippetArchive: Codable, Sendable {
     public static let formatName = "keyloom"
     public static let currentVersion = 2
     public static let maxSnippets = 100_000

@@ -67,7 +67,9 @@ private func noteSecureInput() {
 // ignoring them would leave a stale buffer, and resetting on them would stop remote-desktop and assistive keyboards
 // (and the bench harness). Only our own marked insertion events are skipped.
 private func handleKeyDown(_ event: CGEvent) {
-    if event.getIntegerValueField(.eventSourceUserData) == selfMarker { return }
+    // Our own posted event: any user key the tap delivered before it was typed during the synchronous insertion loop, so
+    // it sits between posted chunks in the field, not after the expansion. Reset, or a later match would erase the wrong characters.
+    if event.getIntegerValueField(.eventSourceUserData) == selfMarker { engine.reset(); return }
     typingGeneration &+= 1
     noteFormInput(event)
     noteSecureInput() // also while paused, so the published notice stays current
@@ -90,12 +92,15 @@ private func handleKeyDown(_ event: CGEvent) {
         // context check as templates (typing generation, front app, pause, Secure Input, snippet unchanged; S-04).
         var matched = currentContext(for: hit.shortcut)
         matched.frontPID = InsertionContext.focusPID(keyTarget: targetPID, frontOwner: matched.frontPID)
+        let keys = pendingKeys()
         DispatchQueue.main.async {
-            if let reason = rejection(of: matched, shortcut: hit.shortcut) {
-                log.info("plain expansion dropped: \(reason.rawValue, privacy: .public)")
-                return
+            afterPendingKeys(keys) {
+                if let reason = rejection(of: matched, shortcut: hit.shortcut) {
+                    log.info("plain expansion dropped: \(reason.rawValue, privacy: .public)")
+                    return
+                }
+                expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing, target: targetPID)
             }
-            expand(deleting: hit.deleteCount, insert: hit.expansion + hit.trailing, target: targetPID)
         }
     }
 }
@@ -113,10 +118,12 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
     // the front window; otherwise (floating panels, helpers) it is unknown and typingGeneration alone guards focus.
     var matched = currentContext(for: hit.shortcut)
     matched.frontPID = InsertionContext.focusPID(keyTarget: keyTarget, frontOwner: matched.frontPID)
+    let keys = pendingKeys()
     let sources = templateSources, variables = templateVariables
     templateQueue.async {
         let (result, store) = evaluateTemplate(template, shortcut: hit.shortcut, sources: sources, variables: variables)
-        DispatchQueue.main.async {
+        let discard = { if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } } }
+        DispatchQueue.main.async { afterPendingKeys(keys, {
             if let reason = rejection(of: matched, shortcut: hit.shortcut) {
                 if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } } // nothing exposed: no gap
                 log.info("template expansion dropped before commit: \(reason.rawValue, privacy: .public)")
@@ -144,14 +151,39 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
                 let committed = CounterExposure.commit(counterTransaction(store))
                 DispatchQueue.main.async {
                     guard committed else { log.error("counter commit failed; template expansion dropped"); return }
-                    if let reason = rejection(of: matched, shortcut: hit.shortcut) {
-                        log.info("template expansion dropped after commit (counter gap): \(reason.rawValue, privacy: .public)")
-                        return
+                    afterPendingKeys(keys) {
+                        if let reason = rejection(of: matched, shortcut: hit.shortcut) {
+                            log.info("template expansion dropped after commit (counter gap): \(reason.rawValue, privacy: .public)")
+                            return
+                        }
+                        type()
                     }
-                    type()
                 }
             }
+        }, gaveUp: discard) }
+    }
+}
+
+/// keyDowns the tap has delivered (main thread).
+private var tapKeyDowns: UInt64 = 0
+
+private func pendingKeys() -> PendingKeys {
+    PendingKeys(hidKeyDowns: CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown), tapKeyDowns: tapKeyDowns)
+}
+
+/// Runs `body` once the tap has seen every key the HID layer counted since `keys` was taken (PendingKeys): a key typed
+/// right after the match is then handled first, and the caller's rejection check sees it. Bounded (about 20 ms); gives
+/// up and calls nothing if the tap doesn't catch up. Main thread.
+private func afterPendingKeys(_ keys: PendingKeys, waits: Int = 0, _ body: @escaping () -> Void, gaveUp: @escaping () -> Void = {}) {
+    switch keys.verdict(hidNow: CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown), tapNow: tapKeyDowns, waits: waits) {
+    case .caughtUp: body()
+    case .wait:
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(PendingKeys.waitMilliseconds)) {
+            afterPendingKeys(keys, waits: waits + 1, body, gaveUp: gaveUp)
         }
+    case .giveUp:
+        log.info("expansion dropped: keys typed after the shortcut didn't reach the agent in time")
+        gaveUp()
     }
 }
 
@@ -224,16 +256,18 @@ private var multilineBlocked = false
 private var terminalCheckPID: Int64 = -1
 private var terminalCheckBundle: String?
 
-/// TerminalSafety, checked before anything is erased: multi-line text into a terminal is refused, with a beep and the
+/// TerminalSafety, checked before anything is erased: text with a line break or another control character is refused in a terminal, with a beep and the
 /// published flag (the menu bar explains it). `target` is the key's target process; 0 falls back to the front window.
 func blockedInTerminal(_ text: String, target: Int64) -> Bool {
     // Single-line text (almost every expansion) costs one scan and no process lookup.
-    guard TerminalSafety.hasLineBreak(text) else { return false }
+    guard TerminalSafety.hasCommandCharacter(text) else { return false }
     let pid = target > 0 ? target : Int64(frontWindowOwnerPID() ?? 0)
     if pid != terminalCheckPID { terminalCheckPID = pid; terminalCheckBundle = bundleIdentifier(ofPID: pid) }
-    guard TerminalSafety.blocks(text, inApp: terminalCheckBundle) else { return false }
+    // Read only for such text, so the opt-in list (TerminalSafety.additionalTerminalsKey) costs nothing otherwise.
+    let optedIn = Set(UserDefaults.standard.stringArray(forKey: TerminalSafety.additionalTerminalsKey) ?? [])
+    guard TerminalSafety.blocks(text, inApp: terminalCheckBundle, additionalTerminals: optedIn) else { return false }
     engine.reset()
-    log.notice("multi-line expansion not typed: the target is a terminal") // never log shortcut or body
+    log.notice("expansion with a line break or control character not typed: the target is a terminal") // never log shortcut or body
     AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
     if !multilineBlocked { multilineBlocked = true; publishStatus() }
     return true
@@ -253,7 +287,11 @@ func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0, targe
         fputs("KeyloomAgent: match detected; PostEvent unavailable, expansion skipped\n", stderr)
         return false
     }
-    insertion.insert(deleting: count, text: text, cursorLeft: cursorLeft)
+    guard insertion.insert(deleting: count, text: text, cursorLeft: cursorLeft) else {
+        engine.reset()
+        log.error("expansion skipped: keyboard events could not be created; nothing was erased")
+        return false
+    }
     log.debug("expansion performed") // never log shortcut or body
     if multilineBlocked { multilineBlocked = false; publishStatus() }
     return true
@@ -262,6 +300,7 @@ func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0, targe
 private let callback: CGEventTapCallBack = { _, type, event, _ in
     switch type {
     case .keyDown:
+        tapKeyDowns &+= 1 // every keyDown, our own insertion included (PendingKeys compares it with the HID count)
         handleKeyDown(event)
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
         // Keys were missed while disabled: whatever was typed is stale.
@@ -329,8 +368,13 @@ private struct Snapshot {
 
 /// Opens the store, reads enabled snippets, compiles templates once (never per keystroke), collects the snippets they
 /// reference (transitively, bounded) and variables, closes the store: no connection is held between reloads.
-private func loadIndex() throws -> Snapshot {
-    let store = try SnippetStore()
+/// `quick_check` runs on the first successful open only (PERF-5): a reload is a hot path for large libraries, and a file
+/// corrupted later still fails its queries, which keeps the last good index.
+private var integrityChecked = false
+
+private func loadIndex(_ mode: SnippetStore.OpenMode = .readWrite) throws -> Snapshot {
+    let store = try SnippetStore(mode: mode, checkIntegrity: !integrityChecked)
+    integrityChecked = true
     defer { store.close() }
     let entries = try store.indexEntries()
     var compiled: [String: CompiledTemplate] = [:]
@@ -397,7 +441,9 @@ private func requestReload() {
         // per coalesced batch. The stamp is taken before reading, so a write racing the read triggers another reload.
         let stamp = SnippetStore.fileStamp()
         let result: Result<Snapshot, Error>? = stamp != nil && stamp == lastStamp ? nil : Result { try loadIndex() }
-        lastStamp = stamp // also after a failure: an unchanged corrupt file isn't re-read on every notification
+        // Also after a failure, so an unchanged corrupt file isn't re-read on every notification; but not after a
+        // transient one (a CLI restore/repair still holding the maintenance lock), so `keyloom reload` reads it again.
+        if case .failure(let e as StoreError)? = result, e.isTransient { lastStamp = nil } else { lastStamp = stamp }
         let ms = millis(since: start)
         DispatchQueue.main.async {
             reloading = false
@@ -511,7 +557,8 @@ private func processStartNs() -> UInt64? {
     return UInt64(t.tv_sec) * 1_000_000_000 + UInt64(t.tv_usec) * 1000
 }
 
-// `--diagnose`: read-only report (no permission prompts, no run loop). Listening and posting are checked separately.
+// `--diagnose`: read-only report (no permission prompts, no run loop, no agent.lock). The store opens `.readOnly`, so the
+// probe never creates, migrates or seeds the database (the app may run it during maintenance). Listening and posting are checked separately.
 if CommandLine.arguments.contains("--diagnose") {
     let listen = CGPreflightListenEventAccess()
     say("[listen] Input Monitoring preflight=\(listen)")
@@ -519,7 +566,7 @@ if CommandLine.arguments.contains("--diagnose") {
     say("[listen] listen-only event tap created=\(probe != nil)")
     if let probe { CFMachPortInvalidate(probe) }
     say("[post] PostEvent preflight=\(CGPreflightPostEventAccess())")
-    do { say("[store] \(SnippetStore.defaultURL().path): \(try loadIndex().index.count) enabled snippet(s)") } catch { say("[store] \(error)") }
+    do { say("[store] \(SnippetStore.defaultURL().path): \(try loadIndex(.readOnly).index.count) enabled snippet(s)") } catch { say("[store] \(error)") }
     exit(probe != nil ? 0 : 77)
 }
 
@@ -528,7 +575,8 @@ if CommandLine.arguments.contains("--diagnose") {
 // each other too. Exit 0: launchd's KeepAlive restarts only crashes, so a duplicate isn't relaunched.
 private let lockURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Keyloom/agent.lock")
-guard let instanceLock = InstanceLock.acquire(at: lockURL) else {
+// tryHoldAgentLock also checks that the locked file is still the one at the path (Delete All).
+guard let instanceLock = DatabaseMaintenanceLock.tryHoldAgentLock(at: lockURL) else {
     say("another KeyloomAgent is already running; exiting.")
     exit(0)
 }
@@ -592,10 +640,13 @@ let loadStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 notify_register_check(ChangeNotification.agentReloaded, &stateToken)
 lastStamp = SnippetStore.fileStamp() // before any reload is queued
 do { install(try loadIndex(), loadMs: millis(since: loadStart)) } catch {
+    if (error as? StoreError)?.isTransient == true { lastStamp = nil } // a CLI restore/repair: `keyloom reload` retries
     log.error("initial load failed: \(String(describing: error), privacy: .public)")
     say("initial snippet load failed, starting with no snippets: \(error)")
 }
 notify_register_dispatch(ChangeNotification.snippetsChanged, &changeToken, DispatchQueue.main) { _ in requestReload() }
+// The first call in a process takes tens of milliseconds (PERF-10): pay it at launch, not on the first keystroke.
+secureInputActive = IsSecureEventInputEnabled()
 
 // Context changes (input source, screen lock, sleep/wake): drop what was typed and invalidate pending template results.
 inputMethodActive = selectedInputSourceIsInputMethod()

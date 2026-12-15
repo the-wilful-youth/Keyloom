@@ -136,6 +136,35 @@ public struct InsertionContext: Equatable, Sendable {
     }
 }
 
+/// The listen-only tap can neither hold keys back nor see keys still queued in the window server. A key typed within a
+/// few milliseconds after a match can therefore reach the app after the agent decided to erase the shortcut, so the
+/// expansion erases the wrong characters (V-03).
+///
+/// This guard compares how many keyDowns the HID layer has counted since the match with how many the tap has seen. Until
+/// the tap has caught up, the agent waits briefly; once it has, the usual `typingContinued` rejection applies to the new
+/// key. If it never catches up (for example, another event tap swallowed the key), the expansion is dropped instead of
+/// risking a wrong erase. Without an active tap (Accessibility), it can't close the race completely: keys reaching the
+/// HID layer before the matched key was handled are already in the baseline.
+public struct PendingKeys: Equatable, Sendable {
+    /// `CGEventSourceCounterForEventType(.hidSystemState, .keyDown)` at match time (wraps).
+    public var hidKeyDowns: UInt32
+    /// keyDowns the tap had delivered at match time, the agent's own included.
+    public var tapKeyDowns: UInt64
+
+    public init(hidKeyDowns: UInt32, tapKeyDowns: UInt64) { self.hidKeyDowns = hidKeyDowns; self.tapKeyDowns = tapKeyDowns }
+
+    public enum Verdict: Equatable, Sendable { case caughtUp, wait, giveUp }
+
+    public static let maxWaits = 5
+    public static let waitMilliseconds = 4
+
+    public func verdict(hidNow: UInt32, tapNow: UInt64, waits: Int) -> Verdict {
+        let pressed = UInt64(hidNow &- hidKeyDowns)
+        if pressed <= tapNow &- tapKeyDowns { return .caughtUp } // posted or session-level keys only make the tap count higher
+        return waits < Self.maxWaits ? .wait : .giveUp
+    }
+}
+
 /// Per-application exclusions, consulted on every keystroke. The pid → bundle id lookup runs only when the target
 /// process changes and only while something is excluded, so with no exclusions a keystroke costs one `isEmpty`.
 public struct AppExclusions: Sendable {

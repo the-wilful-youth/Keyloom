@@ -15,7 +15,7 @@ public struct AgentStatus: Equatable, Sendable {
     /// Secure Input was on when the agent last looked (keystroke, click, screen unlock): macOS withholds keys from the
     /// tap, so nothing expands. Flag value 32; publishers older than beta.2 never set it.
     public var secureInputActive: Bool
-    /// The last expansion was multi-line text aimed at a terminal and was not typed (TerminalSafety); cleared by the
+    /// The last expansion had a line break or control character, was aimed at a terminal and was not typed (TerminalSafety); cleared by the
     /// next expansion that is typed. Flag value 64; publishers older than beta.2 never set it.
     public var multilineBlocked: Bool
 

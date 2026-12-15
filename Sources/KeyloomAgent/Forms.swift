@@ -33,14 +33,18 @@ private var pendingForm = PendingForm<FormJob>()
 var formGeneration: UInt64 = 0
 /// Target of the open form, 0 when none: the only per-event cost while no form is open is this comparison.
 private var formTargetPID: Int64 = 0
+/// Targets of submitted forms still evaluating or waiting for focus (pid → count). Without it, a second form opened
+/// during that wait replaced `formTargetPID`, so typing back in the first app no longer invalidated its result, which
+/// could then erase the newly typed characters instead of the shortcut.
+private var submittedTargets: [Int64: Int] = [:]
 
 private func monotonicNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep
 
 /// Called from the tap for every user keystroke and click.
 func noteFormInput(_ event: CGEvent) {
-    guard formTargetPID != 0 else { return }
+    guard formTargetPID != 0 || !submittedTargets.isEmpty else { return }
     let target = event.getIntegerValueField(.eventTargetUnixProcessID)
-    if target == 0 || target == formTargetPID { formGeneration &+= 1 }
+    if target == 0 || target == formTargetPID || submittedTargets[target] != nil { formGeneration &+= 1 }
 }
 
 /// A match of an interactive template: nothing is erased, the shortcut stays typed while the form is open. A new
@@ -93,7 +97,9 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
         pendingForm.reopen(id)
         reply(FormOutcome.invalid.rawValue, "\(field.label ?? field.name): \(errors[field.name] ?? "")", nil); return
     }
+    submittedTargets[job.targetPID, default: 0] += 1
     func finish(_ outcome: FormOutcome, _ message: String? = nil, _ text: String? = nil) {
+        if let n = submittedTargets[job.targetPID] { submittedTargets[job.targetPID] = n > 1 ? n - 1 : nil }
         pendingForm.finish(id)
         if pendingForm.pending(now: monotonicNs()) == nil { formTargetPID = 0 }
         reply(outcome.rawValue, message, text)
@@ -119,7 +125,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
                     let left = out.cursorFromEnd.map { $0 + job.hit.trailing.count } ?? 0
                     guard expand(deleting: job.hit.deleteCount, insert: out.text + job.hit.trailing, cursorLeft: left,
                                  target: job.targetPID) else {
-                        // Multi-line into a terminal (or no PostEvent): nothing erased, so offer the text for pasting.
+                        // Refused in a terminal, no PostEvent, or events not built: nothing erased, so offer the text for pasting.
                         log.info("form expansion not typed, offered for copying")
                         finish(.contextLost, nil, out.text); return
                     }

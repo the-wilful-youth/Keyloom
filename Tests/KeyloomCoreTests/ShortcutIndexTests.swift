@@ -40,6 +40,17 @@ private func typed(_ s: String, capacity: Int = 64) -> TypingBuffer {
     #expect(idx.rejected.count == 4)
 }
 
+/// A row that bypassed write validation must not be typed unbounded (S-02) or erase the shortcut for nothing.
+@Test func rejectsEmptyAndOverlongBodies() {
+    let idx = ShortcutIndex(["/empty": "", "/long": String(repeating: "a", count: SnippetRules.maxContentLength + 1),
+                             "/marks": "e" + String(repeating: "\u{301}", count: SnippetRules.maxContentUTF16),
+                             "/max": String(repeating: "a", count: SnippetRules.maxContentLength)])
+    #expect(idx.count == 1)
+    #expect(Set(idx.rejected) == ["/empty", "/long", "/marks"])
+    #expect(idx.match(typed("/max"))?.shortcut == "/max")
+    #expect(idx.match(typed("/long")) == nil)
+}
+
 @Test func unicodeShortcutsAndBodies() {
     let idx = ShortcutIndex([";café": "☕️ 👩‍💻"])
     #expect(idx.match(typed("x;café"))?.expansion == "☕️ 👩‍💻")
