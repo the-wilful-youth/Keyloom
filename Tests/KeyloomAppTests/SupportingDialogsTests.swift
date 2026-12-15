@@ -4,6 +4,25 @@ import Testing
 
 @Suite
 struct SupportingDialogsTests {
+    @MainActor @Test func updateActionExplainsCheckingAndDownloading() {
+        #expect(UpdateFlow.actionTitle(.idle) == "Check for Updates…")
+        #expect(UpdateFlow.actionTitle(.checking) == "Checking for Updates…")
+        #expect(UpdateFlow.actionTitle(.downloading) == "Downloading Update…")
+    }
+
+    @Test func archiveDestinationRejectsDirectoryAliasesAndAllowsSiblings() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let protected = directory.appendingPathComponent("Keyloom", isDirectory: true)
+        try files.createDirectory(at: protected, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: directory) }
+        let alias = directory.appendingPathComponent("alias")
+        try files.createSymbolicLink(at: alias, withDestinationURL: protected)
+        #expect(ArchiveTransfer.isInsideDataDirectory(alias.appendingPathComponent("backup.sqlite3"), directories: [protected]))
+        #expect(ArchiveTransfer.isInsideDataDirectory(directory.appendingPathComponent("KEYLOOM/file"), directories: [protected]))
+        #expect(!ArchiveTransfer.isInsideDataDirectory(directory.appendingPathComponent("Keyloom-backups/file"), directories: [protected]))
+    }
+
     @Test func recoveryCodeIsMaskedUntilRevealed() {
         let code = "ABCD-1234-wxyz"
         #expect(RecoveryCodeDisplay.masked(code) == "••••-••••-••••")

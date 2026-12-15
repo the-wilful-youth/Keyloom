@@ -40,7 +40,7 @@ private struct SnippetRowsSample: View {
     var body: some View {
         List(selection: $selection) {
             Section(MainWindow.listSummary(count: rows.count, searching: false)) {
-                ForEach(rows, id: \.id) { SnippetRow(snippet: $0) }
+                ForEach(rows, id: \.id) { SnippetRow(snippet: $0, isSelected: selection == $0.id) }
             }
         }
         .frame(width: 280, height: 260)

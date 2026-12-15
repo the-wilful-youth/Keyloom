@@ -66,21 +66,17 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     // An unknown stored value falls back to General.
     @AppStorage(SettingsCategory.storageKey) private var category = SettingsCategory.general
+    @ScaledMetric(relativeTo: .body) private var preferredSidebarWidth = 220.0
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(SettingsCategory.allCases, selection: Binding(get: { category }, set: { if let new = $0 { category = new } })) { item in
-                Label {
-                    Text(item.title)
-                } icon: {
-                    Image(systemName: item.symbol).font(.system(size: 15)).frame(width: 22, height: 22)
-                }
-                .padding(.vertical, model.settings.interfaceDensity.rowVerticalPadding - 2)
-                .tag(item)
+                SettingsCategoryLabel(category: item, isSelected: category == item)
+                    .padding(.vertical, model.settings.interfaceDensity.rowVerticalPadding - 2)
+                    .tag(item)
             }
-            // M2 proportions (sidebar ≈ 23% of the window). "Background Agent" measures 112 pt at 13 pt; with the
-            // 22 pt icon column and list insets it needs ≈ 180 pt, so 220 keeps room to spare.
-            .navigationSplitViewColumnWidth(min: 220, ideal: 220, max: 220)
+            // Keep the M2 proportions at the default size. If the column is narrow or labels scale, let them wrap.
+            .navigationSplitViewColumnWidth(min: 220, ideal: min(max(preferredSidebarWidth, 220), 320), max: 320)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             // Also set on the detail (SPEC §6.3 fallback) so a category name can never take over the window title.
@@ -108,6 +104,28 @@ struct SettingsView: View {
         case .privacy: PrivacySettings { category = .expansion }
         case .data: TransferSettings()
         case .about: AboutSettings()
+        }
+    }
+}
+
+private struct SettingsCategoryLabel: View {
+    let category: SettingsCategory
+    let isSelected: Bool
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
+        Label {
+            Text(category.title)
+                .font(.body)
+                .foregroundStyle(foreground.primary)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: category.symbol)
+                .font(.system(size: 15))
+                .frame(width: 22, height: 22)
+                .foregroundStyle(isSelected ? foreground.primary : AnyShapeStyle(.tint))
         }
     }
 }
@@ -347,6 +365,7 @@ private struct AgentSettings: View {
                     Toggle("Start expansion automatically at login", isOn: Binding(
                         get: { agent.startsAtLogin }, set: { agent.setStartAtLogin($0) }))
                         .labelsHidden()
+                        .disabled(model.isReplacingLocalData)
                 }
                 if agent.loginStatus == .requiresApproval || agent.installStatus == .requiresApproval {
                     InlineFeedback("Approve Keyloom in System Settings → General → Login Items.", tone: .warning)
@@ -368,8 +387,8 @@ private struct AgentSettings: View {
             }
             Section("Controls") {
                 HStack {
-                    Button("Start") { agent.start() }.prominentButton(enabled: !agent.isRunning)
-                    Button("Restart") { agent.restart() }.buttonStyle(.bordered).disabled(!agent.isRunning)
+                    Button("Start") { agent.start() }.prominentButton(enabled: !agent.isRunning && !model.isReplacingLocalData)
+                    Button("Restart") { agent.restart() }.buttonStyle(.bordered).disabled(!agent.isRunning || model.isReplacingLocalData)
                     Button("Stop…") { AgentStopConfirmation.run(agent) }.buttonStyle(.bordered).disabled(!agent.isRunning)
                 }
                 if let error = agent.lastError { InlineFeedback(error, tone: .warning) }
@@ -433,9 +452,15 @@ private struct TransferSettings: View {
     @State private var format: ImportFormat?
     @State private var exporting = false
     @State private var includeSensitive = false
+    @State private var pendingExport: ExportRequest?
 
     var body: some View {
         SettingsPage(category: .data) {
+            if let operation = model.dataOperation {
+                Section {
+                    ProgressView(ArchiveTransfer.progressTitle(operation)).controlSize(.small)
+                }
+            }
             Section {
                 Picker("Format", selection: $format) {
                     Text("Detect automatically").tag(ImportFormat?.none)
@@ -447,6 +472,7 @@ private struct TransferSettings: View {
                     Text("Text Blaze (not supported yet)").tag(ImportFormat?.some(.textblaze))
                 }
                 Button("Import Snippets…") { ArchiveTransfer.runImport(format: format) }
+                    .disabled(model.dataOperation != nil)
             } header: {
                 Text("Import")
             } footer: {
@@ -454,6 +480,7 @@ private struct TransferSettings: View {
             }
             Section {
                 Button("Export Snippets…") { exporting = true }
+                    .disabled(model.dataOperation != nil)
             } header: {
                 Text("Export")
             } footer: {
@@ -461,12 +488,14 @@ private struct TransferSettings: View {
             }
             Section {
                 Button("Back Up Now…") { ArchiveTransfer.runBackup(includeSensitive: includeSensitive) }
+                    .disabled(model.dataOperation != nil)
                 Toggle("Include sensitive variables", isOn: $includeSensitive)
                 Button("Restore from Backup…") { ArchiveTransfer.runRestore(model: model) }
+                    .disabled(model.dataOperation != nil)
             } header: {
                 Text("Backup")
             } footer: {
-                caption("A backup is a complete copy of the database. Restoring replaces your library and keeps the current one next to it. Pausing expansion while restoring is recommended.")
+                caption("Restoring stops the expansion agent, replaces your library and keeps the previous database next to it.")
             }
             Section {
                 LabeledContent("Database") {
@@ -479,18 +508,32 @@ private struct TransferSettings: View {
             Section {
                 Button("Delete All Local Data…", role: .destructive) { ArchiveTransfer.runDeleteAll(model: model) }
                     .buttonStyle(.bordered)
+                    .disabled(model.dataOperation != nil)
             } header: {
                 Text("Remove data")
             } footer: {
                 caption("Removes every snippet, variable, counter and kept backup from this Mac, after stopping the agent. Export first if you might want them back.")
             }
         }
-        .sheet(isPresented: $exporting) { ExportSheet() }
+        .sheet(isPresented: $exporting, onDismiss: {
+            guard let request = pendingExport else { return }
+            pendingExport = nil
+            ArchiveTransfer.runExport(scope: request.scope, format: request.format,
+                                      variables: request.variables, counters: request.counters)
+        }) { ExportSheet { pendingExport = $0 } }
     }
+}
+
+private struct ExportRequest {
+    let scope: ArchiveService.ExportScope
+    let format: ArchiveService.ExportFormat
+    let variables: Set<String>
+    let counters: Bool
 }
 
 /// Export choices: scope, format, opt-in variables (sensitive ones only when ticked) and counters.
 private struct ExportSheet: View {
+    let onExport: (ExportRequest) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var library = SnippetLibrary(notifies: false)
     @State private var data = TemplateData(notifies: false)
@@ -512,9 +555,13 @@ private struct ExportSheet: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Export…") {
-                    let target: ArchiveService.ExportScope = scope == 1 ? .folder(folder!) : scope == 2 ? .snippets(chosen) : .all
+                    if scope == 1 && folder == nil { return }
+                    let target: ArchiveService.ExportScope
+                    if scope == 1, let folder { target = .folder(folder) }
+                    else if scope == 2 { target = .snippets(chosen) }
+                    else { target = .all }
+                    onExport(ExportRequest(scope: target, format: format, variables: variables, counters: counters))
                     dismiss()
-                    ArchiveTransfer.runExport(scope: target, format: format, variables: variables, counters: counters)
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled((scope == 1 && folder == nil) || (scope == 2 && chosen.isEmpty))
@@ -597,7 +644,7 @@ struct AboutSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent("Licence", value: "Apache License 2.0")
                 SettingsRow(title: "Updates", description: "Keyloom checks only when you ask.") {
-                    Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
+                    Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
                         .disabled(model.updates.state != .idle)
                 }
             }

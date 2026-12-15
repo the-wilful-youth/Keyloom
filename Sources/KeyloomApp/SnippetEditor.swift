@@ -11,10 +11,15 @@ struct SnippetEditor: View {
     @Bindable var editor: EditorModel
     let library: SnippetLibrary
     let onDelete: () -> Void
+    var openInspector: () -> Void = {}
+    var inlineInspector: Binding<Bool> = .constant(false)
+    var inspectorSheet: Binding<Bool> = .constant(false)
+    var inspectorMaxWidth: CGFloat = 360
     @State private var textController = TemplateTextController()
     @State private var showHelp = false
+    @State private var showPreviewSheet = false
+    @State private var confirmRevert = false
     @State private var trial: FormSession?
-    @AppStorage("editor.inspectorShown") private var showInspector = false
     @AppStorage("editor.previewShown") private var showPreview = true
     /// Line-number gutter for templates; off by default. Stored here (the view), never in Commands/App.
     @AppStorage("editor.lineNumbers") private var showLineNumbers = false
@@ -30,31 +35,54 @@ struct SnippetEditor: View {
         let conflict = editor.conflictMessage(in: library)
         let canSave = editor.canSave(in: library)
         // The action bar sits in the bottom safe area, outside the stack, so no content can push it off.
-        // The GeometryReader only caps the preview so the text keeps its 80 pt at the 760 × 480 minimum window.
+        // Budget the preview after the controls and bounded feedback have taken their space.
         GeometryReader { geo in
+            let short = geo.size.height < 420
             VStack(spacing: 0) {
-                header(conflict: conflict).measuringHeight()
-                modeRow.measuringHeight()
+                header(conflict: conflict, compactHeight: short).measuringHeight()
+                modeRow(bottomSpacing: short ? DesignSpacing.small : density.contentSpacing).measuringHeight()
                 editorContainer
                     .padding(.horizontal, DesignSpacing.large)
-                    .frame(minHeight: 80, maxHeight: .infinity)
+                    .frame(minHeight: Self.minimumTextHeight, maxHeight: .infinity)
                     .layoutPriority(1)
-                statusLine.measuringHeight()
-                previewCard(maxContentHeight: Self.previewContentCap(availableHeight: geo.size.height,
-                                                                     fixedPartsHeight: fixedPartsHeight))
-                    .padding(.horizontal, DesignSpacing.large)
-                    .padding(.top, density.contentSpacing)
-                    .padding(.bottom, DesignSpacing.standard)
+                statusLine(conflict: conflict).measuringHeight()
+                previewArea(availableHeight: geo.size.height)
             }
             .onPreferenceChange(FixedPartsHeightKey.self) { fixedPartsHeight = $0 }
         }
         .background(DesignColor.window)
-        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar(conflict: conflict, canSave: canSave) }
-        .inspector(isPresented: $showInspector) {
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar(canSave: canSave) }
+        .inspector(isPresented: inlineInspector) {
             EditorInspector(editor: editor, library: library, trial: $trial)
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
+                .inspectorColumnWidth(min: 220, ideal: WorkspaceLayout.inspectorIdeal, max: inspectorMaxWidth)
+        }
+        .sheet(isPresented: $showPreviewSheet) { previewSheet }
+        .sheet(isPresented: inspectorSheet) {
+            EditorInspector(editor: editor, library: library, trial: $trial)
+                .environment(\.interfaceDensity, density)
+                .frame(minWidth: 360, idealWidth: 440, minHeight: 300, idealHeight: 408)
+                .safeAreaInset(edge: .bottom) {
+                    HStack {
+                        Text("Snippet Inspector").font(DesignType.sectionHeading)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("Done") { inspectorSheet.wrappedValue = false }
+                            .keyboardShortcut(.cancelAction)
+                    }
+                    .padding(DesignSpacing.medium)
+                    .background(.bar)
+                }
         }
         .navigationTitle(Self.title(name: editor.draft.name, shortcut: editor.draft.shortcut))
+        .alert("Revert unsaved changes?", isPresented: $confirmRevert) {
+            Button("Revert Changes", role: .destructive) {
+                if editor.canRevert { editor.revert(from: library) }
+            }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Your unsaved changes to this snippet will be discarded. This action cannot be undone.")
+        }
         .onAppear {
             // New snippet or duplicate: the shortcut is the one thing that must be chosen. Deferred one turn so the
             // field exists in the window before it is focused.
@@ -70,19 +98,33 @@ struct SnippetEditor: View {
         return !name.isEmpty ? name : !shortcut.isEmpty ? shortcut : "New Snippet"
     }
 
-    /// Preview content height: 132 pt, less whatever the editor's other parts need (the measured header, mode row and
-    /// status line, text 80, card chrome and padding ≈ 84), but never under 40 pt.
-    static func previewContentCap(availableHeight: CGFloat, fixedPartsHeight: CGFloat) -> CGFloat {
-        min(132, max(40, availableHeight - fixedPartsHeight - 164))
+    private static let minimumTextHeight: CGFloat = 40
+    private static let minimumPreviewContentHeight: CGFloat = 24
+
+    private static func previewChromeHeight(density: InterfaceDensity) -> CGFloat {
+        28 + 2 * density.cardPadding + 2 * density.contentSpacing + DesignSpacing.standard
+    }
+
+    /// Give the editor an 80 pt target before growing the preview.
+    static func previewContentCap(availableHeight: CGFloat, fixedPartsHeight: CGFloat,
+                                  density: InterfaceDensity = .balanced) -> CGFloat {
+        let contentHeight = availableHeight - fixedPartsHeight - 80 - previewChromeHeight(density: density)
+        return min(132, max(minimumPreviewContentHeight, contentHeight))
+    }
+
+    /// When even the smallest inline preview would crowd the editor, offer the same preview in a sheet.
+    static func previewFitsInline(availableHeight: CGFloat, fixedPartsHeight: CGFloat, density: InterfaceDensity) -> Bool {
+        availableHeight - fixedPartsHeight - minimumTextHeight >= previewChromeHeight(density: density) + minimumPreviewContentHeight
     }
 
     // MARK: header
 
-    private func header(conflict: String?) -> some View {
+    private func header(conflict: String?, compactHeight: Bool) -> some View {
         VStack(alignment: .leading, spacing: DesignSpacing.small) {
             let folderName = library.folder(editor.draft.folderID)?.name ?? "Unfiled"
-            Button { showInspector = true } label: {
+            Button(action: openInspector) {
                 Label(folderName, systemImage: editor.draft.folderID == nil ? "tray" : "folder")
+                    .lineLimit(1)
             }
             .buttonStyle(.borderless)
             .font(DesignType.body).foregroundStyle(.secondary)
@@ -109,21 +151,24 @@ struct SnippetEditor: View {
                     Spacer(minLength: DesignSpacing.medium)
                     enabledToggle
                 }
-                VStack(alignment: .leading, spacing: DesignSpacing.small) { shortcutField; triggerPicker; enabledToggle }
+                VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                    HStack(spacing: DesignSpacing.medium) { shortcutField; enabledToggle }
+                    triggerPicker
+                }
             }
             // Next to the shortcut it concerns.
-            if let message = conflict ?? shortcutProblem { InlineFeedback(message, tone: .warning) }
+            if let message = conflict ?? shortcutProblem { editorFeedback(message, tone: .warning) }
         }
         .padding(.horizontal, DesignSpacing.large)
-        .padding(.top, 20)
-        .padding(.bottom, density.contentSpacing)
+        .padding(.top, compactHeight ? DesignSpacing.medium : 20)
+        .padding(.bottom, compactHeight ? DesignSpacing.small : density.contentSpacing)
     }
 
     private var shortcutField: some View {
         TextField("Shortcut", text: $editor.draft.shortcut, prompt: Text("Shortcut"))
             .font(DesignType.shortcut)
             .textFieldStyle(.roundedBorder)
-            .frame(width: 240)
+            .frame(idealWidth: 240, maxWidth: 240)
             .focused($focus, equals: .shortcut)
     }
 
@@ -146,27 +191,61 @@ struct SnippetEditor: View {
 
     // MARK: mode row, editor container and status
 
-    private var modeRow: some View {
-        HStack(spacing: DesignSpacing.small) {
-            ModeSegmentedControl(isTemplate: $editor.draft.isTemplate)
-                .fixedSize()
-            Spacer(minLength: DesignSpacing.small)
-            if editor.draft.isTemplate {
-                insertMenu
-                Toggle(isOn: $showLineNumbers) { Label("Show line numbers", systemImage: "list.number") }
-                    .toggleStyle(.button)
-                    .labelStyle(.iconOnly)
-                    .help(showLineNumbers ? "Hide line numbers" : "Show line numbers")
-                Button { showHelp = true } label: { Label("Template Help", systemImage: "questionmark.circle") }
-                    .labelStyle(.iconOnly)
-                    .help("Template syntax")
-                    .popover(isPresented: $showHelp) { TemplateHelp().frame(width: 440, height: 480) }
+    private func modeRow(bottomSpacing: CGFloat) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignSpacing.small) {
+                modeSelector
+                Spacer(minLength: DesignSpacing.small)
+                if editor.draft.isTemplate { templateTools(compact: false) }
+            }
+            HStack(spacing: DesignSpacing.small) {
+                modeSelector
+                Spacer(minLength: DesignSpacing.small)
+                if editor.draft.isTemplate { templateTools(compact: true) }
+            }
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                modeSelector
+                if editor.draft.isTemplate { templateTools(compact: true) }
+            }
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                Picker("Snippet Type", selection: $editor.draft.isTemplate) {
+                    Text("Plain text").tag(false)
+                    Text("Dynamic template").tag(true)
+                }
+                if editor.draft.isTemplate { templateTools(compact: true) }
             }
         }
         .buttonStyle(.borderless)
         .frame(minHeight: 28)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DesignSpacing.large)
-        .padding(.bottom, density.contentSpacing)
+        .padding(.bottom, bottomSpacing)
+        .popover(isPresented: $showHelp) { TemplateHelp().frame(width: 440, height: 480) }
+    }
+
+    private var modeSelector: some View {
+        ModeSegmentedControl(isTemplate: $editor.draft.isTemplate).fixedSize()
+    }
+
+    private func templateTools(compact: Bool) -> some View {
+        let count = editor.fields.count
+        let fieldsTitle = count == 0 ? "Form fields" : "\(count) form field\(count == 1 ? "" : "s")"
+        return HStack(spacing: DesignSpacing.small) {
+            insertMenu(compact: compact)
+            Toggle(isOn: $showLineNumbers) { Label("Show line numbers", systemImage: "list.number") }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .help(showLineNumbers ? "Hide line numbers" : "Show line numbers")
+            Button { showHelp = true } label: { Label("Template Help", systemImage: "questionmark.circle") }
+                .labelStyle(.iconOnly)
+                .help("Template syntax")
+            Button(action: openInspector) {
+                if compact { Label(fieldsTitle, systemImage: "list.bullet.rectangle").labelStyle(.iconOnly) }
+                else { Label(fieldsTitle, systemImage: "list.bullet.rectangle") }
+            }
+            .help("Show form fields in the inspector")
+        }
+        .fixedSize()
     }
 
     /// One NSTextView for both modes: switching type keeps the text view, its caret and its undo history.
@@ -205,13 +284,30 @@ struct SnippetEditor: View {
         isTemplate ? "Type text and add {expressions} with Insert." : "Type the text Keyloom should insert."
     }
 
-    /// Template validation, directly under the text it describes; nothing when there is no problem.
-    @ViewBuilder private var statusLine: some View {
+    /// Feedback has its own bounded scrolling area when messages exceed the space for a couple of lines.
+    private func editorFeedback(_ message: String, tone: InlineFeedback<EmptyView>.Tone) -> some View {
+        ViewThatFits(in: .vertical) {
+            InlineFeedback(message, tone: tone)
+            ScrollView {
+                InlineFeedback(message, tone: tone)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 36)
+        }
+        .frame(maxHeight: 36, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func statusLine(conflict: String?) -> some View {
         Group {
-            if let error = editor.templateError {
-                InlineFeedback(error, tone: .error)
+            if let error = editor.saveError {
+                editorFeedback(error, tone: .error)
+            } else if let error = editor.templateError {
+                editorFeedback(error, tone: .error)
             } else if case let missing = editor.missingReferences(in: library), !missing.isEmpty {
-                InlineFeedback("Not found yet: \(missing.joined(separator: ", ")). Expansion fails until they exist.", tone: .warning)
+                editorFeedback("Not found yet: \(missing.joined(separator: ", ")). Expansion fails until they exist.", tone: .warning)
+            } else if editor.isDirty, conflict == nil, shortcutProblem == nil, let problem = editor.validationMessage {
+                editorFeedback(problem, tone: .information)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,6 +316,45 @@ struct SnippetEditor: View {
     }
 
     // MARK: preview
+
+    @ViewBuilder private func previewArea(availableHeight: CGFloat) -> some View {
+        if !showPreviewSheet && Self.previewFitsInline(availableHeight: availableHeight, fixedPartsHeight: fixedPartsHeight, density: density) {
+            previewCard(maxContentHeight: Self.previewContentCap(availableHeight: availableHeight,
+                                                                 fixedPartsHeight: fixedPartsHeight, density: density))
+                .padding(.horizontal, DesignSpacing.large)
+                .padding(.top, density.contentSpacing)
+                .padding(.bottom, DesignSpacing.standard)
+        } else {
+            Button { showPreviewSheet = true } label: {
+                Label("Expansion preview…", systemImage: "rectangle.on.rectangle")
+            }
+            .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DesignSpacing.large)
+            .padding(.vertical, DesignSpacing.small)
+        }
+    }
+
+    private var previewSheet: some View {
+        VStack(alignment: .leading, spacing: density.contentSpacing) {
+            HStack {
+                Text("Expansion preview").font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if editor.draft.isTemplate { PreviewValuesPicker(live: $editor.livePreview) }
+            }
+            ScrollView {
+                previewContent
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(DesignSpacing.medium)
+            }
+            .containerSurface(DesignColor.inset)
+            Button("Done") { showPreviewSheet = false }
+                .keyboardShortcut(.cancelAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(DesignSpacing.large)
+        .frame(width: 440, height: 300)
+    }
 
     /// Collapsed, nothing is evaluated (PreviewCard builds content only while expanded). Expanded, the same
     /// side-effect-free previews as before: counters are only peeked, and the clipboard is read only with Live values.
@@ -284,41 +419,65 @@ struct SnippetEditor: View {
 
     // MARK: actions
 
-    /// Saved state (with when), the reason Save is unavailable, save errors; then Delete, Revert and Save (⌘S).
-    private func actionBar(conflict: String?, canSave: Bool) -> some View {
-        ActionBar {
-            if let error = editor.saveError {
-                InlineFeedback(error, tone: .error)
-            } else if editor.isDirty, conflict == nil, shortcutProblem == nil, editor.templateError == nil,
-                      let problem = editor.validationMessage {
-                InlineFeedback(problem, tone: .information)
-            } else {
-                let status = Self.saveStatus(isNew: editor.isNew, isDirty: editor.isDirty)
-                // Formatted on render only (no timer): it can be stale until the next update, which is acceptable.
-                let modified = !editor.isNew && !editor.isDirty
-                    ? " · Last modified \(Self.lastModifiedText(editor.original.modifiedAt, relativeTo: .now))" : ""
-                Label {
-                    Text(status.text + modified).lineLimit(1)
-                } icon: {
-                    Image(systemName: status.symbol)
-                        .foregroundStyle(editor.isNew ? AnyShapeStyle(.secondary)
-                                         : editor.isDirty ? AnyShapeStyle(DesignColor.accent) : AnyShapeStyle(DesignColor.success))
-                }
-                .font(DesignType.secondary).foregroundStyle(.secondary)
+    /// The primary actions keep their full labels and status wraps onto its own row if necessary.
+    private func actionBar(canSave: Bool) -> some View {
+        // Formatted once on render, with no timer.
+        let modified = !editor.isNew && !editor.isDirty
+            ? " · Last modified \(Self.lastModifiedText(editor.original.modifiedAt, relativeTo: .now))" : ""
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignSpacing.small) {
+                saveStatusLabel(modified: modified, showLastModified: true).fixedSize()
+                Spacer(minLength: DesignSpacing.small)
+                editorButtons(canSave: canSave)
             }
-        } trailing: {
+            HStack(spacing: DesignSpacing.small) {
+                saveStatusLabel(modified: modified, showLastModified: false).fixedSize()
+                Spacer(minLength: DesignSpacing.small)
+                editorButtons(canSave: canSave)
+            }
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                saveStatusLabel(modified: modified, showLastModified: true)
+                editorButtons(canSave: canSave).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, DesignSpacing.standard)
+        .padding(.vertical, DesignSpacing.extraSmall)
+        .frame(minHeight: 40 + density.contentSpacing)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func saveStatusLabel(modified: String, showLastModified: Bool) -> some View {
+        let status = Self.saveStatus(isNew: editor.isNew, isDirty: editor.isDirty)
+        return Label {
+            Text(status.text + (showLastModified ? modified : ""))
+        } icon: {
+            Image(systemName: status.symbol)
+                .foregroundStyle(editor.isNew ? AnyShapeStyle(.secondary)
+                                 : editor.isDirty ? AnyShapeStyle(DesignColor.accent) : AnyShapeStyle(DesignColor.success))
+        }
+        .font(DesignType.secondary)
+        .foregroundStyle(.secondary)
+        .help(status.text + modified)
+    }
+
+    private func editorButtons(canSave: Bool) -> some View {
+        HStack(spacing: DesignSpacing.small) {
             Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
                 .buttonStyle(.bordered)
                 .accessibilityLabel(editor.isNew ? "Discard new snippet" : "Delete snippet")
                 .help(editor.isNew ? "Discard this new snippet" : "Delete snippet")
-            Button("Revert") { editor.revert(from: library) }
+            Button("Revert") {
+                if editor.canRevert { confirmRevert = true }
+            }
                 .buttonStyle(.bordered)
-                .disabled(!editor.isDirty)
+                .disabled(!editor.canRevert)
             // ⌘S is bound once, by Snippet → Save in the menu bar (enabled exactly when this button is).
             Button("Save") { editor.save(in: library) }
                 .prominentButton(enabled: canSave)
                 .help("Save (\(KeyboardShortcutIndicator(shortcut: .save).notation))")
         }
+        .fixedSize()
     }
 
     /// The action bar's quiet state line; no pop-up confirms a routine save.
@@ -338,7 +497,7 @@ struct SnippetEditor: View {
     // MARK: insert menu
 
     /// Grouped by purpose; every token comes from TemplateInsertions (each one compiles: KeyloomAppTests).
-    private var insertMenu: some View {
+    private func insertMenu(compact: Bool) -> some View {
         Menu {
             ForEach(TemplateInsertions.groups, id: \.title) { group in
                 Section(group.title) {
@@ -354,7 +513,8 @@ struct SnippetEditor: View {
             }
             OtherSnippetMenu(library: library, excludedID: editor.snippetID, controller: textController)
         } label: {
-            Label("Insert", systemImage: "plus.square")
+            if compact { Label("Insert", systemImage: "plus.square").labelStyle(.iconOnly) }
+            else { Label("Insert", systemImage: "plus.square") }
         }
         .menuStyle(.button)
         .menuIndicator(.visible)
@@ -852,8 +1012,8 @@ struct SnippetCommands {
     var delete: (() -> Void)?
     var find: () -> Void
     var newFolder: () -> Void
-    /// A snippet editor is shown (enables View → Show/Hide Inspector).
-    var editorShown = false
+    var toggleInspector: (() -> Void)?
+    var inspectorVisible = false
 }
 
 private struct SnippetCommandsKey: FocusedValueKey { typealias Value = SnippetCommands }

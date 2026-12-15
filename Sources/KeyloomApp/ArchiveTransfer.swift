@@ -1,17 +1,33 @@
 import AppKit
 import KeyloomAppModel
+import KeyloomStorage
 import UniformTypeIdentifiers
 
 /// Native panels and alerts around ArchiveService / LocalData / UpdateChecker (KeyloomAppModel), which hold the logic.
 @MainActor
 enum ArchiveTransfer {
+    static func progressTitle(_ operation: AppModel.DataOperation) -> String {
+        switch operation {
+        case .restoring: return "Restoring Backup…"
+        case .deletingAllData: return "Deleting Local Data…"
+        case .transferringArchive: return "Working with Archive…"
+        }
+    }
+
     static func runImport(format: ImportFormat?) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.message = "Choose a file to import: a Keyloom export, CSV/TSV, Espanso YAML or macOS text replacements"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await previewImport(from: url, format: format) }
+    }
+
+    private static func previewImport(from url: URL, format: ImportFormat?) async {
+        let model = AppModel.shared
         do {
-            let plan = try ArchiveService.prepareImport(from: url, format: format) // validates everything, writes nothing
+            let plan = try await model.performArchiveOperation {
+                try ArchiveService.prepareImport(from: url, format: format)
+            }
             let confirm = NSAlert()
             confirm.messageText = "Import \(counted(plan.snippets.count, "snippet"))?"
             var lines = ["Format: \(plan.format.rawValue). They are added to your library, with their folders. Existing snippets aren't changed."]
@@ -28,7 +44,11 @@ enum ArchiveTransfer {
             confirm.addButton(withTitle: "Import")
             confirm.addButton(withTitle: "Cancel")
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
-            try ArchiveService.commitImport(plan, includeVariables: variables.state == .on, includeCounters: counters.state == .on)
+            let includeVariables = variables.state == .on, includeCounters = counters.state == .on
+            try await model.performArchiveOperation {
+                try ArchiveService.commitImport(plan, includeVariables: includeVariables, includeCounters: includeCounters, notify: false)
+            }
+            ChangeNotification.post()
             inform("Imported \(counted(plan.snippets.count, "snippet")).")
         } catch {
             inform("Nothing was imported.", detail: UserMessage.withDetails(error), style: .warning)
@@ -41,12 +61,17 @@ enum ArchiveTransfer {
         panel.nameFieldStringValue = "Keyloom snippets.\(format.rawValue)"
         panel.message = "Exports are clear text. The file is readable only by you."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let n = try ArchiveService.export(to: url, scope: scope, format: format, variableNames: format == .csv ? [] : variables,
+        guard allowsArchiveDestination(url) else { return }
+        Task {
+            do {
+                let n = try await AppModel.shared.performArchiveOperation {
+                    try ArchiveService.export(to: url, scope: scope, format: format, variableNames: format == .csv ? [] : variables,
                                               includeCounters: format == .json && counters)
-            inform("Exported \(counted(n, "snippet")).", detail: url.path)
-        } catch {
-            inform("Export failed.", detail: UserMessage.withDetails(error), style: .warning)
+                }
+                inform("Exported \(counted(n, "snippet")).", detail: url.path)
+            } catch {
+                inform("Export failed.", detail: UserMessage.withDetails(error), style: .warning)
+            }
         }
     }
 
@@ -55,48 +80,62 @@ enum ArchiveTransfer {
         panel.nameFieldStringValue = "Keyloom backup \(Date().formatted(.iso8601.year().month().day())).sqlite3"
         panel.message = includeSensitive ? "The backup includes sensitive variables." : "Sensitive variables are left out of the backup."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard url.resolvingSymlinksInPath().deletingLastPathComponent().path != LocalData.supportDirectory.resolvingSymlinksInPath().path else {
-            inform("Choose another folder.", detail: "A backup can't be saved inside Keyloom's own data folder.", style: .warning)
-            return
+        guard allowsArchiveDestination(url) else { return }
+        Task {
+            do {
+                // The save panel confirms replacement. Keep the previous backup until the new file is complete.
+                try await AppModel.shared.performArchiveOperation {
+                    try ArchiveService.backup(to: url, includeSensitiveVariables: includeSensitive, replacingExisting: true)
+                }
+                inform("Backup saved.", detail: url.path)
+            } catch {
+                inform("Backup failed.", detail: UserMessage.withDetails(error), style: .warning)
+            }
         }
-        // NSSavePanel already confirmed replacing; the store refuses to overwrite, so remove the old file first.
-        try? FileManager.default.removeItem(at: url)
-        do {
-            try ArchiveService.backup(to: url, includeSensitiveVariables: includeSensitive)
-            inform("Backup saved.", detail: url.path)
-        } catch {
-            inform("Backup failed.", detail: UserMessage.withDetails(error), style: .warning)
+    }
+
+    private static func allowsArchiveDestination(_ url: URL) -> Bool {
+        let production = TestIsolation.supportDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
+        let databaseDirectory = SnippetStore.defaultURL().deletingLastPathComponent()
+        guard isInsideDataDirectory(url, directories: [production, LocalData.supportDirectory, databaseDirectory]) else { return true }
+        inform("Choose another folder.", detail: "Save exports and backups outside Keyloom's data folder.", style: .warning)
+        return false
+    }
+
+    nonisolated static func isInsideDataDirectory(_ url: URL, directories: [URL]) -> Bool {
+        let destination = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        let containingDirectory = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+        return directories.contains { directory in
+            let path = directory.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+            return destination == path || destination.hasPrefix(path + "/")
+                || containingDirectory == path || containingDirectory.hasPrefix(path + "/")
         }
     }
 
     static func runRestore(model: AppModel) {
-        let agent = model.agent
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.message = "Choose a Keyloom backup"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await previewRestore(from: url, model: model) }
+    }
+
+    private static func previewRestore(from url: URL, model: AppModel) async {
         do {
-            let info = try ArchiveService.inspectBackup(at: url)
+            let info = try await model.performArchiveOperation { try ArchiveService.inspectBackup(at: url) }
             let confirm = NSAlert()
             confirm.messageText = "Replace your library with this backup?"
             confirm.informativeText = """
                 The backup holds \(counted(info.snippets, "snippet")) in \(counted(info.folders, "folder")). Everything in your current library is replaced; \
                 the current database is kept next to it (…before-restore-…) in case you need it back.
-                \(agent.isRunning && !agent.isPaused ? "\nTip: pause expansion first, then resume after restoring." : "")
+
+                Keyloom stops the expansion agent first if it is running. You can start it again after restoring.
                 """
             confirm.alertStyle = .warning
-            confirm.addButton(withTitle: "Restore")
-            confirm.addButton(withTitle: "Cancel")
+            addDestructiveConfirmation(to: confirm, title: "Restore")
             guard confirm.runModal() == .alertFirstButtonReturn else { return }
-            // Validated restore off the main thread; refuses while another data operation runs.
-            Task { @MainActor in
-                do {
-                    let kept = try await model.restoreBackup(from: url)
-                    inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
-                } catch {
-                    inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
-                }
-            }
+            let kept = try await model.restoreBackup(from: url)
+            inform("Backup restored.", detail: "The previous database was kept as \(kept.lastPathComponent).")
         } catch {
             inform("Nothing was restored.", detail: UserMessage.withDetails(error), style: .warning)
         }
@@ -132,9 +171,7 @@ enum ArchiveTransfer {
                              help: "Nothing of Keyloom starts at login any more. You can turn it back on in Settings.")
         login.state = .on
         second.accessoryView = accessoryStack([key, login])
-        second.addButton(withTitle: "Delete All Data")
-        second.addButton(withTitle: "Cancel")
-        second.buttons.first?.hasDestructiveAction = true
+        addDestructiveConfirmation(to: second, title: "Delete All Data")
         guard second.runModal() == .alertFirstButtonReturn else { return }
         let removeKey = key.state == .on, removeLogin = login.state == .on
         // Off the main thread: stops the agent (bounded) first and deletes nothing if it can't be confirmed stopped.
@@ -143,6 +180,13 @@ enum ArchiveTransfer {
             if problems.isEmpty { inform("All local data was deleted.") }
             else { inform("Some data couldn't be deleted.", detail: problems.joined(separator: "\n"), style: .warning) }
         }
+    }
+
+    private static func addDestructiveConfirmation(to alert: NSAlert, title: String) {
+        let action = alert.addButton(withTitle: title)
+        action.hasDestructiveAction = true
+        action.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
     }
 
     /// "1 snippet", "3 snippets".
@@ -189,7 +233,16 @@ enum ArchiveTransfer {
 /// "Check for Updates…": alerts around UpdateChecker. Never installs; reveals the verified download.
 @MainActor
 enum UpdateFlow {
+    static func actionTitle(_ state: UpdateChecker.State) -> String {
+        switch state {
+        case .checking: return "Checking for Updates…"
+        case .downloading: return "Downloading Update…"
+        default: return "Check for Updates…"
+        }
+    }
+
     static func run(_ updates: UpdateChecker) async {
+        guard updates.state == .idle else { return }
         NSApp.activate()
         await updates.check()
         switch updates.state {

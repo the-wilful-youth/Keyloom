@@ -60,6 +60,9 @@ struct PermissionsPanel: View {
                 Text(kind.detail).font(.callout).foregroundStyle(.secondary)
                 if let message = messages[kind], !verified {
                     Text(message).font(.caption).foregroundStyle(.secondary)
+                } else if waiting, pending.contains(kind) {
+                    Text("Turn on KeyloomAgent in System Settings, then return here. If the status stays the same, click Check Again.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 // macOS doesn't list the agent by itself (27.3 experiment), so the drag route is offered in the row.
                 if state == .notAllowed, FileManager.default.fileExists(atPath: Self.agentURL.path) {
@@ -108,7 +111,13 @@ struct PermissionsPanel: View {
             let outcome = await model.agent.requestAccess(kind)
             inFlight.remove(kind)
             messages[kind] = outcome.message
-            if outcome == .openedSettings { activations = []; pending.insert(kind) } else { pending.remove(kind) }
+            if outcome == .openedSettings {
+                activations = []
+                pending.insert(kind)
+            } else {
+                pending.remove(kind)
+                if case .blocked = outcome { showHelp = true }
+            }
         }
     }
 

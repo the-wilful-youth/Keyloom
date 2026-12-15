@@ -1,4 +1,5 @@
 import KeyloomAppModel
+import KeyloomCore
 import Testing
 @testable import KeyloomApp
 
@@ -9,11 +10,34 @@ struct OnboardingMenuTests {
         #expect(OnboardingView.titles.count == 3)
         #expect(OnboardingView.advanceTitle(0) == "Continue")
         #expect(OnboardingView.advanceTitle(1) == "Start Agent and Continue")
+        #expect(OnboardingView.advanceTitle(1, agentRunning: true) == "Continue")
     }
 
     @Test func quitFootnoteOnlyWhileAgentRuns() {
-        #expect(MenuBarContent.quitFootnote(agentRunning: true) == "Expansion keeps running after quitting")
+        #expect(MenuBarContent.quitFootnote(agentRunning: true) == "The expansion agent stays running after quitting")
         #expect(MenuBarContent.quitFootnote(agentRunning: false) == nil)
+    }
+
+    @Test func onboardingOnlyOffersGetStartedForWorkingExpansion() {
+        let ready = AgentStatus(pid: 7, running: true)
+        #expect(OnboardingView.limitedModeReason(ready, inputMonitoring: .active, textExpansion: .active) == nil)
+        #expect(OnboardingView.limitedModeReason(ready, inputMonitoring: .checking, textExpansion: .active)?.contains("Checking") == true)
+        #expect(OnboardingView.limitedModeReason(ready, inputMonitoring: .notAllowed, textExpansion: .active)?.contains("Input Monitoring") == true)
+        #expect(OnboardingView.limitedModeReason(ready, inputMonitoring: .active, textExpansion: .allowedNotActive)?.contains("Text Expansion") == true)
+        #expect(OnboardingView.limitedModeReason(AgentStatus(), inputMonitoring: .notAllowed, textExpansion: .notAllowed) != nil)
+        let paused = AgentStatus(pid: 7, running: true, paused: true)
+        #expect(OnboardingView.limitedModeReason(paused, inputMonitoring: .active, textExpansion: .active)?.contains("paused") == true)
+        let secure = AgentStatus(pid: 7, running: true, secureInputActive: true)
+        #expect(OnboardingView.limitedModeReason(secure, inputMonitoring: .active, textExpansion: .active)?.contains("Secure Input") == true)
+    }
+
+    @Test func menuStatusReflectsSecureInputAndExistingBlockers() {
+        #expect(MenuBarContent.statusLine(AgentStatus(running: true, secureInputActive: true))
+                == "Expansion unavailable while Secure Input is on")
+        #expect(MenuBarContent.statusLine(AgentStatus(running: true, paused: true, secureInputActive: true))
+                == "Expansion paused")
+        #expect(MenuBarContent.statusLine(AgentStatus(running: true, crashLoop: true, secureInputActive: true))
+                == "Expansion stopped after repeated crashes")
     }
 
     @Test func permissionRowLabelStatesStateInWords() {

@@ -17,6 +17,7 @@ struct ExamplesGallery: View {
     private var example: TemplateExample? { TemplateExamples.all.first { $0.title == selection } }
 
     var body: some View {
+        let problem = example == nil ? nil : shortcutProblem
         NavigationSplitView {
             List(selection: $selection) {
                 ForEach(Dictionary(grouping: TemplateExamples.all, by: \.category).sorted { $0.key < $1.key }, id: \.key) { group in
@@ -74,9 +75,10 @@ struct ExamplesGallery: View {
             }
         }
         .onChange(of: selection) { _, _ in shortcut = example?.shortcut ?? ""; error = nil }
+        .onChange(of: shortcut) { _, _ in error = nil }
     }
 
-    private var problem: String? {
+    private var shortcutProblem: String? {
         let s = shortcut.trimmingCharacters(in: .whitespaces)
         if s.isEmpty { return "Choose a shortcut." }
         if let p = SnippetRules.shortcutProblem(s) { return p }

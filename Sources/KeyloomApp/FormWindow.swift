@@ -18,13 +18,25 @@ struct FormView: View {
             .formStyle(.grouped)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !session.isTrial, session.phase == .editing || session.phase == .submitting {
-                    ActionBar {
-                        if session.phase == .submitting { ProgressView().controlSize(.small).accessibilityLabel("Inserting") }
-                    } trailing: {
-                        Button("Cancel", role: .cancel, action: onCancel).buttonStyle(.bordered).keyboardShortcut(.cancelAction)
-                        Button("Insert", action: onSubmit)
-                            .prominentButton(enabled: session.phase != .submitting)
-                            .keyboardShortcut(.defaultAction)
+                    VStack(spacing: 0) {
+                        if let message = session.message {
+                            ScrollView {
+                                InlineFeedback(message, tone: .warning)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 64)
+                            .padding(.horizontal, DesignSpacing.large)
+                            .padding(.vertical, DesignSpacing.small)
+                            .background(DesignColor.window)
+                        }
+                        ActionBar {
+                            if session.phase == .submitting { ProgressView().controlSize(.small).accessibilityLabel("Inserting") }
+                        } trailing: {
+                            Button("Cancel", role: .cancel, action: onCancel).buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                            Button("Insert", action: onSubmit)
+                                .prominentButton(enabled: session.phase != .submitting)
+                                .keyboardShortcut(.defaultAction)
+                        }
                     }
                 }
             }
@@ -43,6 +55,10 @@ struct FormSections: View {
 
     static let trialFooter = "Sample input. Nothing is typed; counters and variables stay unchanged."
 
+    static func initialTextField(in visibleFields: [TemplateField]) -> String? {
+        visibleFields.first { $0.kind == .text || $0.kind == .number || $0.kind == .multiline }?.name
+    }
+
     var body: some View {
         Section {
             ForEach(session.visibleFields, id: \.name) { field in
@@ -56,15 +72,13 @@ struct FormSections: View {
                     if !session.title.isEmpty { ShortcutLabel(shortcut: session.shortcut) }
                 }
             }
-        } footer: {
-            if let message = session.message { InlineFeedback(message, tone: .warning) }
         }
-        // Deferred one turn: onAppear runs before the panel is key. Text and number fields only; other controls need FKA.
+        // Deferred one turn: onAppear runs before the panel is key. Focus the first visible text-entry control.
         // Guarded, so rows reappearing (scrolling, conditional fields) never move focus again.
         .onAppear {
             guard autofocus, !didAutofocus else { return }
             didAutofocus = true
-            let first = session.visibleFields.first { $0.kind == .text || $0.kind == .number }?.name
+            let first = Self.initialTextField(in: session.visibleFields)
             DispatchQueue.main.async { focusedField = first }
         }
         Section {
@@ -115,7 +129,6 @@ private struct FieldRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
             control
-                .focused(focus, equals: field.name)
                 .accessibilityLabel(field.label ?? field.name) // the visible " *" would be read as "star"
                 .accessibilityHint(session.isRequired(field) ? "Required" : "")
             if let help = field.help { Text(help).font(DesignType.secondary).foregroundStyle(DesignColor.secondary) }
@@ -129,10 +142,12 @@ private struct FieldRow: View {
         switch field.kind {
         case .text, .number:
             TextField(label, text: text, prompt: field.placeholder.map { Text($0) })
+                .focused(focus, equals: field.name)
         case .multiline:
             LabeledContent(label) {
                 TextField(label, text: text, prompt: field.placeholder.map { Text($0) }, axis: .vertical)
                     .lineLimit(3...8).labelsHidden()
+                    .focused(focus, equals: field.name)
             }
         case .select:
             Picker(label, selection: text) {
@@ -237,16 +252,18 @@ final class FormPanelController: NSObject, NSWindowDelegate {
 
     /// Hide first so macOS hands focus back to the original app (the agent verifies it before typing).
     private func submit() {
-        guard let session = forms.session else { return }
+        guard let session = forms.session, session.phase == .editing, let submittingPanel = panel,
+              submittingPanel.isVisible, shownID == session.id else { return }
         if session.hasErrors { Task { await forms.submit(id: session.id) }; return } // shows the inline errors, nothing is sent
-        panel?.orderOut(nil)
+        submittingPanel.orderOut(nil)
         NSApp.hide(nil)
         Task {
             await forms.submit(id: session.id) // a replaced (stale) id is never sent
+            guard panel === submittingPanel else { return }
 
             switch forms.session?.phase {
-            case .inserted?, .cancelled?, nil: panel?.close()
-            default: NSApp.activate(); panel?.makeKeyAndOrderFront(nil) // show the outcome
+            case .inserted?, .cancelled?, nil: submittingPanel.close()
+            default: NSApp.activate(); submittingPanel.makeKeyAndOrderFront(nil) // show the outcome
             }
         }
     }
@@ -301,13 +318,16 @@ private struct FormPanelContent: View {
         _ title: String, detail: String, symbol: String, @ViewBuilder content: () -> Content,
         @ViewBuilder status: () -> Status = { EmptyView() }, @ViewBuilder buttons: () -> Buttons
     ) -> some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            Label(title, systemImage: symbol).font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
-            Text(detail).font(DesignType.body).foregroundStyle(DesignColor.secondary).fixedSize(horizontal: false, vertical: true)
-            content()
+        ScrollView {
+            VStack(alignment: .leading, spacing: DesignSpacing.medium) {
+                Label(title, systemImage: symbol).font(DesignType.sectionHeading).accessibilityAddTraits(.isHeader)
+                Text(detail).font(DesignType.body).foregroundStyle(DesignColor.secondary).fixedSize(horizontal: false, vertical: true)
+                content()
+            }
+            .padding(DesignSpacing.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(DesignSpacing.large)
-        .frame(width: 480, alignment: .leading)
+        .frame(minWidth: 420, minHeight: 320)
         .safeAreaInset(edge: .bottom, spacing: 0) { ActionBar { status() } trailing: { buttons() } }
         .onExitCommand(perform: cancel) // Esc closes the outcome too
     }

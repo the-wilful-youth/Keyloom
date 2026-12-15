@@ -12,6 +12,8 @@ struct MainWindow: View {
     /// Each increment moves keyboard focus to the list's search field (⌘F, the toolbar magnifier, the menu bar).
     @State private var searchFocus = 0
     @AppStorage("editor.inspectorShown") private var showInspector = false
+    @State private var showInspectorSheet = false
+    @State private var windowWidth: CGFloat = 1120
     @AppStorage("library.sort") private var sort = SnippetSort.shortcutAscending
     @State private var pendingChange: PendingChange?
     @State private var confirmDelete = false
@@ -29,6 +31,9 @@ struct MainWindow: View {
     enum FolderSheet: Identifiable { case create, rename(Folder)
         var id: String { if case .rename(let f) = self { return f.id.uuidString } else { return "new" } }
     }
+
+    private var layout: WorkspaceLayout { WorkspaceLayout(width: windowWidth, prefersInspector: showInspector) }
+    private var inspectorVisible: Bool { layout.allowsInlineInspector ? showInspector : showInspectorSheet }
 
     var body: some View {
         NavigationSplitView {
@@ -68,13 +73,21 @@ struct MainWindow: View {
                     .accessibilityLabel("Search snippets")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
                     .help("Settings")
-                Button { showInspector.toggle() } label: {
-                    Label(showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                Button { setInspectorVisible(!inspectorVisible) } label: {
+                    Label(inspectorVisible ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
                 }
                 .disabled(editor == nil)
-                .help((showInspector ? "Hide folder, description and form fields" : "Show folder, description and form fields")
+                .help((inspectorVisible ? "Hide folder, description and form fields" : "Show folder, description and form fields")
                       + " (\(KeyboardShortcutIndicator(shortcut: .toggleInspector).notation))")
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width.rounded(.down)
+        } action: { width in
+            windowWidth = width
+        }
+        .onChange(of: layout.allowsInlineInspector) { _, allowsInline in
+            if allowsInline { showInspectorSheet = false }
         }
         .removingToolbarTitle()
         .environment(\.interfaceDensity, model.settings.interfaceDensity)
@@ -184,15 +197,13 @@ struct MainWindow: View {
             }
             .padding(DesignSpacing.medium)
         }
-        .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+        .navigationSplitViewColumnWidth(min: WorkspaceLayout.sidebarMinimum, ideal: min(230, layout.sidebarMax), max: layout.sidebarMax)
     }
 
     /// A sidebar entry with its count, from counts kept by the library (computed once per reload). `.badge(0)` shows nothing.
     /// Icons are neutral; Enabled keeps its semantic green (redundant with its text).
     private func sidebarRow(_ title: String, _ symbol: String, _ item: SidebarItem) -> some View {
-        Label { Text(title) } icon: {
-            if item == .enabled { EnabledSidebarIcon(symbol: symbol) } else { Image(systemName: symbol) }
-        }
+        SidebarLibraryLabel(title: title, symbol: symbol, isEnabledFilter: item == .enabled, isSelected: library.sidebar == item)
         .badge(library.count(item))
         .listItemTint(.monochrome)
         .tag(item)
@@ -235,7 +246,7 @@ struct MainWindow: View {
             .background(.bar)
         }
         .onDeleteCommand { if editor?.isNew == false { confirmDelete = true } } // only while the list has focus; still confirmed
-        .navigationSplitViewColumnWidth(min: 260, ideal: 300)
+        .navigationSplitViewColumnWidth(min: WorkspaceLayout.listMinimum, ideal: min(300, layout.listMax), max: layout.listMax)
     }
 
     private var sortMenu: some View {
@@ -257,7 +268,7 @@ struct MainWindow: View {
     }
 
     private func snippetRow(_ s: Snippet) -> some View {
-        SnippetRow(snippet: s)
+        SnippetRow(snippet: s, isSelected: editor?.isNew == false && editor?.snippetID == s.id)
             .contextMenu {
                 Button(s.enabled ? "Disable" : "Enable") { attempt(touching: s.id) { try library.setEnabled(s.id, !s.enabled) } }
                 Button("Duplicate") { request(.duplicate(s.id)) }
@@ -293,12 +304,27 @@ struct MainWindow: View {
     @ViewBuilder private var detail: some View {
         if let editor {
             // Each selection creates a new EditorModel: its identity resets the editor's view state without reading the draft.
-            SnippetEditor(editor: editor, library: library, onDelete: { confirmDelete = true })
+            SnippetEditor(editor: editor, library: library, onDelete: { confirmDelete = true },
+                          openInspector: { setInspectorVisible(true) },
+                          inlineInspector: Binding(
+                              get: { layout.allowsInlineInspector && showInspector },
+                              set: { if layout.allowsInlineInspector, showInspector != $0 { showInspector = $0 } }
+                          ),
+                          inspectorSheet: Binding(
+                              get: { !layout.allowsInlineInspector && showInspectorSheet },
+                              set: { showInspectorSheet = $0 }
+                          ),
+                          inspectorMaxWidth: layout.inspectorMax)
                 .id(ObjectIdentifier(editor))
         } else {
             EmptyState(title: "Select a Snippet", symbol: "character.cursor.ibeam",
                        description: "Choose a snippet to edit, or press \(KeyboardShortcutIndicator(shortcut: .newSnippet).notation) to create one.") {}
         }
+    }
+
+    private func setInspectorVisible(_ visible: Bool) {
+        if layout.allowsInlineInspector { showInspector = visible }
+        else { showInspectorSheet = visible }
     }
 
     // MARK: navigation with unsaved-change protection
@@ -358,7 +384,8 @@ struct MainWindow: View {
             delete: editor.map { _ in { confirmDelete = true } },
             find: { searchFocus += 1 },
             newFolder: { folderSheet = .create },
-            editorShown: editor != nil)
+            toggleInspector: editor.map { _ in { setInspectorVisible(!inspectorVisible) } },
+            inspectorVisible: inspectorVisible)
     }
 
     // MARK: window lifecycle
@@ -393,6 +420,33 @@ struct MainWindow: View {
         case .search: searchFocus += 1
         }
     }
+}
+
+/// The split view can resize/collapse its columns natively within these budgets, leaving room for the text editor.
+struct WorkspaceLayout {
+    static let sidebarMinimum: CGFloat = 180
+    static let listMinimum: CGFloat = 220
+    static let editorTarget: CGFloat = 340
+    static let splitAllowance: CGFloat = 12
+    static let inspectorIdeal: CGFloat = 260
+    static let inlineInspectorThreshold = editorTarget + sidebarMinimum + listMinimum + inspectorIdeal + splitAllowance
+
+    let width: CGFloat
+    let prefersInspector: Bool
+
+    var allowsInlineInspector: Bool { width >= Self.inlineInspectorThreshold }
+    var inspectorMax: CGFloat {
+        let extraWidth = max(0, width - Self.inlineInspectorThreshold - 130)
+        return min(360, Self.inspectorIdeal + extraWidth)
+    }
+
+    private var navigationExtra: CGFloat {
+        let inspector = allowsInlineInspector && prefersInspector ? inspectorMax : 0
+        return max(0, width - Self.inlineInspectorThreshold + Self.inspectorIdeal - inspector)
+    }
+
+    var sidebarMax: CGFloat { min(300, Self.sidebarMinimum + floor(navigationExtra * 0.4)) }
+    var listMax: CGFloat { min(360, Self.listMinimum + ceil(navigationExtra * 0.6)) }
 }
 
 /// The window's only reader of the draft: publishes the menu commands (Save enablement follows every keystroke) and
@@ -449,22 +503,26 @@ struct FolderNameSheet: View {
 
 struct SnippetRow: View {
     let snippet: Snippet
+    var isSelected = false
     @Environment(\.interfaceDensity) private var density
+    @Environment(\.backgroundProminence) private var prominence
 
     /// Name first, then the shortcut, then one line of the text: about 62 pt with the system fonts.
     var body: some View {
+        let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: DesignSpacing.small) {
                 Text(snippet.name).font(DesignType.listTitle)
-                    .foregroundStyle(snippet.enabled ? .primary : .secondary)
+                    .foregroundStyle(snippet.enabled ? foreground.primary : foreground.secondary)
                     .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
                 if !snippet.enabled {
-                    Text("Off").font(DesignType.secondary).foregroundStyle(.secondary)
+                    Text("Off").font(DesignType.secondary).foregroundStyle(foreground.secondary)
+                        .fixedSize()
                 }
             }
             HStack(spacing: DesignSpacing.small) {
-                ShortcutLabel(shortcut: snippet.shortcut, state: snippet.enabled ? .normal : .disabled)
+                ShortcutLabel(shortcut: snippet.shortcut, state: isSelected ? .selected : .normal, rowForeground: foreground)
                 Group {
                     if snippet.isTemplate {
                         Image(systemName: "curlybraces").help("Dynamic template")
@@ -473,10 +531,10 @@ struct SnippetRow: View {
                         Image(systemName: "space").help("Expands after a space or punctuation")
                     }
                 }
-                .font(DesignType.caption).imageScale(.small).foregroundStyle(.tertiary)
+                .font(DesignType.caption).imageScale(.small).foregroundStyle(foreground.secondary)
             }
             Text(Self.preview(snippet.content))
-                .font(DesignType.secondary).foregroundStyle(.secondary)
+                .font(DesignType.secondary).foregroundStyle(foreground.secondary)
                 .lineLimit(1).truncationMode(.tail)
         }
         .padding(.vertical, density.rowVerticalPadding)
@@ -515,7 +573,7 @@ struct AgentStatusPill: View {
         let agent = model.agent
         let state = InterfaceStatus(agent: agent.status, lifecycle: agent.agentState)
         Menu {
-            Text(agent.summary)
+            Text(MenuBarContent.statusLine(agent.status))
             if agent.isRunning {
                 Button(agent.isPaused ? "Resume Expansion" : "Pause Expansion") {
                     Task { await agent.setPaused(!agent.isPaused) }
@@ -524,6 +582,7 @@ struct AgentStatusPill: View {
                 Button("Stop Expansion Agent…") { AgentStopConfirmation.run(agent) }
             } else {
                 Button("Start Expansion Agent") { agent.start() }
+                    .disabled(model.isReplacingLocalData)
             }
             Divider()
             Button("Background Agent Settings…") { settingsCategory = .agent; openSettings() }
@@ -560,14 +619,20 @@ struct BrandBlock: View {
     static let appIcon = Bundle.main.image(forResource: "AppIcon") ?? NSApp.applicationIconImage ?? NSImage()
 }
 
-/// Enabled's semantic green. `.listItemTint` doesn't reach a sidebar Label's icon on macOS 14+, so the colour is set
-/// on the image; on a selected (accent-filled) row it turns white like the other icons.
-private struct EnabledSidebarIcon: View {
+private struct SidebarLibraryLabel: View {
+    let title: String
     let symbol: String
+    let isEnabledFilter: Bool
+    let isSelected: Bool
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        Image(systemName: symbol).foregroundStyle(prominence == .increased ? AnyShapeStyle(.white) : AnyShapeStyle(DesignColor.success))
+        let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
+        Label {
+            Text(title).foregroundStyle(foreground.primary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(isEnabledFilter ? foreground.success : foreground.primary)
+        }
     }
 }
 

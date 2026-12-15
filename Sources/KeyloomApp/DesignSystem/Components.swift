@@ -107,12 +107,12 @@ struct ShortcutLabel: View {
 
     let shortcut: String
     var state: State = .normal
+    var rowForeground = ListRowForeground.unselected
 
     var body: some View {
         Text(shortcut)
             .font(DesignType.shortcutCompact)
-            // Hierarchical styles, so the text stays readable on a selected (accent-filled) row.
-            .foregroundStyle(state == .disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+            .foregroundStyle(rowForeground.secondary)
             .fontWeight(state == .selected ? .semibold : .regular)
             .lineLimit(1)
     }

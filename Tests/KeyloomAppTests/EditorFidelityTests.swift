@@ -25,15 +25,30 @@ import Testing
         #expect(SnippetEditor.lastModifiedText(now.addingTimeInterval(-120), relativeTo: now) == text) // deterministic
     }
 
-    @Test func previewCapKeepsTheTextAtTheMinimumWindow() {
+    @Test func adaptivePreviewHeightReservesSpaceForTextAndMeasuredFeedback() {
         // 760 × 480 window: ≈ 376 pt above the action bar; header ≈ 117 + mode row 40.
         let cap = SnippetEditor.previewContentCap(availableHeight: 376, fixedPartsHeight: 157)
         #expect(cap >= 40 && cap < 132)
         #expect(SnippetEditor.previewContentCap(availableHeight: 1_000, fixedPartsHeight: 157) == 132)
-        #expect(SnippetEditor.previewContentCap(availableHeight: 0, fixedPartsHeight: 157) == 40)
+        #expect(SnippetEditor.previewContentCap(availableHeight: 0, fixedPartsHeight: 157) == 24)
         // A warning line in the header or status line takes its height from the preview, not from the text.
         #expect(SnippetEditor.previewContentCap(availableHeight: 400, fixedPartsHeight: 200)
                 < SnippetEditor.previewContentCap(availableHeight: 400, fixedPartsHeight: 157))
+    }
+
+    @Test func adaptivePreviewHeightAccountsForDensity() {
+        let compact = SnippetEditor.previewContentCap(availableHeight: 376, fixedPartsHeight: 157, density: .compact)
+        let balanced = SnippetEditor.previewContentCap(availableHeight: 376, fixedPartsHeight: 157, density: .balanced)
+        let spacious = SnippetEditor.previewContentCap(availableHeight: 376, fixedPartsHeight: 157, density: .spacious)
+        #expect(compact > balanced)
+        #expect(balanced > spacious)
+        #expect(spacious >= 24)
+    }
+
+    @Test func shortEditorOffersPreviewInSheetWhenWarningsCrowdInlineCard() {
+        #expect(SnippetEditor.previewFitsInline(availableHeight: 360, fixedPartsHeight: 170, density: .spacious))
+        #expect(!SnippetEditor.previewFitsInline(availableHeight: 360, fixedPartsHeight: 220, density: .spacious))
+        #expect(SnippetEditor.previewFitsInline(availableHeight: 560, fixedPartsHeight: 220, density: .spacious))
     }
 
     @Test func emptyEditorGuidanceDependsOnMode() {

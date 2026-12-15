@@ -58,7 +58,6 @@ struct KeyloomCommands: Commands {
     let model: AppModel
     @FocusedValue(\.snippetCommands) private var snippet
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("editor.inspectorShown") private var showInspector = false
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -73,9 +72,11 @@ struct KeyloomCommands: Commands {
                 .disabled(snippet == nil)
         }
         CommandGroup(after: .sidebar) {
-            Button(showInspector ? "Hide Inspector" : "Show Inspector") { showInspector.toggle() }
-                .keyboardShortcut(.toggleInspector)
-                .disabled(snippet?.editorShown != true)
+            Button(snippet?.inspectorVisible == true ? "Hide Inspector" : "Show Inspector") {
+                snippet?.toggleInspector?()
+            }
+            .keyboardShortcut(.toggleInspector)
+            .disabled(snippet?.toggleInspector == nil)
         }
         CommandMenu("Snippet") {
             Button("Save") { snippet?.save?() }
@@ -103,7 +104,7 @@ struct KeyloomCommands: Commands {
             }
         }
         CommandGroup(after: .appInfo) {
-            Button("Check for Updates…") { Task { await UpdateFlow.run(model.updates) } }
+            Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
                 .disabled(model.updates.state != .idle)
         }
         CommandGroup(after: .textEditing) {
@@ -173,6 +174,6 @@ struct MenuBarIcon: View {
                 Image(systemName: agent.menuBarSymbol)
             }
         }
-        .accessibilityLabel("Keyloom: \(agent.summary)")
+        .accessibilityLabel("Keyloom: \(MenuBarContent.statusLine(agent.status))")
     }
 }

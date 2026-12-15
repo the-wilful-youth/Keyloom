@@ -8,6 +8,7 @@ struct SyncSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: Sheet?
     @State private var code: String?            // a recovery code shown once (setup, rotation, removal)
+    @State private var setupCode: String?       // wait for the setup sheet to finish dismissing before showing this
     @State private var deviceToRemove: SyncPeer?
     @State private var confirmDisable = false
     @State private var busy = false
@@ -51,6 +52,7 @@ struct SyncSettingsView: View {
                             if peer.removed { Text("Removed").foregroundStyle(DesignColor.secondary) } else {
                                 Button("Remove…", role: .destructive) { deviceToRemove = peer }.buttonStyle(.borderless)
                                     .accessibilityLabel("Remove \(peer.name)…")
+                                    .disabled(busy)
                             }
                         }
                     }
@@ -64,7 +66,7 @@ struct SyncSettingsView: View {
                     }
                     Button("Show Recovery Code…") { code = sync.recoveryCode() }.disabled(!sync.hasKey)
                     Button("Replace Sync Key…") { keyOperation { try await sync.rotateKey() } }.disabled(busy)
-                    Button("Turn Off Sync…", role: .destructive) { confirmDisable = true }
+                    Button("Turn Off Sync…", role: .destructive) { confirmDisable = true }.disabled(busy)
                 } header: { Text("Sync key") }
             } else {
                 Section {
@@ -83,10 +85,16 @@ struct SyncSettingsView: View {
                     .foregroundStyle(DesignColor.secondary)
             } header: { Text("What syncs") }
         }
+        .disabled(model.isReplacingLocalData)
         .task { sync.refresh() }
-        .sheet(item: $sheet) { which in
+        .sheet(item: $sheet, onDismiss: {
+            if let setupCode {
+                code = setupCode
+                self.setupCode = nil
+            }
+        }) { which in
             switch which {
-            case .setUp: SyncJoinSheet(join: false) { code = $0 }
+            case .setUp: SyncJoinSheet(join: false) { setupCode = $0 }
             case .join: SyncJoinSheet(join: true) { _ in }
             case .conflicts: ConflictSheet()
             }
@@ -181,7 +189,7 @@ private struct SyncJoinSheet: View {
         guard let folder else { return }
         do {
             if join { try model.sync.join(folder: folder, recoveryCode: recovery, deviceName: name) }
-            else { let code = try model.sync.setUp(folder: folder, deviceName: name); dismiss(); onCode(code); return }
+            else { onCode(try model.sync.setUp(folder: folder, deviceName: name)) }
             dismiss()
         } catch {
             self.error = UserMessage.text(for: error)
