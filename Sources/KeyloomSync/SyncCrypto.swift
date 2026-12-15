@@ -85,6 +85,17 @@ public struct SyncKeyring: Codable, Equatable, Sendable, CustomStringConvertible
     public var description: String { "SyncKeyring(current: \(currentKeyID), epochs: \(keyIDs))" }
     public var debugDescription: String { description }
 
+    /// Tells two keyrings apart without keeping their secrets around: SHA-256 over every epoch's id and secret, in id
+    /// order. It can't recover a secret, but treat it as sensitive anyway: compare it in memory, never log or store it.
+    public var comparisonDigest: Data {
+        var hash = SHA256()
+        for epoch in epochs.sorted(by: { $0.id < $1.id }) {
+            withUnsafeBytes(of: epoch.id.bigEndian) { hash.update(bufferPointer: $0) }
+            hash.update(data: epoch.secret)
+        }
+        return Data(hash.finalize())
+    }
+
     /// A new sync group with a fresh random secret (epoch 1).
     public static func generate() -> SyncKeyring {
         SyncKeyring(currentKeyID: 1, epochs: [Epoch(id: 1, secret: randomSecret())])

@@ -168,7 +168,7 @@ public enum AgentService {
 
     static func lockURL(_ record: URL) -> URL { record.appendingPathExtension("lock") }
 
-    /// Exclusive `flock` (as KeyloomCore's InstanceLock, which this target doesn't link) on a descriptor the caller closes.
+    /// Exclusive `flock` on a descriptor the caller closes.
     /// Bounded: non-blocking attempts only during this call, ending at the deadline.
     static func acquireLock(_ url: URL, timeout: Duration) async throws -> Int32 {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,

@@ -149,6 +149,20 @@ func emptyToNil(_ s: String?) -> String?? { s.map { $0.isEmpty ? nil : $0 } }
 
 /// Commands that only read use `.readOnly`: the file is never created, migrated or written (an older schema is read
 /// through an in-memory upgrade). Writes migrate in place, keeping the original as `.before-v<N>-<time>`.
+/// The exclusive maintenance lock (DatabaseMaintenanceLock) for `restore` and `doctor --repair`, held until this
+/// short-lived process exits. Ordinary writes hold the shared lock through their read-write SnippetStore. Neither
+/// waits: a conflict is reported and nothing is written.
+var databaseAccess: DatabaseMaintenanceLock?
+
+func holdExclusiveDatabaseAccess() throws {
+    let lock: DatabaseMaintenanceLock?
+    do { lock = try DatabaseMaintenanceLock.tryAcquire(forDatabase: SnippetStore.defaultURL(), .exclusive) } catch let e as StoreError { throw storeFailure(e) }
+    guard let lock else {
+        throw Failure(.storage, "another Keyloom process is using the database (a keyloom command, the agent, or Keyloom itself); try again when it has finished")
+    }
+    databaseAccess = lock
+}
+
 func openStore(_ mode: SnippetStore.OpenMode = .readWrite) throws -> SnippetStore {
     let store: SnippetStore
     do { store = try SnippetStore(mode: mode) } catch let e as StoreError { throw storeFailure(e) }
@@ -399,7 +413,9 @@ func restore(_ raw: ArraySlice<String>) throws {
         print("Replace the current database with this backup? [y/N] ", terminator: "")
         guard let answer = readLine()?.lowercased(), answer == "y" || answer == "yes" else { throw Failure(.error, "cancelled") }
     }
+    try holdExclusiveDatabaseAccess()
     let kept = try SnippetStore.restore(from: url, to: SnippetStore.defaultURL())
+    databaseAccess = nil // released before the post, so the agent's reload isn't refused by this process's lock
     changed("restored \(info.snippets) snippet(s); the previous database is kept at \(kept.path)")
 }
 
@@ -584,6 +600,7 @@ func doctor(_ raw: ArraySlice<String>) throws {
 
     let exists = FileManager.default.fileExists(atPath: url.path)
     let repairing = a.flags.contains("repair")
+    if repairing { try holdExclusiveDatabaseAccess() }
     guard exists || repairing else { report(true, "database \(url.path) (no database yet; it is created by the first change)"); return }
     report(true, "database \(url.path)\(exists ? "" : " (will be created)")")
     do {
@@ -629,6 +646,8 @@ func repair(_ url: URL) throws {
     } catch { throw Failure(.storage, "cannot move the corrupt database aside: \(error.localizedDescription)") }
     let store = try openStore()
     let restored = try store.adoptSalvage(snippets: saved, extras: extras)
+    store.close()
+    databaseAccess = nil // released before the post, so the agent's reload isn't refused by this process's lock
     ChangeNotification.post()
     print("repaired: kept the damaged file at \(aside.path)")
     print("recovered \(restored.snippets) of \(saved.count) readable snippet(s), \(restored.folders) folder(s), \(restored.variables) variable(s), \(restored.counters) counter(s) into a new database")
