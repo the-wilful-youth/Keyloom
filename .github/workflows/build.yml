@@ -26,10 +26,16 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/$REPO.git"
-          git fetch -q --depth 1 --no-tags origin "$REF"
+          # The merge ref disappears once the PR is merged or closed (a run that starts seconds before a merge fails otherwise).
+          git fetch -q --depth 1 --no-tags origin "$REF" || {
+            [ -n "$HEAD_SHA" ] || exit 1
+            echo "::warning::$REF is gone (PR merged or closed); building the PR head $HEAD_SHA instead"
+            git fetch -q --depth 1 --no-tags origin "$HEAD_SHA"
+          }
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='%H %s'
       - name: Toolchain
