@@ -48,6 +48,8 @@ Runtime checks that can't run in CI are tracked one per row in [VALIDATION_BACKL
 
 Live launchd shutdown and database reopening need a disposable setup with a test agent.
 
+**Styled DMG window (unreleased).** The background generator ran and passed its self-check (640 × 400 pt, 1x + 2x, 53 KB). `package-dist.sh` passed `sh -n` only. The Finder layout step has not run (it needs a release-signed app and Automation permission). At the next release packaging, open the DMG and check: background shown, no toolbar, Keyloom.app and Applications centred on the light tiles with readable labels, LICENSE and NOTICE present on the mounted volume and reachable by scrolling (also in list view), and the layout still there after re-mounting the DMG. Cleanup: force one failure after the mount (for example, deny Finder Automation) and check that `hdiutil info` shows no leftover `Keyloom <v>` volume and that no `keyloom-dist.*` folder with `rw.dmg` is left in `$TMPDIR`. Until this is done the DMG is not visually accepted. This work is separate from TE-01 and V-28 and changes neither their status nor the beta.3 acceptance evidence.
+
 **Database maintenance lifecycle (build 23, fixture tests only).** `swift build`, the new `MaintenanceLifecycleTests` and the `KeyloomAppModelTests` target (177 tests) passed. They cover:
 - a failed shutdown leaving login items, the key and the data untouched;
 - a delayed agent exit, with login items changed only after the lock proof;

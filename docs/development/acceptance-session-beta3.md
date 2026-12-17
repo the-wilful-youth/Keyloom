@@ -200,3 +200,75 @@ Observation (not a defect): `keyloom doctor` reports "index 6 vs 8 enabled in da
 rows the agent deliberately skips (empty, over-limit) are present; reload doesn't change it. Wording could name skipped rows.
 
 Evidence gap: from 02:11 on, the agent (pid 99756) logged no expansion, refusal or other keystroke event, although the maintainer reports M3–M6 and M8 behaved as expected; block E's agent logged refusals normally. Cause unknown (not investigated in this session). Before release, repeat M4/M6 and one plain expansion with `log stream --level debug` running, so each event has a log line.
+
+**Decision (maintainer, 2026-12-15):** keep build 23 installed; no rollback. Release status: **not ready** until V-31 has
+log evidence or is explicitly accepted as an open limitation. Code reading: plain and template expansions both reach
+`blockedInTerminal`, which logs every refusal at notice level, so the missing lines point to no match reaching that check
+in pid 99756, not to a logging gap; confirm with a narrow M4/M6 repro under `log stream --level debug`.
+
+## Session record: 2026-12-16 (release decision)
+
+Checked before the decision: build 23 (`1.0.0-beta.3`, 23, Keyloom Release, agent CDHash `6d6c5a3f…`) installed; no
+Keyloom process, no test-isolation marker, `com.keyloom.agent` domain absent; real DB `48ed6b42…b30c4` = baseline.
+The persisted 2026-12-15 agent log lines were no longer in the unified log, so the session record above can't be
+re-checked. `live-agent.log` (2026-12-15) holds only its header for 18 h, not even the agent's shutdown line at teardown:
+the stream itself probably wasn't recording, so its silence is inconclusive.
+
+The narrow repro `~/KeyloomTest/beta3-accept/repro-v31.sh` (R1 `;kml` and R2 `;kclip` with ⌃O in the Terminal sink,
+R3 `;kok` in TextEdit, R4–R5 the M7 steps in the VS Code integrated terminal) was prepared with agent-identity,
+isolation and live-log checks, and **never run**: no `repro-*` output exists. The maintainer stopped testing.
+
+| ID | Check | Evidence | Status |
+|---|---|---|---|
+| V-31 / V-04 (M4, M6) | Terminal refusal of control characters and line breaks, manual | unit test `controlCharactersAreRefusedInTerminals`; block E (2026-12-15) refused multi-line in Terminal automatically (blocked flag, 0 lines submitted); manual repeat user-observed only, the 2026-12-15 logs inconclusive, the repro not run | NOT VERIFIED (manual); **accepted limitation** |
+| V-27 (M7) | VS Code integrated terminal opt-in | unit tests (case and whitespace matching) only | NOT RUN; **accepted limitation** |
+| V-33 (M9) | Two-form race, all-or-nothing insertion | compiled; source review of `Sources/KeyloomAgent/Forms.swift` (`submittedTargets` keeps the first form's app counted after a second form opens). The race needs a second form within the ≤ 1.5 s focus wait: not stageable by hand | NOT RUN; **accepted limitation** |
+| V-09 (L) | Restore and Delete All with the launchd agent | supporting, incomplete: `MaintenanceCrossProcessTests` (real child processes, 10/10 runs), `Scripts/test-cli.sh`, M8 10/10 restores with a running agent (isolated path, which skips the agent stop) | NOT RUN; **accepted limitation** |
+
+**Decision (maintainer, 2026-12-16):** stop testing; accept V-31, V-27, V-33 and V-09 as known limitations of
+1.0.0-beta.3, disclosed in the release notes. None of them is described as passed. The release notes stay a draft until
+the maintainer approves publication; packaging, tagging and publishing are the maintainer's.
+
+## Session record: 2026-12-17 (V-28 attempt)
+
+`~/KeyloomTest/beta3-accept/v28-session.sh` (output `v28-20261217-004536`): checked build 23 (app CDHash `be9c672f…`,
+agent `6d6c5a3f…`) and the real DB baseline, set the marker, started the agent (`open -n`, pid 34233, test DB, 6 snippets)
+and Keyloom.app (pid 34254) from `/Applications`. Session 00:45:42–00:47:29.
+
+| ID | Check | Evidence | Status |
+|---|---|---|---|
+| U1–U3, E1–E4, S1–S2, O1, P1, M1, K1, VO1–VO4 | V-28 window, editor, Settings, welcome guide, permissions, menu bar, keyboard, VoiceOver (17 checks) | `results.md` identical to the blank template; no screenshots; maintainer confirmed none was performed | NOT RUN |
+| T | Teardown | marker removed; app preferences restored (export identical; plist SHA-256 `95a0d9c7…` = baseline); real DB `48ed6b42…b30c4` unchanged | PASS |
+| TE-01 | Isolation of the app's agent status check | launchd started the production job on demand every ~10 s while the isolated app ran, and the 00:47:41 start stayed running on the real database after the marker was removed ([backlog](../VALIDATION_BACKLOG.md#test-environment-defects)) | FAIL (test-environment defect) |
+
+Recovery (maintainer-approved): `keyloom agent stop` (rc 0). Afterwards: no KeyloomAgent or KeyloomApp process, also 15 s
+later; launchd job `com.keyloom.agent` "not running", last exit code 0 (baseline: not running); no marker;
+`com.keyloom.agent` domain absent; real DB `48ed6b42…b30c4` = baseline.
+
+**Decision (maintainer, 2026-12-17):** V-28 stays NOT RUN and an accepted beta limitation; TE-01 is a test-environment
+defect, not a user-facing beta.3 defect; no rerun and no code fix in this round.
+
+## TE-01 fix (2026-12-17, source only)
+
+Root cause: `AgentMonitor.refreshDetails` (and the pause, permission-request and form calls) connect to the Mach service
+`com.keyloom.agent.xpc` whenever the published status says an agent runs. Under the marker that status comes from the
+test agent (`open -n`, not a launchd job), but the Mach service belongs to the production launchd job, so the connection
+made launchd start it on demand. Each copy exited at once because the test agent held `agent.lock` (exit 0), and launchd
+retried the unanswered request about every 10 s; after the marker was removed, a retry stayed up on the real database.
+
+Change: `AgentClient.connect` checks the existing `TestIsolation.isActive` gate (process-latched) before creating any
+connection; the connection itself moved to `AgentClient.openProductionConnection` (unchanged behaviour), injectable for
+tests. `TestIsolation.isActive` gained an internal overload with injectable home and latch (same logic). Files:
+`Sources/KeyloomAppModel/AgentMonitor.swift`, `Sources/KeyloomStorage/TestIsolation.swift`,
+`Tests/KeyloomAppModelTests/IsolationSideEffectTests.swift`.
+
+| Evidence | Result | Kind |
+|---|---|---|
+| `swift build` (all targets) | passed | compile |
+| 4 new tests in `IsolationSideEffectTests` | passed | unit, counting connection seam; no real XPC, launchd or marker |
+| same tests with the guard removed | `isolatedAppNeverOpensTheAgentService` and `removingTheMarkerKeepsTheAppIsolated` fail | mutation check |
+| `IsolationSideEffectTests`, `PostEventAccessFlowTests`, `TestIsolationTests` | 33 passed | unit |
+| `KeyloomAppModelTests` (module directly affected) | 192 passed | unit |
+| Real launchd: isolated app no longer wakes the job | NOT RUN | needs a signed build with the fix installed |
+
+Build 23 as installed still has TE-01. V-28 stays NOT RUN.

@@ -4,9 +4,12 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- The DMG opens as a styled install window: a background matching the app icon, Keyloom.app and an arrow to the `Applications` shortcut, no toolbar. Background: `Scripts/make-dmg-background.swift` → `Packaging/dmg-background.tiff`; layout set by `Scripts/package-dist.sh` through Finder. Not yet run on a release build.
+
 ## [1.0.0-beta.3] — Unreleased (draft, build 23)
 
-Draft, not released: runtime acceptance and the V-26 benchmark are pending (see Known issues). Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
+Draft, not released. One runtime acceptance session ran on build 23 (V-26 benchmark p95 11.55 ms); the terminal control-character refusal (V-31), editor terminal opt-in (V-27), two-form race fix (V-33) and launchd restore (V-09) are accepted known limitations, not verified at runtime. Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
 
 ### Added
 - Settings → General → Appearance: System, Light or Dark, applied to every Keyloom window and panel without a restart.
