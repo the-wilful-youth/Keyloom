@@ -53,7 +53,8 @@ mkdir -p "$OUT"
 WORK=$(mktemp -d "${TMPDIR:-/private/tmp}/keyloom-dist.XXXXXX")
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 # Unregister the temporary staging/verification copies before deleting them (see bundle-app.sh).
-trap 'for b in "$WORK"/*/Keyloom.app "$WORK"/*/Keyloom.app/Contents/Library/LoginItems/KeyloomAgent.app; do "$LSREGISTER" -u "$b" >/dev/null 2>&1 || true; done; rm -rf "$WORK"' EXIT
+MNT=
+trap '[ -z "$MNT" ] || hdiutil detach -quiet -force "$MNT" || true; for b in "$WORK"/*/Keyloom.app "$WORK"/*/Keyloom.app/Contents/Library/LoginItems/KeyloomAgent.app; do "$LSREGISTER" -u "$b" >/dev/null 2>&1 || true; done; rm -rf "$WORK"' EXIT
 
 notarize() { # $1 = file to submit
   xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
@@ -72,7 +73,7 @@ fi
 rm -f "$OUT/$NAME.zip" "$OUT/$NAME.dmg"
 ditto -c -k --keepParent "$APP" "$OUT/$NAME.zip"
 
-# DMG: app + /Applications symlink + LICENSE + NOTICE, compressed read-only.
+# DMG: app + /Applications symlink + LICENSE + NOTICE + styled window, compressed read-only.
 STAGE="$WORK/$NAME"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Keyloom.app"
@@ -81,7 +82,45 @@ for f in LICENSE NOTICE; do
   [ -f "$f" ] && [ -f "$APP/Contents/Resources/$f" ] || { echo "error: $f missing in the repo or in the app bundle" >&2; exit 1; }
   cp "$f" "$STAGE/"; cp "$f" "$OUT/"
 done
-hdiutil create -quiet -volname "Keyloom $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT/$NAME.dmg"
+# Window layout (background, icon positions; Scripts/make-dmg-background.swift draws the matching background) is set
+# by Finder on a writable image, then converted. Finder asks once for Automation access for the terminal.
+mkdir "$STAGE/.background"
+cp Packaging/dmg-background.tiff "$STAGE/.background/background.tiff"
+VOL="Keyloom $VERSION"
+[ ! -e "/Volumes/$VOL" ] || { echo "error: /Volumes/$VOL is already mounted; eject it first" >&2; exit 1; }
+hdiutil create -quiet -volname "$VOL" -srcfolder "$STAGE" -fs HFS+ -format UDRW -size "$(( $(du -sm "$STAGE" | cut -f1) + 20 ))m" "$WORK/rw.dmg"
+hdiutil attach -quiet -readwrite -noverify -noautoopen -mountpoint "/Volumes/$VOL" "$WORK/rw.dmg"
+MNT="/Volumes/$VOL"
+osascript - "$VOL" <<'APPLESCRIPT'
+on run {vol}
+  tell application "Finder" to tell disk vol
+    open
+    tell container window
+      set current view to icon view
+      set toolbar visible to false
+      set statusbar visible to false
+      set bounds to {200, 120, 840, 548} -- 640x400 content plus the title bar
+    end tell
+    set opts to icon view options of container window
+    set arrangement of opts to not arranged
+    set icon size of opts to 128
+    set text size of opts to 13
+    set background picture of opts to file ".background:background.tiff"
+    set position of item "Keyloom.app" of container window to {160, 190}
+    set position of item "Applications" of container window to {480, 190}
+    -- Below the visible area: still on the disk, out of the drag-to-install picture.
+    set position of item "LICENSE" of container window to {160, 560}
+    set position of item "NOTICE" of container window to {480, 560}
+    update without registering applications
+    delay 1
+    close
+  end tell
+end run
+APPLESCRIPT
+[ -f "$MNT/.DS_Store" ] || { echo "error: Finder did not write the DMG window layout" >&2; exit 1; }
+sync
+hdiutil detach -quiet "$MNT"; MNT=
+hdiutil convert -quiet "$WORK/rw.dmg" -format UDZO -ov -o "$OUT/$NAME.dmg"
 if [ -n "${NOTARY_PROFILE:-}" ]; then
   codesign --force --timestamp --sign "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)" "$OUT/$NAME.dmg"
   notarize "$OUT/$NAME.dmg"
