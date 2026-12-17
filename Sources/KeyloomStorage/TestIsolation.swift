@@ -31,8 +31,13 @@ public enum TestIsolation {
     /// resolves now, or isolation is refused (fail closed). Callers then skip production side effects (Keychain, login
     /// items, the agent's launchd job). Once bound, answered from the latch; before that, one marker stat per call.
     public static var isActive: Bool {
-        if Latch.process.isBound { return true }
-        if case .success(nil) = resolve() { return false }
+        isActive(home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment,
+                 latch: .process)
+    }
+
+    static func isActive(home: URL, environment: [String: String], latch: Latch) -> Bool {
+        if latch.isBound { return true }
+        if case .success(nil) = resolve(home: home, environment: environment, latch: latch) { return false }
         return true
     }
 

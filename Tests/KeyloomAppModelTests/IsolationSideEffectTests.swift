@@ -94,3 +94,74 @@ private func deleteAll(isolated: Bool) async throws -> (problems: [String], call
     _ = latch.check(.success(URL(fileURLWithPath: "/tmp/keyloom-test.sqlite3")))
     #expect(latch.isBound)
 }
+
+// TE-01: under isolation the app must never open the agent job's Mach service: launchd would start the production agent
+// on demand. `openConnection` counts every connection the client would open (none is real: it always returns nil).
+
+@MainActor
+private final class ConnectionCounter {
+    var opened = 0
+    func open(_: NSXPCInterface) -> NSXPCConnection? { opened += 1; return nil }
+}
+
+@MainActor
+private func runningMonitor(isolated: @escaping () -> Bool) -> (AgentMonitor, ConnectionCounter) {
+    let counter = ConnectionCounter()
+    let monitor = AgentMonitor(observe: false, isTestIsolated: isolated, openConnection: counter.open)
+    monitor.setStatusForTesting(AgentStatus(pid: getpid(), running: true)) // a running (test) agent was published
+    return (monitor, counter)
+}
+
+@MainActor @Test func isolatedAppNeverOpensTheAgentService() async {
+    let (monitor, counter) = runningMonitor(isolated: { true })
+    for _ in 0..<3 { await monitor.refreshDetails() } // startup (main window, Settings) and repeated refreshes
+    let client = monitor.clientForTesting
+    _ = await client.setPaused(true)
+    _ = await client.requestPostEventAccess()
+    _ = await client.pendingForm()                    // the form check at launch
+    _ = await client.submitForm("id", values: Data())
+    _ = await client.cancelForm("id")
+    #expect(counter.opened == 0)
+    #expect(monitor.details == nil)
+    #expect(monitor.isRunning) // the published test agent still shows as running
+}
+
+@MainActor @Test func nonIsolatedAppStillAsksTheRunningAgent() async {
+    let (monitor, counter) = runningMonitor(isolated: { false })
+    await monitor.refreshDetails()
+    #expect(counter.opened == 1)
+    _ = await monitor.clientForTesting.pendingForm() // version handshake first; nil answer stops there
+    #expect(counter.opened == 2)
+}
+
+@MainActor @Test func stoppedAgentIsNeverContacted() async {
+    let counter = ConnectionCounter()
+    let monitor = AgentMonitor(observe: false, isTestIsolated: { false }, openConnection: counter.open)
+    await monitor.refreshDetails()
+    #expect(counter.opened == 0)
+}
+
+@MainActor @Test func removingTheMarkerKeepsTheAppIsolated() async throws {
+    // The real gate (TestIsolation.isActive's logic) on a throwaway home and a fresh latch: the marker exists at
+    // startup, teardown removes it while the app still runs, and the app must still not connect.
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-te01-\(UUID().uuidString)")
+    let db = home.appendingPathComponent("test/keyloom.sqlite3")
+    try FileManager.default.createDirectory(at: db.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try SnippetStore(url: db).close()
+    let marker = TestIsolation.markerURL(home: home)
+    try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try (db.path + "\n").write(to: marker, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let latch = TestIsolation.Latch()
+    let isolated = { TestIsolation.isActive(home: home, environment: [:], latch: latch) }
+    #expect(isolated()) // app launch: TestIsolation.enforce resolves the marker and binds the latch
+    #expect(latch.isBound)
+
+    let (monitor, counter) = runningMonitor(isolated: isolated)
+    await monitor.refreshDetails()
+    try FileManager.default.removeItem(at: marker) // teardown
+    await monitor.refreshDetails()
+    _ = await monitor.clientForTesting.pendingForm()
+    #expect(counter.opened == 0)
+    #expect(isolated())
+}

@@ -39,7 +39,7 @@ public final class AgentMonitor {
 
     @ObservationIgnored private var token: Int32 = 0
     @ObservationIgnored private var exitSource: DispatchSourceProcess?
-    @ObservationIgnored private let client = AgentClient()
+    @ObservationIgnored private let client: AgentClient
     @ObservationIgnored private var restartedForMismatch = false
     /// Bumped by every manual start, so a pending login-start verification doesn't undo a start the user asked for.
     @ObservationIgnored private var startRequests = 0
@@ -57,8 +57,14 @@ public final class AgentMonitor {
 
     static let databaseMaintenanceMessage = "Finish the current data operation before changing the expansion agent."
 
-    public init(observe: Bool = true, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
+    public convenience init(observe: Bool = true, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
+        self.init(observe: observe, isTestIsolated: isTestIsolated, openConnection: AgentClient.openProductionConnection)
+    }
+
+    /// `openConnection`: tests count connection attempts with it; production opens the agent job's Mach service.
+    init(observe: Bool, isTestIsolated: @escaping () -> Bool, openConnection: @escaping (NSXPCInterface) -> NSXPCConnection?) {
         self.isTestIsolated = isTestIsolated
+        client = AgentClient(isTestIsolated: isTestIsolated, openConnection: openConnection)
         if observe {
             notify_register_dispatch(AgentStatus.notificationName, &token, .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.readStatus() }
@@ -680,6 +686,12 @@ public final class AgentMonitor {
         waiters.values.forEach { $0.resume(returning: true) }
     }
 
+    /// Tests: as if the agent had published this status (readStatus needs a real, signed agent pid).
+    func setStatusForTesting(_ s: AgentStatus) { status = s }
+
+    /// Tests: the XPC client, for the form calls that otherwise need an installed job.
+    var clientForTesting: AgentClient { client }
+
     /// Tests: a registration change that stays pending until `finish` is called.
     func beginRegistrationChangeForTesting() -> () -> Void {
         pendingRegistrationChanges += 1
@@ -773,10 +785,29 @@ public enum SystemSettingsLink {
 
 /// One short-lived XPC connection per request, validated against the embedded agent's code signature, with a timeout.
 /// Never connects unless the agent is known to be running (a connection to the Mach service would launch it on demand).
+/// Never connects in a test-isolated process (TE-01): the Mach service belongs to the production launchd job, not to the
+/// test agent, so even a status request would make launchd start the production agent.
 @MainActor
 final class AgentClient {
-    private lazy var agentRequirement: String? =
+    private let isTestIsolated: () -> Bool
+    private let openConnection: (NSXPCInterface) -> NSXPCConnection?
+
+    init(isTestIsolated: @escaping () -> Bool, openConnection: @escaping (NSXPCInterface) -> NSXPCConnection?) {
+        self.isTestIsolated = isTestIsolated
+        self.openConnection = openConnection
+    }
+
+    private static let agentRequirement: String? =
         AgentIPC.designatedRequirement(of: AgentIPC.embeddedAgent(inApp: Bundle.main.bundleURL))
+
+    /// The production agent job's Mach service, pinned to the embedded agent's signature; nil outside the app bundle.
+    static func openProductionConnection(_ interface: NSXPCInterface) -> NSXPCConnection? {
+        guard AgentService.isInsideAppBundle, let requirement = agentRequirement else { return nil }
+        let connection = NSXPCConnection(machServiceName: AgentIPC.machServiceName, options: [])
+        connection.remoteObjectInterface = interface
+        connection.setCodeSigningRequirement(requirement)
+        return connection
+    }
 
     func status() async -> AgentMonitor.Details? {
         await call { proxy, done in
@@ -811,10 +842,8 @@ final class AgentClient {
 
     private func connect<P, T>(_ interface: NSXPCInterface, timeout: TimeInterval,
                                _ body: @escaping (P, @escaping (T) -> Void) -> Void) async -> T? {
-        guard AgentService.isInsideAppBundle, let requirement = agentRequirement else { return nil }
-        let connection = NSXPCConnection(machServiceName: AgentIPC.machServiceName, options: [])
-        connection.remoteObjectInterface = interface
-        connection.setCodeSigningRequirement(requirement)
+        // Checked per request: TestIsolation.isActive is latched, so removing the marker later doesn't re-enable XPC.
+        guard !isTestIsolated(), let connection = openConnection(interface) else { return nil }
         connection.resume()
         defer { connection.invalidate() } // no connection outlives its request, so none can go stale
         return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
