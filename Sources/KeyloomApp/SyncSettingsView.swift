@@ -71,7 +71,7 @@ struct SyncSettingsView: View {
             } else {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
-                    Text("Keep your snippets in step across your Macs through a folder you choose, for example in iCloud Drive or Dropbox. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files.")
+                    Text("Keep your snippets in step across your Macs through a folder you choose, for example in iCloud Drive or Dropbox. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers.")
                     HStack {
                         Button("Set Up Sync…") { sheet = .setUp }.prominentButton()
                         Button("Join from Another Mac…") { sheet = .join }.buttonStyle(.bordered)

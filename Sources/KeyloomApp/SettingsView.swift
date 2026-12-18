@@ -37,7 +37,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .templates: return "Manage the variables and counters your templates use."
         case .permissions: return "The two macOS permissions the expansion agent needs."
         case .agent: return "The separate process that expands your shortcuts."
-        case .sync: return "Keep snippets in step across your Macs through a shared folder."
+        case .sync: return "Experimental: keep snippets in step across your Macs through a shared folder."
         case .privacy: return "What Keyloom observes, what it stores, and what it never does."
         case .data: return "Import, export, back up and restore your snippets."
         case .about: return nil

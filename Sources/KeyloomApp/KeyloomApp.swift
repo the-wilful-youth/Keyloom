@@ -11,8 +11,21 @@ struct KeyloomApp: App {
 
     init() {
         TestIsolation.enforce("Keyloom") // before the model opens a database (fail closed)
+        Self.disableTextSubstitution(in: .standard) // before any window creates a field editor
         _model = State(initialValue: AppModel.shared)
     }
+
+    /// SwiftUI text fields (shortcut, name, variables, form inputs) edit through the window's field editor, which takes
+    /// its smart quotes, dashes, text replacement and autocorrect from the user's global setting: `--sig` would be saved
+    /// as `—sig` and never fire. There is no per-field SwiftUI switch for these, so they are turned off in the app's own
+    /// domain, which outranks NSGlobalDomain (register(defaults:) would not: the registration domain ranks below it).
+    static func disableTextSubstitution(in defaults: UserDefaults) {
+        for key in textSubstitutionKeys { defaults.set(false, forKey: key) }
+    }
+
+    static let textSubstitutionKeys = ["NSAutomaticQuoteSubstitutionEnabled", "NSAutomaticDashSubstitutionEnabled",
+                                       "NSAutomaticTextReplacementEnabled", "NSAutomaticSpellingCorrectionEnabled",
+                                       "NSAutomaticCapitalizationEnabled", "NSAutomaticPeriodSubstitutionEnabled"]
 
     var body: some Scene {
         Window("Keyloom", id: WindowID.main) {

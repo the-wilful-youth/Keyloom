@@ -673,16 +673,7 @@ struct TemplateTextView: NSViewRepresentable {
         view.font = .monospacedSystemFont(ofSize: DesignType.editorSize, weight: .regular)
         view.backgroundColor = DesignColor.editor
         view.textContainerInset = NSSize(width: DesignSpacing.medium, height: DesignSpacing.medium)
-        view.isRichText = false
-        view.allowsUndo = true
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.isAutomaticTextReplacementEnabled = false
-        view.isAutomaticSpellingCorrectionEnabled = false
-        view.isAutomaticLinkDetectionEnabled = false
-        view.isAutomaticDataDetectionEnabled = false
-        view.isAutomaticTextCompletionEnabled = false
-        view.smartInsertDeleteEnabled = false // would add or remove spaces around pasted words
+        Self.configureVerbatim(view)
         view.setAccessibilityLabel(label) // a SwiftUI label on the representable doesn't reach the NSTextView
         view.delegate = context.coordinator
         view.string = text
@@ -700,9 +691,31 @@ struct TemplateTextView: NSViewRepresentable {
         var restyle = false
         if coordinator.highlights != highlights { coordinator.highlights = highlights; restyle = true }
         if view.accessibilityLabel() != label { view.setAccessibilityLabel(label) }
-        if view.string != text { view.string = text; restyle = true }
+        if view.string != text { Self.replaceText(of: view, with: text); restyle = true }
         if restyle { coordinator.highlight(view) }
         Self.setLineNumbers(showsLineNumbers, scroll: scroll, view: view)
+    }
+
+    /// Plain text with every automatic substitution off, so the template is stored exactly as typed.
+    static func configureVerbatim(_ view: NSTextView) {
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isAutomaticDataDetectionEnabled = false
+        view.isAutomaticTextCompletionEnabled = false
+        view.smartInsertDeleteEnabled = false // would add or remove spaces around pasted words
+    }
+
+    /// Replaces the whole text from outside (Revert, another snippet) and drops this view's undo history: the old
+    /// edits' ranges refer to the previous text, so Cmd-Z would replay them onto the new one.
+    static func replaceText(of view: NSTextView, with text: String) {
+        view.string = text
+        // NSTextView registers its typing undo on the text storage (checked in TextSubstitutionTests), not on itself.
+        if let storage = view.textStorage { view.undoManager?.removeAllActions(withTarget: storage) }
     }
 
     /// Attaches the gutter when shown and removes it (with its observers) when hidden or in Plain text.
