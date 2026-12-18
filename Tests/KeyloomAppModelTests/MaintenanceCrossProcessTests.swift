@@ -65,7 +65,7 @@ private struct Fixture {
     var dir: URL { parent.appendingPathComponent("Keyloom") }
     var db: URL { dir.appendingPathComponent("keyloom.sqlite3") }
     var agentLock: URL { dir.appendingPathComponent("agent.lock") }
-    var backup: URL { parent.appendingPathComponent("backup.sqlite3") }
+    var backup: URL { parent.appendingPathComponent("backups/backup.sqlite3") } // D-3: not beside its source
     var maintenanceLock: URL { DatabaseMaintenanceLock.lockURL(forDatabase: db) }
 
     init() throws {
@@ -74,6 +74,7 @@ private struct Fixture {
         let source = try SnippetStore(url: other)
         try source.insert(Snippet(name: "B", shortcut: ";b", content: "b"))
         source.close()
+        try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
         try SnippetStore(url: other, mode: .readOnly).backup(to: backup)
     }
 

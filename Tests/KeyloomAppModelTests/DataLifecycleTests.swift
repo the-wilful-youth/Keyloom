@@ -18,6 +18,13 @@ private func supportFolder(_ seed: [Snippet] = []) throws -> (dir: URL, db: URL)
     return (dir, db)
 }
 
+/// D-3: a backup may not be saved in its source database's folder, so fixtures keep backups in a sibling `backups/`.
+private func backupURL(_ dir: URL, _ name: String = "backup.sqlite3") throws -> URL {
+    let folder = dir.deletingLastPathComponent().appendingPathComponent("backups")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder.appendingPathComponent(name)
+}
+
 /// A launchd stand-in: each status call blocks like `launchctl` does; the agent exits `exitAfter` after `stop()`
 /// (never, when nil).
 private final class FakeAgent: @unchecked Sendable {
@@ -59,7 +66,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
     let (dir, db) = try supportFolder([Snippet(name: "Old", shortcut: ";old", content: "before")])
     let backupSource = dir.deletingLastPathComponent().appendingPathComponent("other.sqlite3")
     try SnippetStore(url: backupSource).insert(Snippet(name: "New", shortcut: ";new", content: "restored"))
-    let backup = dir.deletingLastPathComponent().appendingPathComponent("backup.sqlite3")
+    let backup = try backupURL(dir)
     try SnippetStore(url: backupSource, mode: .readOnly).backup(to: backup)
 
     let lib = SnippetLibrary(storeURL: db, notifies: false)
@@ -161,7 +168,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
 
 @MainActor @Test func asyncRestoreReplacesTheLibraryAndNotifies() async throws {
     let (dir, db) = try supportFolder([Snippet(name: "A", shortcut: ";a", content: "a")])
-    let backup = dir.appendingPathComponent("b.sqlite3")
+    let backup = try backupURL(dir, "b.sqlite3")
     try SnippetStore(url: db, mode: .readOnly).backup(to: backup)
     try SnippetStore(url: db).insert(Snippet(name: "B", shortcut: ";b", content: "b"))
     let agent = FakeAgent()
@@ -180,7 +187,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
 @MainActor @Test func restoreAbortsWhenAgentShutdownCannotBeConfirmed() async throws {
     let (dir, db) = try supportFolder([Snippet(name: "Before", shortcut: ";before", content: "backup")])
     defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
-    let backup = dir.appendingPathComponent("backup.sqlite3")
+    let backup = try backupURL(dir)
     try SnippetStore(url: db, mode: .readOnly).backup(to: backup)
     try SnippetStore(url: db).insert(Snippet(name: "After", shortcut: ";after", content: "live"))
     let agent = FakeAgent(callDelay: 0.01, exitAfter: nil)
@@ -229,7 +236,7 @@ private func model(_ agent: FakeAgent, storeURL: URL) throws -> AppModel {
 @Test func confirmedBackupReplacementKeepsOriginalUntilNewCopyExists() throws {
     let (dir, db) = try supportFolder([Snippet(name: "First", shortcut: ";first", content: "original")])
     defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
-    let backup = dir.appendingPathComponent("backup.sqlite3")
+    let backup = try backupURL(dir)
     try ArchiveService.backup(to: backup, storeURL: db)
     let original = try Data(contentsOf: backup)
     try SnippetStore(url: db).insert(Snippet(name: "Second", shortcut: ";second", content: "new"))

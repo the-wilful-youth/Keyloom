@@ -16,6 +16,13 @@ private func supportFolder() throws -> (dir: URL, db: URL) {
     return (dir, db)
 }
 
+/// D-3: a backup may not be saved in its source database's folder, so fixtures keep backups in a sibling `backups/`.
+private func backupURL(_ dir: URL, _ name: String = "backup.sqlite3") throws -> URL {
+    let folder = dir.deletingLastPathComponent().appendingPathComponent("backups")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder.appendingPathComponent(name)
+}
+
 /// An agent that holds a real single-instance lock file (outside the real data folder) until it exits `exitDelay`
 /// after `stop()`; nil = it never exits. Records each call in order.
 private final class FakeAgentProcess: @unchecked Sendable {
@@ -161,7 +168,7 @@ private func enableSync(_ model: AppModel, db: URL) throws {
     try source.insert(Snippet(name: "B", shortcut: ";b", content: "b"))
     try source.setSyncDeviceName("Restored Mac")
     source.close()
-    let backup = dir.deletingLastPathComponent().appendingPathComponent("backup.sqlite3")
+    let backup = try backupURL(dir)
     try SnippetStore(url: other, mode: .readOnly).backup(to: backup)
 
     let runner = CountingRunner()

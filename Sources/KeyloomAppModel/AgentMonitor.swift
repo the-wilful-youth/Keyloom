@@ -5,6 +5,7 @@ import KeyloomIPC
 import KeyloomService
 import KeyloomStorage
 import notify
+import os
 import Security
 import ServiceManagement
 
@@ -43,6 +44,12 @@ public final class AgentMonitor {
     @ObservationIgnored private var restartedForMismatch = false
     /// Bumped by every manual start, so a pending login-start verification doesn't undo a start the user asked for.
     @ObservationIgnored private var startRequests = 0
+    /// Every manual start or stop, and which came last: a Stop made during a reconcile must not be undone by it (B5-2).
+    @ObservationIgnored private var agentRequests = 0
+    @ObservationIgnored private var lastAgentRequestWasStart = true
+    /// The user's latest start-at-login choice. Queued changes can reach the serial service queue in any order (offMain
+    /// hops through the global executor), so each reads this when it runs: the last one to run applies the last choice.
+    @ObservationIgnored private let startAtLoginChoice = OSAllocatedUnfairLock(initialState: false)
     /// Counts status notifications; `nextStatusEvent` waiters are woken by each one (bounded waits, no polling).
     @ObservationIgnored private var statusEvents = 0
     @ObservationIgnored private var statusWaiters: [CheckedContinuation<Void, Never>] = []
@@ -51,9 +58,14 @@ public final class AgentMonitor {
     @ObservationIgnored private let isTestIsolated: () -> Bool
     @ObservationIgnored var isDatabaseMaintenanceInProgress: () -> Bool = { false }
     @ObservationIgnored private var pendingRegistrationChanges = 0
-    @ObservationIgnored private var registrationWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    /// In arrival order: woken in that order, queued changes reach the serial service queue in the order they were made.
+    @ObservationIgnored private var registrationWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     /// Covers AgentService's own registration lock wait (≤ 60 s) plus one launchctl round.
     @ObservationIgnored var registrationWaitLimit: Duration = .seconds(75)
+    /// The launchd calls behind start, stop and start at login; tests replace them so no real job is touched.
+    @ObservationIgnored var serviceStart: @Sendable () -> AgentState = { AgentService.start() }
+    @ObservationIgnored var serviceStop: @Sendable () -> Void = { _ = AgentService.stop() }
+    @ObservationIgnored var serviceSetStartAtLogin: @Sendable (Bool) throws -> Void = { try AgentService.setStartAtLogin($0) }
 
     static let databaseMaintenanceMessage = "Finish the current data operation before changing the expansion agent."
 
@@ -424,16 +436,26 @@ public final class AgentMonitor {
     /// stops the old agent, so start the new one if it was running or the user wants it running from login.
     func reconcileRegistration() async {
         guard AgentService.isInsideAppBundle, !isTestIsolated(), !isDatabaseMaintenanceInProgress() else { return }
-        pendingRegistrationChanges += 1
-        defer { registrationChangeFinished() }
         // An agent replaced on disk fails the identity check in readStatus, but it was running: keep expansion on.
         var state: UInt64 = 0
         notify_get_state(token, &state)
         let published = AgentStatus(state: state)
         let wanted = (published.running && published.pid > 0 && kill(published.pid, 0) == 0) || startsAtLogin
+        await reconcileRegistration(wanted: wanted, reconcile: { try await AgentService.reconcile() })
+    }
+
+    /// User starts and start-at-login changes wait for this to finish (waitForRegistrationChanges), so they act after it.
+    func reconcileRegistration(wanted: Bool, reconcile: @Sendable () async throws -> AgentService.ReconcileResult) async {
+        pendingRegistrationChanges += 1
+        defer { registrationChangeFinished() }
+        let starts = startRequests, requests = agentRequests
         do {
-            // Verification kickstarts the new agent: keep it only if the user had it running or starts it at login.
-            if try await AgentService.reconcile() == .reregistered { if wanted { start() } else { stop() } }
+            // Verification kickstarts the new agent: keep it only if the user had it running, starts it at login or
+            // asked for a start while this ran, and didn't ask for a stop since (B5-2).
+            if try await reconcile() == .reregistered {
+                if agentRequests != requests, !lastAgentRequestWasStart { stop() }
+                else if wanted { start() } else if startRequests == starts { stop() }
+            }
         } catch {
             lastError = "Background agent update failed: \(error.localizedDescription)"
         }
@@ -497,8 +519,10 @@ public final class AgentMonitor {
 
     /// Restarts the agent off-main and waits (bounded, woken by status notifications) for its fresh published status.
     private func restartAndWait() async {
+        _ = await waitForRegistrationChanges() // after an in-flight reconcile, as launch() does (B5-2)
         guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
+        noteAgentRequest(start: true)
         let events = statusEvents
         await Self.offMain { _ = AgentService.restart() }
         let deadline = ContinuousClock.now + .seconds(10)
@@ -560,6 +584,7 @@ public final class AgentMonitor {
     func startAndWait(timeout: Duration = .seconds(10)) async -> PostAccessOutcome? {
         if isRunning { return nil }
         startRequests += 1
+        noteAgentRequest(start: true)
         let events = statusEvents
         if let blocker = await launch() { return blocker }
         let deadline = ContinuousClock.now + timeout
@@ -602,14 +627,24 @@ public final class AgentMonitor {
     public func start() {
         guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         startRequests += 1
+        noteAgentRequest(start: true)
         Task { await launch() }
+    }
+
+    private func noteAgentRequest(start: Bool) {
+        agentRequests += 1
+        lastAgentRequestWasStart = start
     }
 
     /// One verified launchd start (AgentService.start: ≤ ~3 s off-main); nil once it runs or is still starting.
     @discardableResult private func launch() async -> PostAccessOutcome? {
+        // After an in-flight reconcile (B5-2): it would otherwise stop this start, or fail on it mid re-registration.
+        // A timed-out wait still starts: AgentService's own lock bounds the reconcile.
+        _ = await waitForRegistrationChanges()
         guard !refusedUnderIsolation() else { return .couldNotStart("test isolation is active") }
         guard !refusedDuringDatabaseMaintenance() else { return .couldNotStart(Self.databaseMaintenanceMessage) }
-        let state = await Self.offMain { AgentService.start() }
+        let serviceStart = serviceStart
+        let state = await Self.offMain { serviceStart() }
         lastStart = state
         refreshRegistration()
         if installStatus == .requiresApproval {
@@ -633,12 +668,15 @@ public final class AgentMonitor {
 
     public func stop() {
         guard !refusedUnderIsolation() else { return }
-        Task { await Self.offMain { _ = AgentService.stop() } }
+        noteAgentRequest(start: false)
+        let serviceStop = serviceStop
+        Task { await Self.offMain { serviceStop() } }
     }
 
     public func restart() {
         guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         Task {
+            _ = await waitForRegistrationChanges() // after an in-flight reconcile, as launch() does (B5-2)
             guard !refusedDuringDatabaseMaintenance() else { return }
             await Self.offMain { _ = AgentService.restart() }
         }
@@ -667,7 +705,7 @@ public final class AgentMonitor {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if Task.isCancelled { continuation.resume(returning: false); return }
-                registrationWaiters[id] = continuation
+                registrationWaiters.append((id, continuation))
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.resumeRegistrationWaiter(id, false) }
@@ -675,15 +713,16 @@ public final class AgentMonitor {
     }
 
     private func resumeRegistrationWaiter(_ id: UUID, _ finished: Bool) {
-        registrationWaiters.removeValue(forKey: id)?.resume(returning: finished)
+        guard let i = registrationWaiters.firstIndex(where: { $0.id == id }) else { return }
+        registrationWaiters.remove(at: i).continuation.resume(returning: finished)
     }
 
     private func registrationChangeFinished() {
         pendingRegistrationChanges -= 1
         guard pendingRegistrationChanges == 0 else { return }
         let waiters = registrationWaiters
-        registrationWaiters = [:]
-        waiters.values.forEach { $0.resume(returning: true) }
+        registrationWaiters = []
+        waiters.forEach { $0.continuation.resume(returning: true) }
     }
 
     /// Tests: as if the agent had published this status (readStatus needs a real, signed agent pid).
@@ -709,24 +748,27 @@ public final class AgentMonitor {
     /// then undoes the agent start that registering and verifying it cause (AgentService.verifyLoginStart).
     public func setStartAtLogin(_ on: Bool) {
         guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
-        let starts = startRequests
+        let starts = startRequests, serviceSetStartAtLogin = serviceSetStartAtLogin, choice = startAtLoginChoice
+        choice.withLock { $0 = on }
         Task {
+            _ = await waitForRegistrationChanges() // after an in-flight reconcile, which could undo this change (B5-2)
             guard !refusedDuringDatabaseMaintenance() else { return }
             pendingRegistrationChanges += 1
             defer { registrationChangeFinished() }
-            let result: Result<Bool, Error> = await Self.offMain {
+            let result: Result<(wasRunning: Bool, applied: Bool), Error> = await Self.offMain {
                 let wasRunning = AgentService.isInsideAppBundle && AgentService.isRunning
-                do { try AgentService.setStartAtLogin(on) } catch { return .failure(error) }
-                return .success(wasRunning)
+                let applied = choice.withLock { $0 }
+                do { try serviceSetStartAtLogin(applied) } catch { return .failure(error) }
+                return .success((wasRunning, applied))
             }
-            guard case .success(let wasRunning) = result else {
+            guard case .success(let (wasRunning, applied)) = result else {
                 if case .failure(let error) = result { lastError = "Login item change failed: \(error.localizedDescription)" }
                 refreshRegistration()
                 return
             }
             refreshRegistration()
             if loginStatus == .requiresApproval || installStatus == .requiresApproval { AgentService.openLoginItemsSettings() }
-            guard on, AgentService.isInsideAppBundle else { return }
+            guard applied, AgentService.isInsideAppBundle else { return }
             do {
                 _ = try await AgentService.verifyLoginStart(wasRunning: wasRunning, keepRunning: { @MainActor in self.startRequests != starts })
             } catch {
