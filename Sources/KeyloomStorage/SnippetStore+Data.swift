@@ -154,8 +154,34 @@ extension SnippetStore {
     /// Consistent online copy (sqlite3_backup) to `url`, created owner-only (0600) and moved into place atomically.
     /// Fails if `url` exists unless replacement was confirmed. Sensitive variables are removed from the copy unless
     /// `includeSensitiveVariables` (security review S-18). Copies the file as it is on disk: a read-only store of an older
-    /// schema produces a copy of that schema, and the source file is never written.
+    /// schema produces a copy of that schema, and the source file is never written. Refuses a target in the source
+    /// database's folder or the real data folder (`backupTargetProblem`).
     public func backup(to url: URL, includeSensitiveVariables: Bool = false, replacingExisting: Bool = false) throws {
+        guard let target = Self.resolved(url) else { throw StoreError.invalid("cannot resolve \(url.deletingLastPathComponent().path)") }
+        if let problem = Self.backupTargetProblem(target, source: self.url, home: FileManager.default.homeDirectoryForCurrentUser) {
+            throw StoreError.invalid(problem)
+        }
+        try writeBackup(to: target, includeSensitiveVariables: includeSensitiveVariables, replacingExisting: replacingExisting)
+    }
+
+    /// Defect D-3: a saved backup must never land next to a database or in the real data folder, where it could replace
+    /// the live (or, while isolated, the real) database without a before-restore copy, or a held lock file
+    /// (DatabaseMaintenanceLock: never unlinked while held). Folders compared resolved and case-insensitively, as
+    /// TestIsolation does. Pure apart from `realpath`; `home` injectable for tests.
+    static func backupTargetProblem(_ target: URL, source: URL, home: URL) -> String? {
+        func canonical(_ dir: URL) -> String {
+            guard let real = realpath(dir.path, nil) else { return dir.standardizedFileURL.path.lowercased() }
+            defer { free(real) }
+            return String(cString: real).lowercased()
+        }
+        let folder = canonical(target.deletingLastPathComponent())
+        if folder == canonical(source.deletingLastPathComponent()) { return "a backup cannot be saved in the database's own folder" }
+        if folder == canonical(TestIsolation.supportDirectory(home: home)) { return "a backup cannot be saved in Keyloom's data folder" }
+        return nil
+    }
+
+    /// The copy itself, without the folder rule: also keeps the pre-migration copy next to the database.
+    func writeBackup(to url: URL, includeSensitiveVariables: Bool, replacingExisting: Bool) throws {
         guard let target = Self.resolved(url) else { throw StoreError.invalid("cannot resolve \(url.deletingLastPathComponent().path)") }
         guard target != self.url else { throw StoreError.invalid("a backup cannot replace its source database") }
         if let sourceStamp = Self.fileStamp(self.url), Self.fileStamp(target)?.isSameFile(as: sourceStamp) == true {
@@ -180,7 +206,15 @@ extension SnippetStore {
             // Self-contained file: no journal next to it.
             sqlite3_exec(dest, "PRAGMA journal_mode = DELETE", nil, nil, nil)
             if !includeSensitiveVariables && fileSchemaVersion >= 3 { // older schemas have no sensitive flag
-                guard sqlite3_exec(dest, "PRAGMA secure_delete = ON; DELETE FROM variables WHERE sensitive = 1", nil, nil, nil) == SQLITE_OK else {
+                // SA3-2: conflict copies carry the value and synced hashes digest it, whenever the variable became sensitive;
+                // removed explicitly rather than relying on the erase trigger (which keeps remote_hash).
+                let sensitiveNames = "SELECT name FROM variables WHERE sensitive = 1"
+                guard sqlite3_exec(dest, """
+                    PRAGMA secure_delete = ON;
+                    DELETE FROM sync_conflicts WHERE kind = 'variable' AND record_id IN (\(sensitiveNames));
+                    DELETE FROM sync_state WHERE kind = 'variable' AND record_id IN (\(sensitiveNames));
+                    DELETE FROM variables WHERE sensitive = 1
+                    """, nil, nil, nil) == SQLITE_OK else {
                     throw StoreError.sqlite(code: sqlite3_errcode(dest), message: String(cString: sqlite3_errmsg(dest)))
                 }
             }

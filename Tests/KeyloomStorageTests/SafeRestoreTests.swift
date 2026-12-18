@@ -17,7 +17,7 @@ private func fixture() throws -> (live: URL, backup: URL, dir: URL) {
     let d = try dir()
     let live = d.appendingPathComponent("keyloom.sqlite3")
     try SnippetStore(url: live).insert(Snippet(name: "l", shortcut: ";live", content: "keep me"))
-    let source = try SnippetStore(url: d.appendingPathComponent("source.sqlite3"))
+    let source = try SnippetStore(url: d.appendingPathComponent("source/source.sqlite3")) // backups never go next to their source
     try source.insert(Snippet(name: "Sig", shortcut: ";sig", content: "Best", folder: "Work"))
     try source.insert(Snippet(name: "Inv", shortcut: ";inv", content: "#{counter:invoice}", isTemplate: true))
     let backup = d.appendingPathComponent("backup.sqlite3")

@@ -176,7 +176,8 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
 @Test func backupUnderConcurrentWritersIsAlwaysConsistent() throws {
     let url = freshURL()
     try SnippetStore(url: url).close()
-    let dir = url.deletingLastPathComponent()
+    let dir = url.deletingLastPathComponent().appendingPathComponent("backups") // never next to the source
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let stop = DispatchSemaphore(value: 0)
     let writerDone = DispatchSemaphore(value: 0)
     var writerError: Error?
@@ -232,6 +233,65 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
     let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains("before-restore") || $0.hasPrefix(".") }
     #expect(leftovers.isEmpty, "\(leftovers)")
     #expect(try SnippetStore(url: live).all().map(\.content) == ["keep me"])
+}
+
+// MARK: D-3: backup targets
+
+/// A backup never lands in its source database's folder: not as a new file, and not over the database or a lock file
+/// there (DatabaseMaintenanceLock: never unlinked while held), even with replacement confirmed.
+@Test func backupIntoTheSourceDatabaseFolderIsRefused() throws {
+    let url = freshURL()
+    let store = try SnippetStore(url: url)
+    try store.insert(Snippet(name: "a", shortcut: ";a", content: "a"))
+    let dir = url.deletingLastPathComponent()
+    let lock = DatabaseMaintenanceLock.lockURL(forDatabase: url)
+    try Data("held".utf8).write(to: lock)
+    let original = try Data(contentsOf: url)
+    // Spelled differently: case and a `..` detour resolve to the same folder.
+    let detour = dir.appendingPathComponent("sub/../NEW.sqlite3")
+    try FileManager.default.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+    let upper = URL(fileURLWithPath: dir.path.uppercased()).appendingPathComponent("agent.lock")
+    for (target, replacing) in [(dir.appendingPathComponent("new.sqlite3"), false), (dir.appendingPathComponent("new.sqlite3"), true),
+                                (lock, true), (upper, true), (detour, true), (url, true)] {
+        #expect(throws: StoreError.self, "\(target.path)") { try store.backup(to: target, replacingExisting: replacing) }
+    }
+    #expect(try Data(contentsOf: lock) == Data("held".utf8))
+    #expect(try Data(contentsOf: url) == original)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted() == [DatabaseMaintenanceLock.fileName, "keyloom.sqlite3", "sub"])
+}
+
+/// The real data folder is refused too (e.g. the real database while the app runs isolated); home injected.
+@Test func backupTargetInTheRealDataFolderIsRefused() throws {
+    let home = freshURL().deletingLastPathComponent()
+    let support = TestIsolation.supportDirectory(home: home)
+    try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+    let source = freshURL()
+    try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let elsewhere = freshURL()
+    try FileManager.default.createDirectory(at: elsewhere.deletingLastPathComponent(), withIntermediateDirectories: true)
+    for name in ["keyloom.sqlite3", "agent.lock", DatabaseMaintenanceLock.fileName, "backup.sqlite3"] {
+        #expect(SnippetStore.backupTargetProblem(support.appendingPathComponent(name), source: source, home: home) != nil)
+        let alias = URL(fileURLWithPath: support.path.uppercased()).appendingPathComponent(name)
+        #expect(SnippetStore.backupTargetProblem(alias, source: source, home: home) != nil)
+    }
+    // Not yet created: compared by its standardized path.
+    let otherHome = freshURL().deletingLastPathComponent()
+    #expect(SnippetStore.backupTargetProblem(TestIsolation.supportDirectory(home: otherHome).appendingPathComponent("b.sqlite3"),
+                                             source: source, home: otherHome) != nil)
+    #expect(SnippetStore.backupTargetProblem(elsewhere, source: source, home: home) == nil)
+    #expect(SnippetStore.backupTargetProblem(support.appendingPathComponent("sub/b.sqlite3"), source: source, home: home) == nil)
+}
+
+@Test func backupToAnUnrelatedFolderStillWorksWithAndWithoutReplacement() throws {
+    let store = try SnippetStore(url: freshURL())
+    try store.insert(Snippet(name: "a", shortcut: ";a", content: "a"))
+    let target = freshURL()
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try store.backup(to: target)
+    #expect(throws: StoreError.self) { try store.backup(to: target) }
+    try store.insert(Snippet(name: "b", shortcut: ";b", content: "b"))
+    try store.backup(to: target, replacingExisting: true)
+    #expect(try SnippetStore.validateBackup(at: target).snippets == 2)
 }
 
 // MARK: 10. corruption recovery
