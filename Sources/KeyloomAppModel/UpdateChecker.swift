@@ -28,7 +28,7 @@ public final class UpdateChecker {
     /// Releases are discovered through the GitHub REST API (unauthenticated, only from `check()`) because
     /// `releases/latest` never resolves to a GitHub pre-release, so beta builds couldn't see betas (docs/development/updates.md).
     public static let releasesAPI = URL(string: "https://api.github.com/repos/the-wilful-youth/Keyloom/releases")!
-    static let perPage = 30, maxPages = 5
+    nonisolated static let perPage = 30, maxPages = 5 // plain constants, read by nonisolated test fakes
     /// Exact asset names on every release (docs/development/updates.md "Signing a release manifest").
     static let manifestAsset = "manifest.json", signatureAsset = "manifest.json.sig"
     /// Hosts allowed for the (unsigned) asset URLs the API returns. The manifest is then signature-checked anyway.
