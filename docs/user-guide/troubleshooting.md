@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom 1.0.0-beta.2 is the current public beta, verified on one Mac (macOS 27.3, Apple M1; [release notes](../releases/1.0.0-beta.2.md)). 1.0.0-beta.3 is in preparation and not yet runtime-tested ([draft notes](../releases/1.0.0-beta.3.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
+Keyloom 1.0.0-beta.2 is the current public beta, verified on one Mac (macOS 27.3, Apple M1; [release notes](../releases/1.0.0-beta.2.md)). 1.0.0-rc.1 is in preparation and not yet runtime-tested ([draft notes](../releases/1.0.0-rc.1.md)); it includes the changes of the never-published beta.3 draft. Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
@@ -103,6 +103,8 @@ The agent keeps its last good snippets in memory. Run `keyloom doctor --repair`:
 
 ## Sync
 
+Sync is not part of the supported 1.0 scope and hasn't been tested with real sync providers ([sync.md](sync.md)).
+
 - **Nothing arrives:** sync runs only while the Keyloom app is open. Click Sync Now. Check that both Macs use the same folder and that your file-sync tool has finished copying.
 - **iCloud Drive:** files may be "evicted" (shown with a cloud icon). Keyloom retries on the next change; opening the folder in Finder can trigger the download.
 - **Network shares** may not report changes; use Sync Now.
@@ -133,4 +135,4 @@ Open an issue at <https://github.com/the-wilful-youth/Keyloom/issues> with `keyl
 
 - `tccutil reset`, edit `TCC.db`, `sfltool resetbtm`, or disable SIP/AMFI: none of these are needed.
 - Grant Input Monitoring to Terminal to run the agent from there.
-- Put the Keyloom support folder inside a cloud-synced folder: the database isn't encrypted. Use Keyloom's own sync instead.
+- Put the Keyloom support folder inside a cloud-synced folder: the database isn't encrypted. Use export or backup to move snippets between Macs.

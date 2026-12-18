@@ -1,7 +1,10 @@
 # Sync
 
 Status: **implemented** (code and unit tests in `Sources/KeyloomSync`, `Tests/KeyloomSyncTests`). Not runtime validated
-with real iCloud Drive, Syncthing or Dropbox folders yet (see the limitations below).
+with real iCloud Drive, Syncthing or Dropbox folders yet (see the limitations below). **Sync is not part of the supported
+1.0 scope:** it ships, is optional and off by default, and stays outside the supported feature set unless it is validated
+and reinstated. The descriptions on this page, in [privacy.md](privacy.md) and in the
+[threat model](../security/threat-model.md) describe the shipped code and remain accurate.
 
 Keyloom sync is optional, local-first and end-to-end encrypted. Devices exchange encrypted files through a folder the
 user chooses. Any file-sync tool can move that folder between Macs: iCloud Drive, Syncthing, Dropbox, a network share or

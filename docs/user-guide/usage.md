@@ -2,7 +2,7 @@
 
 Keyloom replaces short abbreviations with longer text as you type, in any app. Type `;sig` and it becomes your signature. Everything stays on your Mac unless you turn on sync.
 
-> **Public beta (1.0.0-beta.1).** Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status). Screen and button names come from the current source code.
+> **Current download: 1.0.0-beta.2 (build 22).** This page describes the current source (1.0.0-rc.1, build 24, not yet built or published); some screen names differ in beta.2 (for example Settings → Startup & Agent instead of Background Agent, and tabs instead of a sidebar). Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status).
 
 Contents: [Install](#install) · [First run](#first-run) · [Menu bar](#menu-bar) · [Snippets](#snippets) · [Folders](#folders) · [Triggers](#triggers) · [Templates](#templates) · [Forms](#forms-and-workflows) · [Pause and exclusions](#pause-and-exclusions) · [Import, export, backup](#import-export-and-backup) · [Sync](#sync) · [Updates](#updates) · [Command line](#command-line) · [Uninstall](#uninstall)
 
@@ -41,6 +41,7 @@ A snippet has a **shortcut** (what you type), **content** (what appears), a name
 - The sidebar filters: All Snippets, Enabled, Disabled, Templates, Unfiled, and your folders. **Search Snippets…** in the menu bar opens the main window with the search field focused.
 - Shortcuts are case-sensitive and up to 64 characters. A prefix such as `;` or `/` avoids accidental expansions (`;addr`, not `addr`). Keyloom refuses shortcuts that would conflict.
 - Content can be multiline and contain any Unicode, including emoji.
+- Text is stored exactly as typed. So that `--sig` can't become `—sig`, Keyloom turns off smart quotes, smart dashes, text replacement, spelling correction, auto-capitalisation and period substitution in its own windows every time it starts. Edit-menu substitution changes may be reset when the text view is rebuilt and last at most until the application quits. Spelling correction and capitalisation therefore also stay off in Keyloom's search and name fields. (The disable function is unit-tested; the launch-time invocation is known from source inspection only; neither is runtime-verified, including whether macOS shows those menu items in Keyloom.)
 - **Duplicate** asks for a new shortcut. A disabled snippet doesn't expand but can still be inserted by templates (handy for reusable parts).
 - **Delete** erases the content from the database; it can't be undone.
 - Unsaved changes are protected: switching away asks to **Save**, **Discard Changes** or **Cancel**, and a draft left in a closed window is restored.
@@ -83,7 +84,7 @@ Reference: INV-{date:yyyy}-{counter:invoice|4}
 
 The editor colours the syntax, shows errors with line and column, has an Insert menu for every function, and a **Preview** (sample values by default; **Live values** reads the real clipboard only when you turn it on; previews never change counters).
 
-Settings → Templates manages **Variables** (each can be marked **Sensitive**: masked, left out of exports and backups unless included; and **Sync**: shared with your other Macs) and **Counters** (**Reset** makes the next expansion insert 1).
+Settings → Templates manages **Variables** (each can be marked **Sensitive**: masked, left out of exports and backups unless included; and **Sync**: shared with your other Macs if you use sync, which is outside the supported 1.0 scope) and **Counters** (**Reset** makes the next expansion insert 1).
 
 If a template can't be evaluated (a missing variable without a default, an empty clipboard without a fallback), **nothing is typed** and your shortcut stays as you typed it. Counter numbers are never reused, but one can be skipped if an expansion is abandoned at the last moment. Counters stay on this Mac.
 
@@ -127,12 +128,12 @@ Settings → Data & Backups, or the CLI.
 
 - **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML or macOS text replacements (plist); **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Text Blaze isn't supported yet (its export format isn't documented). Details and limits: [migration.md](migration.md).
 - **Export Snippets…**: all, one folder or chosen snippets, as Keyloom JSON or CSV (snippets only); optionally named variables and counters. Exports are clear text, saved readable only by you. Don't open CSV files from untrusted sources in a spreadsheet (formula risk).
-- **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. **Restore from Backup…** checks the file, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). Pause expansion while restoring.
+- **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. Save it outside Keyloom's data folder (`~/Library/Application Support/Keyloom`): Keyloom refuses a backup directly in that folder, and Delete All Local Data removes everything under it, subfolders included. **Restore from Backup…** checks the file, stops the background agent, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). From the CLI, stop the agent first.
 - **Delete All Local Data…** (Settings → Data & Backups) removes every snippet, folder, variable, counter and kept restore backup after stopping the agent. You can **Export First…**. The second confirmation offers to **also remove the sync key** from this Mac's keychain and **also remove Keyloom's login items**.
 
 ## Sync
 
-Optional, off by default, end-to-end encrypted. Your Macs exchange encrypted files through a folder you choose; any file-sync tool moves it (iCloud Drive, Dropbox, Syncthing, a network share). Keyloom has no server and no account. Sync runs **only while the Keyloom app is open**: at launch, when files in the folder change, after you edit, and on **Sync Now**. The background agent never syncs. Not yet tested with real sync providers ([testing.md](../development/testing.md#validation-status)).
+Optional, off by default, end-to-end encrypted. Your Macs exchange encrypted files through a folder you choose; any file-sync tool moves it (iCloud Drive, Dropbox, Syncthing, a network share). Keyloom has no server and no account. **Not part of the supported 1.0 scope** ([sync.md](sync.md)). Sync runs **only while the Keyloom app is open**: at launch, when files in the folder change, after you edit, and on **Sync Now**. The background agent never syncs. Not yet tested with real sync providers ([testing.md](../development/testing.md#validation-status)).
 
 ### Set up (first Mac)
 
@@ -176,7 +177,7 @@ Keyloom never updates itself and never checks in the background. **Check for Upd
 
 ## Command line
 
-`Keyloom.app/Contents/MacOS/keyloom` manages the same library. `keyloom help` prints everything.
+`/Applications/Keyloom.app/Contents/MacOS/keyloom` manages the same library. It isn't on your PATH, so the examples below assume `alias keyloom=/Applications/Keyloom.app/Contents/MacOS/keyloom`. `keyloom help` prints everything.
 
 | Command | Does |
 |---|---|
@@ -197,6 +198,6 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 invalid/conflict, 5 storage/c
 
 ## Uninstall
 
-See [installation.md](installation.md#uninstall): `keyloom agent uninstall`, move the app to the Trash, optionally delete `~/Library/Application Support/Keyloom` and the `com.keyloom.sync` Keychain item (or use Delete All Local Data with both options first), and remove KeyloomAgent from the privacy lists.
+See [installation.md](installation.md#uninstall): turn off **Open Keyloom in the menu bar at login**, quit, run `keyloom agent uninstall`, move the app to the Trash, remove **Keyloom Agent** from the privacy lists, check Login Items, and optionally delete `~/Library/Application Support/Keyloom` and the `com.keyloom.sync` Keychain item (or use Delete All Local Data with both options first).
 
 More help: [troubleshooting.md](troubleshooting.md).

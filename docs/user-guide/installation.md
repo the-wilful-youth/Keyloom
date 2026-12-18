@@ -1,6 +1,6 @@
 # Installing Keyloom
 
-Keyloom 1.0.0-beta.2 is the current public beta ([release notes](../releases/1.0.0-beta.2.md)); 1.0.0-beta.3 is in preparation and not yet published ([draft notes](../releases/1.0.0-beta.3.md)). It is open source and **not notarised by Apple** (no paid Developer ID), so macOS asks you to approve the first launch yourself.
+Keyloom 1.0.0-beta.2 is the current public beta ([release notes](../releases/1.0.0-beta.2.md)); 1.0.0-rc.1 is in preparation and not yet published ([draft notes](../releases/1.0.0-rc.1.md)); the beta.3 draft was never published and its changes are part of rc.1. It is open source and **not notarised by Apple** (no paid Developer ID), so macOS asks you to approve the first launch yourself.
 
 ## Supported macOS versions
 

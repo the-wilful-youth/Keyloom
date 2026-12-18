@@ -2,15 +2,15 @@
 
 **Results below are for beta.2 (build 22), on one Mac.** The [automated compatibility harness](../development/compat-harness.md) ran TextEdit, Xcode, Safari, Chrome, VS Code, Microsoft Word and Terminal on build 22 ([VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md) V-01 to V-04; [beta.2 release notes](../releases/1.0.0-beta.2.md#what-was-verified)). Pages was checked by eye; chat and mail apps were never driven. Every other entry is **untested**: its "expected" columns are hypotheses based on how the agent inserts text (synthetic CGEvent keystrokes: backspaces to erase the shortcut, Unicode text in chunks of up to 20 UTF-16 units, ← presses for `{cursor}`) and on known behaviour of app categories, not results.
 
-**Build 23 (beta.3) has not been runtime-tested in any app.** Its changes to matching, insertion error handling and terminal safety (control-character refusal, editor opt-in) are covered by unit tests only ([release notes draft](../releases/1.0.0-beta.3.md#what-was-verified)). Reports from other Macs and apps are welcome (see [troubleshooting.md](troubleshooting.md#reporting-a-problem)).
+**Build 24 (1.0.0-rc.1) has not been runtime-tested in any app.** It carries the changes of the never-published beta.3 draft (build 23), whose 2026-12-15 session ran the harness in TextEdit, Chrome, VS Code and Terminal only ([beta.3 draft notes](../releases/1.0.0-beta.3.md#what-was-verified)); its changes to matching, insertion error handling and terminal safety (control-character refusal, editor opt-in) are otherwise covered by unit tests only ([rc.1 notes](../releases/1.0.0-rc.1.md#what-was-verified)). Reports from other Macs and apps are welcome (see [troubleshooting.md](troubleshooting.md#reporting-a-problem)).
 
 ## macOS and hardware
 
 | Platform | Status |
 |---|---|
-| macOS 27.3 (build 26C5056a), Apple M1 (MacBookAir10,1) | **verified** on beta.2 (build 22) for the items in the [release notes](../releases/1.0.0-beta.2.md#what-was-verified) (evidence: [benchmarks.md](../development/benchmarks.md), [testing.md](../development/testing.md#validation-status)); build 23 not yet runtime-tested |
+| macOS 27.3 (build 26C5056a), Apple M1 (MacBookAir10,1) | **verified** on beta.2 (build 22) for the items in the [release notes](../releases/1.0.0-beta.2.md#what-was-verified) (evidence: [benchmarks.md](../development/benchmarks.md), [testing.md](../development/testing.md#validation-status)); build 23 partly runtime-tested; build 24 not yet runtime-tested |
 | macOS 27.2.1 (build 26B131), Apple Silicon | **reported working** by an external tester (install, permissions, upgrade); not independently verified |
-| macOS 14.0 or later (other versions, including 14, 15 and 26) | expected, **untested**; 14.0 is the deployment minimum (`LSMinimumSystemVersion`, `Package.swift`) |
+| macOS 14.0 or later (other versions, including 14, 15 and 26) | expected, **untested**; 14.0 is the deployment minimum (`LSMinimumSystemVersion`, `Package.swift`). Testing on 14, 15 and 26 is required before 1.0.0 |
 | Other Apple Silicon Macs | expected, **untested** |
 | Intel | **untested**: a universal build compiles; app and agent never ran on Intel hardware ([release-process.md](../development/release-process.md#packaging)) |
 

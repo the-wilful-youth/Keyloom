@@ -219,7 +219,7 @@ Text Blaze stays unsupported until a genuine, sanitized export exists. So `--for
 
 ## Backup and restore
 
-- `keyloom backup FILE [--include-sensitive]` is a consistent copy of the database (`sqlite3_backup`), created 0600. It refuses to overwrite FILE. Sensitive variables are removed from the copy unless `--include-sensitive` is given.
+- `keyloom backup FILE [--include-sensitive]` is a consistent copy of the database (`sqlite3_backup`), created 0600. It refuses to overwrite FILE, and refuses a FILE directly in Keyloom's data folder (`~/Library/Application Support/Keyloom`) or the database's own folder: choose another folder. Don't keep backups in a subfolder of the data folder either: Delete All Local Data removes everything under it. Sensitive variables are removed from the copy unless `--include-sensitive` is given.
 - `keyloom restore FILE [--yes]`:
   - validates the backup first (read-only, `quick_check`, known schema) and prints its counts;
   - asks for confirmation (`--yes` when not interactive);
@@ -234,7 +234,7 @@ Text Blaze stays unsupported until a genuine, sanitized export exists. So `--for
 
 ## Sync from the CLI
 
-Sync itself is documented in docs/user-guide/sync.md. The CLI commands are summarised here.
+Sync itself is documented in [sync.md](sync.md); it is not part of the supported 1.0 scope. The CLI commands are summarised here.
 
 - `keyloom sync setup FOLDER [--name N] [--show-recovery-code]` creates a new sync group.
 - `keyloom sync join FOLDER --recovery-code CODE|- [--name N]` pairs this Mac. With `-`, the code is read from standard input, so it stays out of shell history. If this Mac already has a keyring, the code is adopted on top of it (older epochs are kept).
