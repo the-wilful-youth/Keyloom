@@ -213,13 +213,18 @@ private func compileError(_ source: String) -> String? {
 
 // PERF-9: configured formatters are reused, keyed by everything that shapes the output, and dropped on locale changes.
 @Test func dateFormattersAreReusedWithoutChangingOutput() throws {
-    DateFormatterCache.shared.removeAll()
+    // The cache is process-wide and other tests format dates in parallel, so a global count races with them: check reuse
+    // and the locale-change reset through a key only this test uses, and the evaluator path through its output.
     let first = try run("{date:yyyy-MM-dd} {date} {time} {date:iso}").text
-    let cached = DateFormatterCache.shared.count
     #expect(try run("{date:yyyy-MM-dd} {date} {time} {date:iso}").text == first)
-    #expect(DateFormatterCache.shared.count == cached && cached > 0)
+    let key = "test-\(UUID().uuidString)"
+    var made = 0
+    let a = DateFormatterCache.shared.formatter(key) { made += 1; return DateFormatter() }
+    let b = DateFormatterCache.shared.formatter(key) { made += 1; return DateFormatter() }
+    #expect(a === b && made == 1) // reused, not rebuilt
     let paris = try run("{time}", context { $0.timeZone = TimeZone(identifier: "Europe/Paris")! }).text
     #expect(paris != (try run("{time}").text)) // another zone is another formatter
     NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
-    #expect(DateFormatterCache.shared.count == 0)
+    _ = DateFormatterCache.shared.formatter(key) { made += 1; return DateFormatter() }
+    #expect(made == 2) // dropped on the locale change
 }
