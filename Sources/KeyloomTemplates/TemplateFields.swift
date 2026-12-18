@@ -182,12 +182,6 @@ enum TemplateFields {
 
     /// Type and format problems of a submitted value (not requiredness). Empty text is always well-formed.
     static func problem(_ field: TemplateField, _ value: TemplateFieldValue) -> String? {
-        let texts: [String]
-        switch value {
-        case .text(let s): texts = [s]
-        case .list(let l): texts = l
-        case .bool: texts = []
-        }
         if oversized(value) { return "the value is too long" }
         switch (field.kind, value) {
         case (.text, .text), (.multiline, .text), (.checkbox, .bool):
