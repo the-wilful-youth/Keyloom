@@ -5,10 +5,13 @@ import Testing
 @testable import KeyloomIPC
 @testable import KeyloomTemplates
 
+/// CPU seconds this thread spends in `body` (every body here is synchronous on the calling thread). Wall time also counted
+/// waiting for a core, so these bounds failed under load (V-22). Efficiency cores still run slower, so the time bounds are
+/// coarse; the budget assertions in `expensiveConditionsShareOneBudget` are the load-independent guard.
 private func elapsed(_ body: () throws -> Void) rethrows -> Double {
-    let start = DispatchTime.now().uptimeNanoseconds
+    let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
     try body()
-    return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+    return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
 }
 
 private func validRequest(fields: [TemplateField] = [TemplateField(name: "a", kind: .text)]) throws -> FormRequest {
@@ -87,7 +90,7 @@ private func decodeValues(_ data: Data) -> [String: TemplateFieldValue]? {
     let fields = (0..<10_000).map { TemplateField(name: "f\($0)", kind: .text) }
     let data = try JSONEncoder().encode(fields)
     let decoded = try JSONDecoder().decode([TemplateField].self, from: data)
-    let t = try elapsed {
+    let t = elapsed {
         #expect(TemplateEngine.visibleFields(decoded, values: [:]).count == 10_000)
         #expect(TemplateEngine.validateFields([:], for: decoded).isEmpty)
     }
@@ -179,7 +182,7 @@ private func decodeValues(_ data: Data) -> [String: TemplateFieldValue]? {
         _ = TemplateEngine.visibleFields(fields, values: [:])
         _ = TemplateEngine.validateFields([:], for: fields)
     }
-    #expect(t < 2)
+    #expect(t < 5) // reaching here proves no stack overflow; the bound only catches a pathological blowup
 }
 
 @Test func expensiveConditionsShareOneBudget() {
@@ -188,7 +191,12 @@ private func decodeValues(_ data: Data) -> [String: TemplateFieldValue]? {
     let fields = [TemplateField(name: "big", kind: .text)] + (0..<10_000).map { TemplateField(name: "f\($0)", kind: .text, visibleIf: heavy) }
     let values: [String: TemplateFieldValue] = ["big": .text(String(repeating: "zzz ", count: 5_000))]
     let t = elapsed { _ = TemplateEngine.validateFields(values, for: fields) }
-    #expect(t < 3)
+    #expect(t < 10) // coarse: without the shared budget this is minutes of CPU
+    // Load-independent proof of the shared budget: every condition is true and costs 271 of the
+    // TemplateLimits.evaluatedExpressions steps, so only about 36 fields pass before it runs out (per-condition: 10,001).
+    let visible = TemplateEngine.visibleFields(fields, values: values).count
+    #expect(visible > 1)   // conditions really evaluate
+    #expect(visible < 100)
 }
 
 @Test func oversizedValuesAreIgnoredByConditions() {
