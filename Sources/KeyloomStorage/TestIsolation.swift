@@ -63,7 +63,16 @@ public enum TestIsolation {
 
     private static func evaluate(home: URL, environment: [String: String]) -> Result<URL?, Refusal> {
         let marker = markerURL(home: home)
-        guard FileManager.default.fileExists(atPath: marker.path) else { return .success(nil) }
+        // lstat, not fileExists: a dangling symlink must not read as "no marker" (fail open), and a symlink to a FIFO or
+        // device must not be read unbounded. Only a missing marker means normal behaviour; anything else unusual refuses.
+        var info = stat()
+        if lstat(marker.path, &info) != 0 {
+            if errno == ENOENT { return .success(nil) }
+            return .failure(Refusal("the test-isolation marker can't be checked (\(String(cString: strerror(errno))))"))
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG else {
+            return .failure(Refusal("the test-isolation marker must be a regular file, not a link or special file"))
+        }
         guard let text = try? String(contentsOf: marker, encoding: .utf8),
               let path = text.split(whereSeparator: \.isNewline).first.map(String.init)?
                   .trimmingCharacters(in: .whitespaces), !path.isEmpty else {

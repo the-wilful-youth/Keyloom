@@ -206,7 +206,7 @@ private final class KeyMergingRunner: SyncRunner, @unchecked Sendable {
     #expect(c.isRunning)
     let release = Task { @MainActor in runner.gate.signal() } // runs once maintenance is waiting for the run
     await c.beginDatabaseMaintenance()
-    await release.value
+    _ = await release.value // signal() returns an Int; only the ordering matters
     c.endDatabaseMaintenance()
     await c.waitUntilIdle()
     #expect(c.error == nil && runner.runs == 2) // resumed by itself: the key changed before maintenance excluded work

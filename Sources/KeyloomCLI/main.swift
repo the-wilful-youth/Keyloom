@@ -67,7 +67,8 @@ COMMANDS
      | join FOLDER --recovery-code CODE|- [--name N] | now | conflicts
      | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID [--show-recovery-code]
      | rotate-key [--show-recovery-code] | disable [--forget-key]
-                                    Encrypted folder sync (docs/user-guide/sync.md). The recovery code is printed only
+                                    Experimental encrypted folder sync, not part of the supported 1.0 features
+                                    (docs/user-guide/sync.md). The recovery code is printed only
                                     with --show-recovery-code; `--recovery-code -` reads it from stdin
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database
@@ -688,6 +689,14 @@ func reload(_ raw: ArraySlice<String>) throws {
 
 func agent(_ raw: ArraySlice<String>) throws {
     guard let action = raw.first, raw.count == 1 else { throw Failure(.usage, "usage: keyloom agent status|start|stop|restart|enable|disable|uninstall") }
+    guard ["status", "start", "stop", "restart", "enable", "disable", "uninstall"].contains(action) else {
+        throw Failure(.usage, "unknown agent action \(action)")
+    }
+    // Before any reconcile or registration: an isolated session never changes the production agent job or login items.
+    guard IsolationPolicy.allowsAgentCommand(action, isolated: TestIsolation.isActive) else {
+        throw Failure(.error, "refusing `agent \(action)` during a test-isolation session: it would change the production "
+                      + "background agent or login items (only `agent status` and `agent stop` are allowed)")
+    }
     func needBundle() throws {
         guard AgentService.isInsideAppBundle else {
             throw Failure(.error, "login items need the app bundle: run Keyloom.app/Contents/MacOS/keyloom agent \(action)")
@@ -776,6 +785,10 @@ func awaitAgentService<T>(_ body: @escaping @Sendable () async throws -> T) thro
 // Launched by com.keyloom.agent.login.plist at login: start the agent job and exit, nothing else.
 // The variable is only a marker anyone can set (S-11), so also require being started by launchd (parent pid 1).
 if ProcessInfo.processInfo.environment[AgentService.loginStartEnvironment] == "1" && getppid() == 1 {
+    guard IsolationPolicy.allowsLoginStart(isolated: TestIsolation.isActive) else {
+        fputs("keyloom: test isolation is active; not starting the production background agent at login\n", stderr)
+        exit(0) // clean exit: the login starter is a one-shot job and nothing should retry it
+    }
     // Not the login starter itself: unregistering the job that launched us would kill this process.
     // Start even if the update failed (an old registration may still work), but exit non-zero so launchd records it.
     var ok = true

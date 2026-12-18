@@ -1,6 +1,7 @@
 // `keyloom sync …`: drives KeyloomSync (docs/user-guide/sync.md) from the CLI. Config lives next to the database in sync.json (0600):
 // the folder, whether sync is on and the last run's outcome. The keyring lives in the Keychain (KeychainKeyStore).
 import Foundation
+import KeyloomCore
 import KeyloomStorage
 import KeyloomSync
 
@@ -34,13 +35,22 @@ final class FileKeyStore: SyncKeyStore {
 }
 #endif
 
+/// Under test isolation the real Keychain keyring is never read, overwritten or deleted (IsolationPolicy.syncKeyStore).
 func syncKeyStore() -> SyncKeyStore {
+    var file: String?
     #if DEBUG
-    if let v = ProcessInfo.processInfo.environment["KEYLOOM_SYNC_KEYSTORE"], v.hasPrefix("file:") {
-        return FileKeyStore(url: URL(fileURLWithPath: String(v.dropFirst(5))))
-    }
+    if let v = ProcessInfo.processInfo.environment["KEYLOOM_SYNC_KEYSTORE"], v.hasPrefix("file:") { file = String(v.dropFirst(5)) }
     #endif
-    return KeychainKeyStore()
+    switch IsolationPolicy.syncKeyStore(fileOverride: file != nil, isolated: TestIsolation.isActive) {
+    case .file:
+        #if DEBUG
+        return FileKeyStore(url: URL(fileURLWithPath: file!))
+        #else
+        return InMemoryKeyStore() // unreachable: release builds never set an override
+        #endif
+    case .memory: return InMemoryKeyStore()
+    case .keychain: return KeychainKeyStore()
+    }
 }
 
 private func syncFailure(_ e: Error) -> Failure {

@@ -28,6 +28,25 @@ import Testing
         let db = try testDB(); try mark(db.path + "\n")
         #expect(resolve([:]) == .success(db.resolvingSymlinksInPath().standardizedFileURL))
     }
+    @Test func symlinkedOrSpecialMarkerRefusesInsteadOfFallingBackToTheRealDatabase() throws {
+        let files = FileManager.default
+        let marker = TestIsolation.markerURL(home: home)
+        // Dangling symlink: before, fileExists followed it and the process used the real database (fail open).
+        try files.createSymbolicLink(at: marker, withDestinationURL: home.appendingPathComponent("nowhere"))
+        guard case .failure = resolve([:]) else { Issue.record("dangling marker link must refuse"); return }
+        try files.removeItem(at: marker)
+        // Symlink to a valid marker text elsewhere: still refused, only a regular file counts.
+        let db = try testDB()
+        let text = home.appendingPathComponent("marker-text")
+        try (db.path + "\n").write(to: text, atomically: true, encoding: .utf8)
+        try files.createSymbolicLink(at: marker, withDestinationURL: text)
+        guard case .failure(let refusal) = resolve([:]) else { Issue.record("linked marker must refuse"); return }
+        #expect(refusal.message.contains("regular file"))
+        try files.removeItem(at: marker)
+        // A directory (or FIFO) in the marker's place is not read.
+        try files.createDirectory(at: marker, withIntermediateDirectories: false)
+        guard case .failure = resolve([:]) else { Issue.record("directory marker must refuse"); return }
+    }
     @Test func missingTestDatabaseRefuses() throws {
         try mark(home.appendingPathComponent("gone/keyloom.sqlite3").path)
         guard case .failure = resolve([:]) else { Issue.record("must refuse"); return }
