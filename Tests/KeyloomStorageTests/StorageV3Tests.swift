@@ -279,7 +279,8 @@ private func makeConflict(_ store: SnippetStore) throws -> (UUID, Snippet) {
     let store = try SnippetStore(url: url)
     try store.insert(snip("/one"))
     _ = try store.createFolder("Empty")
-    let backup = url.deletingLastPathComponent().appendingPathComponent("backup.sqlite3")
+    let backup = url.deletingLastPathComponent().appendingPathComponent("backups/backup.sqlite3") // never next to the source
+    try FileManager.default.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
     try store.backup(to: backup)
     #expect(throws: StoreError.self) { try store.backup(to: backup) }                     // never overwrites
     #expect(try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? Int == 0o600)
@@ -405,11 +406,13 @@ private func makeConflict(_ store: SnippetStore) throws -> (UUID, Snippet) {
     try store.setVariableFlags(name: "key", synced: true, sensitive: true)
     #expect(try store.localChanges(after: 0, limit: 10).isEmpty)                            // skipped even if journaled earlier
 
-    let plain = url.deletingLastPathComponent().appendingPathComponent("plain.sqlite3")
+    let backups = url.deletingLastPathComponent().appendingPathComponent("backups") // never next to the source
+    try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+    let plain = backups.appendingPathComponent("plain.sqlite3")
     try store.backup(to: plain)
     #expect(try Data(contentsOf: plain).range(of: Data("s3cret2".utf8)) == nil)
     #expect(try SnippetStore(url: plain).variables().isEmpty)
-    let full = url.deletingLastPathComponent().appendingPathComponent("full.sqlite3")
+    let full = backups.appendingPathComponent("full.sqlite3")
     try store.backup(to: full, includeSensitiveVariables: true)
     #expect(try SnippetStore(url: full).variables() == ["key": "s3cret2"])
 }

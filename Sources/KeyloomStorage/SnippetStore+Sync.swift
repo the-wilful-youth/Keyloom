@@ -476,9 +476,11 @@ extension SnippetStore {
                 """, [.text(r.id), .int(at), .int(rev), .text(device)])
         case (.variable, false):
             let v = try d.decode(VariablePayload.self, from: r.payload ?? Data())
+            // Sensitive is this Mac's choice (peers never send sensitive variables): a remote update must not clear it,
+            // or the variable would start syncing and enter backups again.
             try run("""
                 INSERT INTO variables (name, value, modified_at, synced, sensitive, revision, device_id, deleted) VALUES (?, ?, ?, 1, ?, ?, ?, 0)
-                ON CONFLICT(name) DO UPDATE SET value = excluded.value, synced = 1, sensitive = excluded.sensitive, modified_at = excluded.modified_at,
+                ON CONFLICT(name) DO UPDATE SET value = excluded.value, synced = 1, sensitive = MAX(variables.sensitive, excluded.sensitive), modified_at = excluded.modified_at,
                   revision = excluded.revision, device_id = excluded.device_id, deleted = 0
                 """, [.text(r.id), .text(v.value), .int(at), .int(v.sensitive == true ? 1 : 0), .int(rev), .text(device)])
         }

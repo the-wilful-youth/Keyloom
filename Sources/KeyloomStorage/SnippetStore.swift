@@ -186,8 +186,12 @@ public final class SnippetStore {
         while true {
             let kept = URL(fileURLWithPath: n == 1 ? base : "\(base)-\(n)")
             if !FileManager.default.fileExists(atPath: kept.path) {
-                try backup(to: kept, includeSensitiveVariables: true)
-                return kept
+                do {
+                    try writeBackup(to: kept, includeSensitiveVariables: true, replacingExisting: false)
+                    return kept
+                } catch StoreError.conflict where FileManager.default.fileExists(atPath: kept.path) {
+                    // Another process opening the same old database took this name between the check and the link.
+                }
             }
             n += 1
         }
