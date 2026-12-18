@@ -6,11 +6,11 @@
 |---|---|
 | [Installation](user-guide/installation.md) | supported systems, install, upgrade, roll back, uninstall, build from source |
 | [Permissions](user-guide/permissions.md) | the two permissions, the permission screen, pane names per macOS version |
-| [Using Keyloom](user-guide/usage.md) | first run, snippets, folders, triggers, templates, forms, import/export, sync, updates, CLI |
+| [Using Keyloom](user-guide/usage.md) | first run, snippets, folders, triggers, templates, forms, import/export, sync (outside the 1.0 scope), updates, CLI |
 | [Template language](user-guide/templates.md) | full template reference: grammar, functions, forms, conditionals, calculations, limits |
 | [Workflows](user-guide/workflows.md) | practical form-based templates and the bundled examples |
 | [Import and export](user-guide/migration.md) | supported formats, limits, Espanso and Text Replacements mapping, backup and restore |
-| [Sync](user-guide/sync.md) | encrypted folder sync: keys, file format, conflict rules, limitations |
+| [Sync](user-guide/sync.md) | encrypted folder sync (not part of the supported 1.0 scope): keys, file format, conflict rules, limitations |
 | [Troubleshooting](user-guide/troubleshooting.md) | common problems and fixes, reporting a problem |
 | [Privacy](user-guide/privacy.md) | what Keyloom observes, stores, syncs and sends |
 | [Compatibility](user-guide/compatibility.md) | macOS versions, apps and keyboard layouts |
@@ -41,7 +41,8 @@
 
 ## Releases
 
-- [1.0.0-beta.3](releases/1.0.0-beta.3.md) (draft, not released)
+- [1.0.0-rc.1](releases/1.0.0-rc.1.md) (candidate, not released)
+- [1.0.0-beta.3](releases/1.0.0-beta.3.md) (draft, never published; superseded by 1.0.0-rc.1)
 - [1.0.0-beta.2](releases/1.0.0-beta.2.md)
 - [1.0.0-beta.1](releases/1.0.0-beta.1.md)
 - [Changelog](../CHANGELOG.md)

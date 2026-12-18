@@ -50,7 +50,19 @@ Scope and method: a source review of the whole tree (2026-12-05), a permission-f
 | RC-S5 | P3 | Update size caps were checked after buffering. | **Fixed:** streamed downloads with hard caps (manifest 1 MiB, signature 4 KiB, artifact stops past the signed size). |
 | RC-S6 | P3 | `.gitignore` didn't cover certificate and key files. | **Fixed.** |
 | B5-1 | P3 | Delete All Local Data could erase while the agent was still stopping. | **Fixed in code (beta.3):** Delete All and restore wait, bounded, until they can hold the agent's single-instance lock (proof that no agent process is alive) and refuse otherwise; covered by unit tests with a real child process (`MaintenanceCrossProcessTests`). Live launchd check pending (V-09). |
-| B5-2 | P3 | Reconcile and login-start verification ran outside the app's serial `launchctl` queue. | Open. |
+| B5-2 | P3 | Reconcile and login-start verification ran outside the app's serial `launchctl` queue. | **Fixed in code (2026-12-18):** a launch-time reconcile no longer stops an agent the user started while it ran, and user starts, restarts and start-at-login changes wait for an in-flight reconcile (`RegistrationOrderingTests`). Not checked with a real app update. |
 | B5-3 | P3 / info | Redirect targets of update downloads aren't re-checked against the GitHub host allowlist. Impact is limited: manifests are signature-checked and the artifact is hash-checked. | Accepted. |
+
+## Stable-audit findings (2026-12-18)
+
+Source review of the changes since the 2026-12-07 re-audit (storage, maintenance lock, isolation, agent, CLI, editor). No P0 findings.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| SA-1 | P1 | Under test isolation, CLI sync commands used the real Keychain keyring (overwrite on `setup`/`join`, delete on `disable --forget-key`). | **Fixed in code:** in-memory keyring when isolated (`IsolationPolicy`, unit-tested). Test sessions only. |
+| SA-2 | P2 | Under test isolation, `keyloom agent enable/disable/uninstall/start/restart` changed the production agent job and login items. | **Fixed in code:** only `status` and `stop` allowed when isolated, and the login starter skips the production job when isolated. |
+| SA-3 | P2 | A replacing backup could be renamed over the real database (from an isolated app) or over a held lock file, breaking the lock's "never unlinked while held" rule. | **Fixed in code:** backups into the source database's folder or the real data folder are refused (`backupTargetProblem`, unit-tested). |
+| SA-5 | P2 | Sync folder reads followed symlinks and accepted non-regular files (threat model D-SY-9): a planted `manifest.klsm -> /dev/zero` or FIFO could exhaust memory or hang the sync queue (and with it Restore and Delete All); symlinked folders let writes land outside the sync folder. | **Fixed in code:** `O_NOFOLLOW`/`O_NONBLOCK` open, regular files only, size checked on the open file and bounded read, symlinked subfolders refused (`FolderTransportHostileFileTests`, 7 tests). Residual: a symlink created between the folder check and the write isn't caught. |
+| SA-4 | P3 | An isolated restore briefly leaves the test database hard-linked, which `TestIsolation` refuses (sub-millisecond window, exit 78 for a process starting then). | Open, documented (TE-03). |
 
 Update-path findings UP-1 … UP-10 (replay and freeze protection, prerelease channel, key-file handling, download naming) are fixed; details and residuals are in [updates.md](../development/updates.md#security-review-of-the-update-path).

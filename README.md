@@ -22,7 +22,7 @@ Keyloom expands short abbreviations such as `;sig` into longer text, dynamic tem
 > [!NOTE]
 > **Public beta: 1.0.0-beta.2 (build 22)** is the current download. Verified on one Mac (macOS 27.3, Apple M1), including automated checks in seven apps. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.2.md), including the known limitations, before installing, and back up your snippets.
 >
-> **1.0.0-beta.3 (build 23) is in preparation** and not yet published or runtime-tested; its download will be published with the release. [Draft notes](docs/releases/1.0.0-beta.3.md).
+> **1.0.0-rc.1 (build 24) is the next release, a candidate for 1.0.0**: not yet built, signed, runtime-tested or published. It includes the changes of the unpublished beta.3 draft (build 23). [Draft notes](docs/releases/1.0.0-rc.1.md).
 
 ## Features
 
@@ -30,15 +30,16 @@ Keyloom expands short abbreviations such as `;sig` into longer text, dynamic tem
 - **Templates:** dates and times with offsets and time zones, variables, persistent counters, clipboard, cursor placement, nested snippets, conditionals, Decimal calculations and loops. No code evaluation, shell or file access ([template language](docs/user-guide/templates.md)).
 - **Forms:** text, multiline, number, select, radio, checkbox, multi-select, date and time fields, with conditional visibility and validation ([workflows](docs/user-guide/workflows.md)).
 - **Import, export, backup:** Keyloom JSON, CSV/TSV, Espanso, macOS Text Replacements; verified backups and restore.
-- **Optional encrypted sync:** end-to-end encrypted (AES-GCM) through a folder you choose, such as iCloud Drive, Syncthing or Dropbox. No server or account.
-- **Command line:** the bundled `keyloom` CLI manages snippets, templates, backups, sync and the background agent.
+- **Command line:** the bundled `keyloom` CLI manages snippets, templates, backups and the background agent.
 - **Manual, verified updates:** Check for Updates runs only when you click it and verifies an Ed25519-signed manifest. Keyloom never updates itself.
+
+Encrypted folder sync is included but **not part of the supported 1.0 scope**: it hasn't been tested with real sync providers ([sync](docs/user-guide/sync.md)).
 
 ## Installation
 
 1. Download `Keyloom-1.0.0-beta.2.dmg` or `.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2), and check it: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
 2. Drag `Keyloom.app` to `/Applications` and open it.
-3. Keyloom is **not notarised**: approve the first launch in System Settings → Privacy & Security → **Open Anyway**. Never disable Gatekeeper.
+3. Keyloom is **not notarised**: when macOS warns, click **Done** (not Move to Trash), then approve it in System Settings → Privacy & Security → **Open Anyway** (once per downloaded version). Never disable Gatekeeper.
 
 Releases are signed with a self-signed "Keyloom Release" certificate (SHA-1 `BE887DBF11D6AF665CC040DA89B184375A27048A`), which keeps permissions and the background agent working across upgrades. Ad-hoc-signed builds are unsupported. Upgrade, roll back and uninstall: [installation guide](docs/user-guide/installation.md).
 
@@ -69,14 +70,15 @@ From Terminal:
 KEYLOOM=/Applications/Keyloom.app/Contents/MacOS/keyloom
 "$KEYLOOM" add --shortcut ';addr' --name Address --content '123 Example Street'
 "$KEYLOOM" list
-"$KEYLOOM" template check 'INV-{date:yyyy}-{counter:invoice|4}'
+printf '%s' 'INV-{date:yyyy}-{counter:invoice|4}' > /tmp/keyloom-template.txt
+"$KEYLOOM" template check --file /tmp/keyloom-template.txt
 ```
 
 More: [using Keyloom](docs/user-guide/usage.md).
 
 ## Performance
 
-Measured on an Apple M1 (macOS 27.3) with 1,000 snippets on the **beta.1 candidate (2026-12-07)**, before the beta.2 and beta.3 engine changes ([benchmarks](docs/development/benchmarks.md)). These are not beta.3 results: build 21 (beta.2) measured p95 11.38 ms, build 22 has no valid plain-latency run, and build 23 is not yet measured. Release ceiling p95 < 20 ms; preferred target p95 < 10 ms.
+Measured on an Apple M1 (macOS 27.3) with 1,000 snippets on the **beta.1 candidate (2026-12-07)**, before the beta.2 and beta.3 engine changes ([benchmarks](docs/development/benchmarks.md)). These are not beta.3 results: build 21 (beta.2) measured p95 11.38 ms, build 22 has no valid plain-latency run, and build 23 (beta.3) measured p95 11.55 ms (p50 6.27, p99 12.59; 2026-12-15, on battery). Release ceiling p95 < 20 ms; preferred target p95 < 10 ms.
 
 | Metric | Budget | Measured (beta.1 candidate) |
 |---|---|---|
@@ -94,7 +96,7 @@ Measured on an Apple M1 (macOS 27.3) with 1,000 snippets on the **beta.1 candida
 
 Full index: [docs/README.md](docs/README.md).
 
-The beta.3 source includes **Settings → Appearance** with System, Light and Dark and three interface densities. In narrow windows the inspector opens as a sheet, and the editor keeps Save and Revert in view. Revert asks before discarding edits. [Design system reference](docs/development/design-system.md)
+The current source (rc.1, and the unpublished beta.3 draft before it) includes **Settings → Appearance** with System, Light and Dark and three interface densities. In narrow windows the inspector opens as a sheet, and the editor keeps Save and Revert in view. Revert asks before discarding edits. [Design system reference](docs/development/design-system.md)
 
 ## Building from source
 
