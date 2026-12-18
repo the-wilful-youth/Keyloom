@@ -71,7 +71,11 @@ The planned `KeyloomKeyboard`, `KeyloomExpansion` and `KeyloomSecurity` modules 
 
 The workspace reserves room for the editor before sizing its navigation columns. Short or narrow windows can present the preview or inspector in native sheets backed by the same editor state. A single AppKit text view keeps the caret and undo history across layout and template-mode changes. List rows use semantic foregrounds for native active and inactive selection.
 
-Archive reads and writes run on a user-initiated worker separate from the agent-service queue. The app serializes archive actions with restore and Delete All, waits for local sync writes to finish before replacing or removing the database. A confirmed backup replacement is installed atomically after the new file is ready.
+Archive reads and writes run on a user-initiated worker separate from the agent-service queue. The app serializes archive actions with restore and Delete All, waits for local sync writes to finish before replacing or removing the database. A confirmed backup replacement is installed atomically after the new file is ready. Backups are refused when their folder is the database's own folder or the real data folder (`SnippetStore.backupTargetProblem`), so a replacement can never land on the live database or a held lock file; the pre-migration copy, which belongs next to the database, bypasses that check.
+
+SwiftUI text fields edit through the window's field editor, which follows the user's global substitution settings. The app turns off quote, dash, text-replacement, spelling, capitalisation and period substitution in its own defaults domain at launch (`KeyloomApp.disableTextSubstitution`), which outranks `NSGlobalDomain`; the snippet body's text view turns them off itself. Unit-tested; not yet checked in the running app (V-08).
+
+**Test isolation in the CLI.** Under a test-isolation marker, `IsolationPolicy` (KeyloomCore) gives `keyloom sync` an in-memory keyring instead of the Keychain and allows only `agent status` and `agent stop`, matching the app's refusals; the login starter (`KEYLOOM_LOGIN_START`) exits without starting the production agent.
 
 **Database maintenance protocol.** Restore, Delete All, `keyloom restore` and `keyloom doctor --repair` take `data-maintenance.lock` in the data folder exclusively (`DatabaseMaintenanceLock`). Cooperating writers take it shared without waiting: library, template, exclusion and sync writes in the app, and every CLI write. A conflict refuses the operation; nothing blocks or polls. After `flock`, every acquisition compares `fstat(fd)` with `lstat(path)` (device, inode) and treats a mismatch as busy, so a lock on a file Delete All already renamed away is never trusted. The CLI releases its exclusive lock before posting the change notification.
 
@@ -175,7 +179,7 @@ Keyloom.app registers the embedded LaunchAgent with `SMAppService`; the agent bu
 
 ## 7. Database schema
 
-**As built (v3, Phases 4–7):** v2 added the `folders` table, counters and variables; v3 added `excluded_apps`, `variables.synced`/`sensitive`, `sync_log`, `sync_peers`, `sync_conflicts` and the device name. The rollback journal is still used, not WAL. The schema below is the original target and is kept for reference only; tags, versions and usage stats are not built.
+**As built (v3, Phases 4–7):** v2 added the `folders` table, counters and variables; v3 added `excluded_apps`, `variables.synced`/`sensitive`, `sync_log`, `sync_peers`, `sync_conflicts` and the device name. The rollback journal is still used, not WAL. Released schemas v1–v3 are frozen: `ReleasedSchemaTests` pins their DDL, so schema changes are new migrations, never edits to old ones (restore compares a backup's schema with these strings). Before migrating an older file, the store keeps `keyloom.sqlite3.before-v<N>-<time>`; if another process opening the same file takes that name first, it uses the next free `-<n>` suffix. The schema below is the original target and is kept for reference only; tags, versions and usage stats are not built.
 
 **v1** has a single `snippets` table with a text `folder` column, UUID ids, revision, device id and tombstones, plus a `meta` table. The fuller schema below is the target for later phases (nested folders, tags, versions, sync tables), and migrations will move v1 toward it.
 

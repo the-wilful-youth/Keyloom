@@ -31,7 +31,7 @@ what the agent budget is meant to bound. One sample per expansion: 1,000 plain e
 focus, or if it measured a build other than the one under test (the output folder is named
 `<KeyloomVersion>-<build>-<time>` from the installed app's Info.plist).
 
-**V-26 status (build 23): not run.** `Scripts/bench-isolated.sh` drives the installed `/Applications/Keyloom.app`,
+**V-26 status (build 23): PASS (2026-12-15).** 1,000/1,000 expanded, plain p95 11.55 ms (p50 6.27, p99 12.59), on battery ([session record](acceptance-session-beta3.md#session-record-2026-12-15-build-23-release-signed)). Before that session: `Scripts/bench-isolated.sh` drives the installed `/Applications/Keyloom.app`,
 which is beta.2 build 22; measuring build 23 needs it installed (release-signed, so existing grants still match) and
 `KeyloomBench.app` with its own grants: both need the maintainer's approval
 ([acceptance session](acceptance-session-beta3.md), step D). The last attempt, build 22 on 2026-12-08

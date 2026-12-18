@@ -123,9 +123,30 @@ Every gate is checked by the maintainer before a public release. A beta may ship
 6. **Docs** state the limits: not notarised; self-signed certificate; Open Anyway; ad-hoc unsupported; upgrade repair relies on undocumented macOS behaviour; which macOS versions and hardware were verified.
 7. **Security contact** live: GitHub private vulnerability reporting enabled and linked in [SECURITY.md](../../SECURITY.md).
 8. **Artifacts** built from the tagged commit: ZIP, DMG, `SHA256SUMS.txt`, `manifest.json`, `manifest.json.sig`; `shasum -c` passes; the manifest verifies with the public key and its `version` equals the tag.
-9. **Maintainer approval.**
+9. **Manual DMG inspection** passed and recorded ([below](#manual-dmg-inspection)).
+10. **Maintainer approval.**
 
 Additional gates for 1.0.0: the 30-minute idle run and the remaining items in [testing.md](testing.md#outstanding); an Intel decision (tested, or documented as unsupported); the Homebrew decision.
+
+## Manual DMG inspection
+
+Before publishing a release, the maintainer must:
+
+1. Record the SHA-256 checksum of the exact DMG to be inspected (`shasum -a 256 Keyloom-<v>.dmg`) and verify it against `SHA256SUMS.txt` (`shasum -a 256 -c SHA256SUMS.txt`). Run both commands from the `--out` directory (or the default output directory if `--out` was not supplied), because `SHA256SUMS.txt` contains bare filenames. The inspected DMG must be the same artifact intended for publication.
+2. Mount the generated release DMG in Finder.
+3. Verify the Keyloom application icon and Applications shortcut are visible and correctly positioned. Expected layout (set by `package-dist.sh`): icon centres at (160,190) for `Keyloom.app` and (480,190) for `Applications`, in points from the top-left of the window, each centred on its light background tile.
+4. Verify the custom background renders correctly without clipping.
+5. Verify the Finder toolbar is hidden and icons are shown at the expected 128 px icon size.
+6. Confirm the Applications shortcut opens the correct Applications destination.
+7. Verify LICENSE and NOTICE are present on the mounted volume and accessible by scrolling or switching to list view.
+8. Inspect the mounted DMG in both macOS Light Mode and Dark Mode. Confirm the Keyloom and Applications labels remain readable against the light background tiles. Record any contrast or clipping problems.
+9. Confirm the final compressed DMG opens correctly after packaging.
+10. Eject the mounted DMG (`hdiutil detach "/Volumes/Keyloom <v>"`) and confirm no temporary writable image remains: `hdiutil info` lists no `rw.dmg`, and no `keyloom-dist.*` folder is left in `$TMPDIR` (or `/private/tmp` when `TMPDIR` is unset).
+11. Record the inspection result in [testing.md](testing.md#validation-status) under Validation status before publication: DMG filename, version, SHA-256 checksum, macOS version, appearance modes inspected (Light, Dark), result, and any defects.
+
+If the DMG is repackaged, modified, notarised or stapled after inspection, repeat the inspection on the final artifact.
+
+If the inspection fails, do not publish the DMG until the issue is resolved and the inspection passes.
 
 ## Publishing (maintainer)
 
