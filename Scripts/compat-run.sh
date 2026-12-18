@@ -30,15 +30,42 @@ BEFORE=$(sum)
 KEYLOOM_CLI=$K Scripts/compat-check.sh "$OUT" >/dev/null # fresh fixtures (10 snippets, Stickies excluded)
 DB=$OUT/keyloom.sqlite3
 WAS_RUNNING=no; pgrep -x KeyloomAgent >/dev/null && WAS_RUNNING=yes
-# An open Keyloom.app resolved its database before the marker existed (possibly the real one): quit it first.
-pkill -x KeyloomApp 2>/dev/null && sleep 2
-pgrep -x KeyloomApp >/dev/null && { echo "quit Keyloom.app first"; exit 2; }
+# An open Keyloom.app resolved its database before the marker existed (possibly the real one). Never kill it: ask.
+pgrep -x KeyloomApp >/dev/null && { echo "quit Keyloom.app first (⌘Q), then run this again"; exit 2; }
 KEYLOOM_DB=$DB "$K" agent stop >/dev/null 2>&1 || true
+# The isolated agent runs as a temporary launchd job with its own label (as in docs/development/te01-option-a.md):
+# `keyloom agent start` is refused under the marker (IsolationPolicy), and launchctl bootout of this exact label is the
+# only way it is stopped (no pkill, no PID kill). No MachServices and no KEYLOOM_LAUNCHD_JOB: no XPC listener.
+JOB=com.keyloom.agent.test.compat
+AGENT=$APP/Contents/Library/LoginItems/KeyloomAgent.app/Contents/MacOS/KeyloomAgent
+DOMAIN=gui/$(id -u)
+launchctl print "$DOMAIN/$JOB" >/dev/null 2>&1 && { echo "$JOB is already loaded: finish that run first"; exit 2; }
+PLIST=$OUT/$JOB.plist
+cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$JOB</string>
+  <key>ProgramArguments</key><array><string>$AGENT</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><false/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>$OUT/agent-stderr.log</string>
+</dict></plist>
+PLISTEOF
+plutil -lint -s "$PLIST"
 printf '%s\n' "$DB" > "$MARKER"
 
 finish() {
+  launchctl bootout "$DOMAIN/$JOB" 2>/dev/null || true
+  i=0; while pgrep -f "$AGENT" >/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
   KEYLOOM_DB=$DB "$K" agent stop >/dev/null 2>&1 || true
-  rm -f "$MARKER"
+  # Never remove the marker while an agent from this path may still run (it would fall back to the real database).
+  if pgrep -f "$AGENT" >/dev/null || launchctl print "$DOMAIN/$JOB" >/dev/null 2>&1; then
+    echo "WARNING: an agent from $AGENT or $JOB is still present; marker left in place: $MARKER"
+  else
+    rm -f "$MARKER"
+  fi
   if [ -e "$MARKER" ]; then echo "WARNING: test-isolation marker still present: $MARKER"; fi
   AFTER=$(sum)
   echo "real database sha256: before $BEFORE, after $AFTER" | tee "$OUT/real-db-checksum.txt"
@@ -48,7 +75,9 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-KEYLOOM_DB=$DB "$K" agent start
+launchctl bootstrap "$DOMAIN" "$PLIST"
+i=0; until KEYLOOM_DB=$DB "$K" status 2>/dev/null | grep -q "index has 10 snippet(s)" || [ $i -ge 20 ]; do sleep 1; i=$((i + 1)); done
+grep -q "not granted" "$OUT/agent-stderr.log" 2>/dev/null && { echo "the test agent lacks a permission:"; cat "$OUT/agent-stderr.log"; exit 4; }
 # Isolation proof from the processes themselves: the launchd agent's published index and a fresh diagnose child.
 STATUS=$(KEYLOOM_DB=$DB "$K" status)
 echo "$STATUS" | grep -q "index has 10 snippet(s)" || { echo "agent isn't on the test database:"; echo "$STATUS"; exit 4; }
