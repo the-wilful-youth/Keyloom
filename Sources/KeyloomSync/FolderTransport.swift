@@ -74,18 +74,42 @@ public final class FolderTransport: SyncTransport {
         do { return try fm.contentsOfDirectory(atPath: dir.path) } catch { throw SyncError.transport(error.localizedDescription) }
     }
 
+    // Sync-folder files are hostile (threat model D-SY-9): never follow a symlink, read only bounded regular files.
+
+    /// lstat: a symlink is never a directory.
     private func isDirectory(_ url: URL) -> Bool {
-        var dir: ObjCBool = false
-        return fm.fileExists(atPath: url.path, isDirectory: &dir) && dir.boolValue
+        var st = stat()
+        return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// Every existing component between the chosen folder and `dir` must be a real directory (the chosen folder itself may be a link).
+    private func requireRealDirectories(upTo dir: URL) throws {
+        var path = url.path
+        guard dir.path.hasPrefix(path) else { throw SyncError.transport("path outside the sync folder") }
+        for component in dir.path.dropFirst(path.count).split(separator: "/") {
+            path += "/" + component
+            var st = stat()
+            guard lstat(path, &st) == 0 else { return } // missing from here down: nothing to follow
+            guard (st.st_mode & S_IFMT) == S_IFDIR else { throw SyncError.transport("\(path) is not a folder") }
+        }
     }
 
     private func read(_ file: URL) throws -> Data? {
-        guard fm.fileExists(atPath: file.path) else { return nil }
+        try requireRealDirectories(upTo: file.deletingLastPathComponent())
+        // O_NONBLOCK: opening a planted FIFO must not wait for a writer.
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { return nil }
+            throw SyncError.transport(errno == ELOOP ? "\(file.lastPathComponent) is a symbolic link" : String(cString: strerror(errno)))
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { throw SyncError.transport(String(cString: strerror(errno))) }
+        guard (st.st_mode & S_IFMT) == S_IFREG else { throw SyncError.transport("\(file.lastPathComponent) is not a regular file") }
+        guard st.st_size <= maxFileBytes else { throw SyncError.oversize }
         do {
-            let size = try fm.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
-            guard size <= maxFileBytes else { throw SyncError.oversize }
-            let data = try Data(contentsOf: file)
-            guard data.count <= maxFileBytes else { throw SyncError.oversize }
+            let data = try handle.read(upToCount: maxFileBytes + 1) ?? Data()
+            guard data.count <= maxFileBytes else { throw SyncError.oversize } // grew after fstat
             return data
         } catch let error as SyncError { throw error } catch {
             throw SyncError.transport(error.localizedDescription)
@@ -97,6 +121,7 @@ public final class FolderTransport: SyncTransport {
         let dir = file.deletingLastPathComponent()
         let temp = dir.appendingPathComponent(".\(file.lastPathComponent).\(UUID().uuidString).tmp")
         do {
+            try requireRealDirectories(upTo: dir) // else createDirectory and the write would land wherever a link points
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             try data.write(to: temp)
             guard rename(temp.path, file.path) == 0 else { throw SyncError.transport(String(cString: strerror(errno))) }
@@ -111,8 +136,11 @@ public final class FolderTransport: SyncTransport {
     /// Vnode sources (O_EVTONLY) on the chosen folder, the sync tree, every device folder and its bundles folder.
     /// Any event re-scans which directories exist (re-arming after rename/delete) and calls `onChange` on a private queue.
     public func startWatching(onChange: @escaping () -> Void) throws {
-        do { try fm.createDirectory(at: devicesURL, withIntermediateDirectories: true) } catch {
-            throw SyncError.transport(error.localizedDescription)
+        do {
+            try requireRealDirectories(upTo: devicesURL)
+            try fm.createDirectory(at: devicesURL, withIntermediateDirectories: true)
+        } catch {
+            throw (error as? SyncError) ?? SyncError.transport(error.localizedDescription)
         }
         onQueue { self.onChange = onChange; self.rearm() }
     }
