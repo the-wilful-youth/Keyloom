@@ -2,14 +2,30 @@
 
 All notable changes to Keyloom are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Runtime verification is noted where it was done; everything else is covered by unit tests only.
 
-## [Unreleased]
+## [1.0.0-rc.1] — Unreleased (candidate, build 24)
+
+Release candidate, not built, signed, runtime-tested or published. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0-rc.1.md](docs/releases/1.0.0-rc.1.md).
 
 ### Added
 - The DMG opens as a styled install window: a background matching the app icon, Keyloom.app and an arrow to the `Applications` shortcut, no toolbar. Background: `Scripts/make-dmg-background.swift` → `Packaging/dmg-background.tiff`; layout set by `Scripts/package-dist.sh` through Finder. Not yet run on a release build.
 
-## [1.0.0-beta.3] — Unreleased (draft, build 23)
+### Fixed
+- Text fields (shortcut, name, description, variables, form inputs) no longer follow the system's smart quotes, smart dashes, text replacement and autocorrect settings, which could save `--sig` as `—sig` so the snippet never fired. Unit-tested; not yet checked in the running app (V-08).
+- The snippet editor clears its undo history when its text is replaced by Revert or by switching snippets, so ⌘Z can't replay old edits onto other text.
+- Backups can't be saved into the database's own folder or the data folder, where a confirmed replacement could overwrite the live database or a lock file.
+- Two processes opening an older-schema database in the same second no longer fail on the pre-migration copy's name.
+- Test isolation: the CLI no longer uses the real Keychain sync keyring or changes the production background agent and login items during an isolated session (only `agent status` and `agent stop` are allowed), and the login starter doesn't start the production agent.
+- Sync ignores symbolic links, pipes and oversized files in the sync folder instead of following or blocking on them, and never writes through a symlinked folder.
+- A Start clicked, or start at login changed, during the first launch after an update is no longer undone by the background agent's re-registration.
+- Released database schemas are pinned by tests, so an edit to an old migration can't silently break restoring real backups.
 
-Draft, not released. One runtime acceptance session ran on build 23 (V-26 benchmark p95 11.55 ms); the terminal control-character refusal (V-31), editor terminal opt-in (V-27), two-form race fix (V-33) and launchd restore (V-09) are accepted known limitations, not verified at runtime. Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
+### Known issues
+- Keyloom turns the six text substitutions off at every launch. Edit-menu substitution changes may be reset when the text view is rebuilt and last at most until the application quits. The disable function is unit-tested; the launch-time invocation is known from source inspection only; neither is runtime-verified, including whether macOS shows those Edit-menu items in Keyloom (V-08).
+- Build 24 has no runtime evidence. The build-23 acceptance session, the beta.3 limitations accepted without runtime checks (V-31, V-27, V-33, V-09) and the unverified interface (V-28) carry over. Outstanding sessions: [stable-sessions.md](docs/development/stable-sessions.md).
+
+## 1.0.0-beta.3 — never published (draft, build 23; superseded by 1.0.0-rc.1)
+
+Draft, never released; its changes are part of 1.0.0-rc.1. The text below is the build-23 record as drafted. One runtime acceptance session ran on build 23 (V-26 benchmark p95 11.55 ms); the terminal control-character refusal (V-31), editor terminal opt-in (V-27), two-form race fix (V-33) and launchd restore (V-09) are accepted known limitations, not verified at runtime. Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
 
 ### Added
 - Settings → General → Appearance: System, Light or Dark, applied to every Keyloom window and panel without a restart.
@@ -74,6 +90,7 @@ Draft, not released. One runtime acceptance session ran on build 23 (V-26 benchm
 - Accessibility: required form fields no longer read "star"; Templates variable checkboxes name their variable; onboarding's Return key continues in Limited Mode when Get Started is disabled.
 
 ### Known issues
+- *Historical note (added 2026-12-19):* this section was drafted before the build-23 acceptance session of 2026-12-15. That session measured plain-expansion p95 11.55 ms (V-26 PASS) and ran the partial checks listed in the [beta.3 draft notes](docs/releases/1.0.0-beta.3.md#what-was-verified); it was not a full runtime acceptance (V-28, V-31, V-27, V-33 and V-09 stayed unverified). The statements below that build 23 had no runtime acceptance or wasn't measured predate it.
 - Beta.3 native rendering, focus, assistive-technology checks and live agent shutdown verification are pending. Tools that don't use the lock, such as a `sqlite3` shell, are not coordinated. [Validation status](docs/development/testing.md#validation-status)
 - Not yet measured or checked live on build 23: performance (V-26), the terminal control-character refusal (V-31), the agent skipping invalid stored bodies at expansion time (V-32), and Restore and Delete All with the real launchd agent (V-09).
 - No runtime acceptance on build 23 at all; the release is not declared ready. Evidence so far is unit tests and fixtures, plus a CLI cross-process lock run (52/52, throwaway database) and the V-32 load path with a real agent binary built without the event tap (7/7). The form race fix and all-or-nothing insertion are compiled only (V-33). The interface overhaul is not visually verified (V-28).
@@ -213,6 +230,6 @@ First public beta, published as a GitHub pre-release (build 15). It contains eve
 ### Measured on the RC (one Mac, direct execution)
 - 1,000/1,000 expansions in TextEdit; p95 7.64 ms; 7.0 MB after 1,000 expansions at 1k snippets; 0.000 % CPU and 0 wakeups over 60 s idle; 0 leaks ([benchmarks](docs/development/benchmarks.md)).
 
-[Unreleased]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
+[1.0.0-rc.1]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
 [1.0.0-beta.2]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1
