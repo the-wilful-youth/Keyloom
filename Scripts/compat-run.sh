@@ -32,7 +32,11 @@ DB=$OUT/keyloom.sqlite3
 WAS_RUNNING=no; pgrep -x KeyloomAgent >/dev/null && WAS_RUNNING=yes
 # An open Keyloom.app resolved its database before the marker existed (possibly the real one). Never kill it: ask.
 pgrep -x KeyloomApp >/dev/null && { echo "quit Keyloom.app first (⌘Q), then run this again"; exit 2; }
+# `agent stop` only asks launchd to send SIGTERM: wait, bounded, until no KeyloomAgent of this user is left. Never kill.
+agents_running() { pgrep -U "$(id -u)" -x KeyloomAgent >/dev/null; }
+wait_agents_gone() { i=0; while agents_running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done; ! agents_running; }
 KEYLOOM_DB=$DB "$K" agent stop >/dev/null 2>&1 || true
+wait_agents_gone || { echo "a KeyloomAgent is still running 30 s after the stop request: marker not written; quit it and run again"; exit 5; }
 # The isolated agent runs as a temporary launchd job with its own label (as in docs/development/te01-option-a.md):
 # `keyloom agent start` is refused under the marker (IsolationPolicy), and launchctl bootout of this exact label is the
 # only way it is stopped (no pkill, no PID kill). No MachServices and no KEYLOOM_LAUNCHD_JOB: no XPC listener.
@@ -57,12 +61,13 @@ plutil -lint -s "$PLIST"
 printf '%s\n' "$DB" > "$MARKER"
 
 finish() {
+  KEPT=no
   launchctl bootout "$DOMAIN/$JOB" 2>/dev/null || true
-  i=0; while pgrep -f "$AGENT" >/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
   KEYLOOM_DB=$DB "$K" agent stop >/dev/null 2>&1 || true
-  # Never remove the marker while an agent from this path may still run (it would fall back to the real database).
-  if pgrep -f "$AGENT" >/dev/null || launchctl print "$DOMAIN/$JOB" >/dev/null 2>&1; then
-    echo "WARNING: an agent from $AGENT or $JOB is still present; marker left in place: $MARKER"
+  # Never remove the marker while any agent of this user may still run (it would fall back to the real database).
+  if ! wait_agents_gone || launchctl print "$DOMAIN/$JOB" >/dev/null 2>&1; then
+    echo "WARNING: a KeyloomAgent or $JOB is still present after 30 s; marker left in place: $MARKER"
+    KEPT=yes
   else
     rm -f "$MARKER"
   fi
@@ -71,6 +76,7 @@ finish() {
   echo "real database sha256: before $BEFORE, after $AFTER" | tee "$OUT/real-db-checksum.txt"
   if [ "$BEFORE" != "$AFTER" ]; then echo "REAL DATABASE CHANGED: stop and investigate"; exit 3; fi
   echo "agent left stopped (it was running before: $WAS_RUNNING). Start it with: open -a Keyloom"
+  if [ "$KEPT" = yes ]; then exit 5; fi
 }
 trap finish EXIT
 trap 'exit 130' INT TERM

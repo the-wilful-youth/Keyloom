@@ -6,16 +6,18 @@ For every result record: build, macOS version and build, Mac model, date, outcom
 VERIFIED), defects, in [testing.md](testing.md#validation-status) and [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md).
 Production data is never used for destructive or state-changing checks; use disposable databases.
 
-Candidate: **1.0.0-rc.1, build 24** (`KeyloomVersion` and `CFBundleVersion` in both Info.plists). Upgrade testing starts
+Candidate: **1.0.0, build 25** (decided 2026-12-19: 1.0.0-rc.1 / build 24 was never built or published; the sessions run on the final build) (`KeyloomVersion` and `CFBundleVersion` in both Info.plists). Upgrade testing starts
 from 1.0.0-beta.2 (build 22), the latest published build; beta.3 was never published.
 
 Order: S0 → S1 → S2 → S3 → S4; S5 any time (other hardware); S6 last, on the final artifact. S3 and V-15 (S4) are
 **BLOCKED** until their procedures are written and reviewed.
 
-## S0 — Release candidate (build 24) — NOT RUN
+## S0 — Release-signed build (1.0.0, build 25) — PASS (2026-12-19)
+
+Result: commit `faa4cab`, output `~/KeyloomRelease/v100-b25/Keyloom.app`; CDHashes app `5adc659c…`, CLI `188cdbc9…`, agent `474417ca…` (full values and checks in [testing.md](testing.md#validation-status)). Use these for S1 P1 and the S6 identity check.
 
 - **Prerequisites:** the 2026-12-18 and 2026-12-19 fixes committed on the release branch by the maintainer (an
-  uncommitted tree gives an artifact that can't be traced to a commit); version `1.0.0-rc.1`, build 24, in
+  uncommitted tree gives an artifact that can't be traced to a commit); version `1.0.0`, build 25, in
   `Configuration/Keyloom-Info.plist` and `Configuration/KeyloomAgent-Info.plist` (done in source;
   [release-process.md](release-process.md#packaging): `package-app.sh` refuses a `KeyloomVersion` core that differs
   from `CFBundleShortVersionString`); release keychain available ([release-process.md](release-process.md)).
@@ -29,10 +31,10 @@ Order: S0 → S1 → S2 → S3 → S4; S5 any time (other hardware); S6 last, on
   git rev-parse HEAD                                      # record
   env | grep -E '^(SIGN_ID|KEYLOOM_|NOTARY_PROFILE)='     # must print nothing (stray overrides change the identity)
   for p in Configuration/Keyloom-Info.plist Configuration/KeyloomAgent-Info.plist; do
-    plutil -extract KeyloomVersion raw "$p"; plutil -extract CFBundleVersion raw "$p"; done   # 1.0.0-rc.1 / 24, twice
+    plutil -extract KeyloomVersion raw "$p"; plutil -extract CFBundleVersion raw "$p"; done   # 1.0.0 / 25, twice
   Scripts/test.sh && Scripts/test-cli.sh
-  DIR="$HOME/KeyloomRelease/rc1-b24"; test ! -e "$DIR" && mkdir -p "$DIR"      # new, outside the repo, owned by you
-  Scripts/release-sign.sh --out "$DIR" --scratch "$HOME/KeyloomRelease/scratch-b24"
+  DIR="$HOME/KeyloomRelease/v100-b25"; test ! -e "$DIR" && mkdir -p "$DIR"      # new, outside the repo, owned by you
+  Scripts/release-sign.sh --out "$DIR" --scratch "$HOME/KeyloomRelease/scratch-b25"
   ```
   `--scratch` (passed through to `package-app.sh`) keeps the build out of the shared `/private/tmp` default, which
   another local account could pre-create (security audit SA3-4). Type the keychain password only into the script's own
@@ -58,7 +60,7 @@ Order: S0 → S1 → S2 → S3 → S4; S5 any time (other hardware); S6 last, on
   ```
   **Expected:** identifiers `com.keyloom.app`, `com.keyloom.cli`, `com.keyloom.agent`; `Authority=Keyloom Release` and
   `flags=…(runtime)` on all three; three leaf lines equal to `Packaging/release-signing-sha1.txt`
-  (`BE887DBF11D6AF665CC040DA89B184375A27048A`); `1.0.0-rc.1` / `24` twice; the designated requirement names
+  (`BE887DBF11D6AF665CC040DA89B184375A27048A`); `1.0.0` / `25` twice; the designated requirement names
   `com.keyloom.agent` and the certificate (record its exact form); `release keychain locked` printed at the end (the
   trap prints it on failure paths too, so it doesn't by itself mean success). Record the three CDHashes for S1 P1.
 - **Stop if / recovery:** tests fail (nothing signed); warm-up fails (keychain never unlocked); wrong password or
@@ -67,13 +69,15 @@ Order: S0 → S1 → S2 → S3 → S4; S5 any time (other hardware); S6 last, on
   line (`security lock-keychain ~/Library/Keychains/keyloom-release.keychain-db`); another authority or leaf
   (`rm -rf "$DIR"`, don't package, re-check the `env` output).
 - **Closes:** release checklist items 2–3 for the candidate; item 1 once the tag exists and matches CHANGELOG and
-  [release notes](../releases/1.0.0-rc.1.md).
+  [release notes](../releases/1.0.0.md).
 - **Approvals:** unlocking the release keychain and signing; the LaunchServices unregister the script performs.
 
-## S1 — TE-01 isolated runtime test — NOT RUN
+## S1 — TE-01 isolated runtime test — PASS (2026-12-19)
+
+Result: build 25 (`faa4cab`), Option A (`com.keyloom.agent.test.te01`, `pid 8150`), candidate app (`pid 8173`), production `com.keyloom.agent` stayed `state = not running`, `runs = 1`, `0` `Successfully spawned` events in `/usr/bin/log show`, prod DB unchanged (`48ed6b42…b30c4`), prefs restored (`plutil -p` identical). Evidence: `~/KeyloomTest/s1-b25-20261219-060011/` ([testing.md](testing.md#validation-status)).
 
 Follow [te01-option-a.md](te01-option-a.md) exactly (preflight, runtime, teardown, failure handling, verdicts).
-- **Prerequisites:** S0 candidate (build 24); the installed build-23 app not running.
+- **Prerequisites:** S0 build (1.0.0, build 25); the installed build-23 app not running.
 - **Closes:** TE-01 (and records TE-02's CLI refusals only if exercised; see S3).
 - **Approvals:** the eight listed in that document, separately.
 
@@ -96,7 +100,7 @@ Follow [te01-option-a.md](te01-option-a.md) exactly (preflight, runtime, teardow
   snippets, read from `~/KeyloomTest/beta3-accept/db/keyloom.sqlite3` on 2026-12-19:
   ```sh
   K="<OUT>/Keyloom.app/Contents/MacOS/keyloom"        # the S0 candidate CLI
-  W="$HOME/KeyloomTest/rc1-s2"                         # must not exist yet
+  W="$HOME/KeyloomTest/v100-s2"                         # must not exist yet
   mkdir -m 700 "$W" "$W/db"
   KEYLOOM_DB="$W/db/keyloom.sqlite3" "$K" add --shortcut ';kok' --content 'plain ok'
   KEYLOOM_DB="$W/db/keyloom.sqlite3" "$K" add --shortcut ';kclip' --template --content '[{clipboard}]'
@@ -114,7 +118,7 @@ Follow [te01-option-a.md](te01-option-a.md) exactly (preflight, runtime, teardow
   checks below run R7 (production spawn check) and teardown T1–T10, including the preference restore T8. The app writes
   six text-substitution keys into `com.keyloom.app` at launch, which is why P9 and T8 are mandatory. Failure handling
   F1–F4 applies.
-- **Results file:** `~/KeyloomTest/rc1-s2/v28-results-build24.md`. Copy the table below into it with the columns ID,
+- **Results file:** `~/KeyloomTest/v100-s2/v28-results-build25.md`. Copy the table below into it with the columns ID,
   Action, Expected, Actual, Result (PASS / FAIL / NOT RUN / NOT VERIFIED), Notes; add V-08 results under it. Then
   record the summary in [testing.md](testing.md#validation-status) and V-28 / V-08 in
   [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md).
@@ -228,7 +232,7 @@ notarisation path); with it set, the script stops because the app isn't Develope
 `env | grep NOTARY_PROFILE` must print nothing.
 
 1. `Scripts/package-dist.sh --app <S0 app> --out DIR` (a GUI session; the terminal asks once for Finder Automation).
-   It prints the notarisation-skipped note, `SHA256SUMS.txt`, the line `size Keyloom-1.0.0-rc.1.zip: N bytes (for the
+   It prints the notarisation-skipped note, `SHA256SUMS.txt`, the line `size Keyloom-1.0.0.zip: N bytes (for the
    update manifest)`, `gatekeeper: … rejected` lines (expected for a non-notarised build) and finally the ZIP and DMG
    paths.
 2. The mandatory [Manual DMG inspection](release-process.md#manual-dmg-inspection), exactly as written there.
@@ -237,9 +241,9 @@ notarisation path); with it set, the script stops because the app isn't Develope
    cdh() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
    same() { for rel in "" /Contents/MacOS/keyloom /Contents/Library/LoginItems/KeyloomAgent.app; do
      a=$(cdh "$S0$rel"); b=$(cdh "$1$rel"); [ -n "$a" ] && [ "$a" = "$b" ] && echo "same: ${rel:-app}" || echo "DIFFERENT: ${rel:-app}"; done; }
-   X=$(mktemp -d); ditto -x -k DIR/Keyloom-1.0.0-rc.1.zip "$X"; same "$X/Keyloom.app"; rm -rf "$X"
-   same "/Volumes/Keyloom 1.0.0-rc.1/Keyloom.app"   # while the DMG is mounted for the inspection (before its step 10)
-   codesign --verify --strict --deep "/Volumes/Keyloom 1.0.0-rc.1/Keyloom.app"   # package-dist checks only the image
+   X=$(mktemp -d); ditto -x -k DIR/Keyloom-1.0.0.zip "$X"; same "$X/Keyloom.app"; rm -rf "$X"
+   same "/Volumes/Keyloom 1.0.0/Keyloom.app"   # while the DMG is mounted for the inspection (before its step 10)
+   codesign --verify --strict --deep "/Volumes/Keyloom 1.0.0/Keyloom.app"   # package-dist checks only the image
    cmp Packaging/update-public-key.txt "$S0/Contents/Resources/update-public-key.txt"
    ```
    If a second copy is mounted, Finder appends " 1" to the volume name: eject it first.
@@ -249,9 +253,9 @@ notarisation path); with it set, the script stops because the app isn't Develope
    1. Attach the key volume (a copy of `KeyloomKeys.dmg`); detach it after step iii.
    2. Write `DIR/manifest.json` in the [manifest format](updates.md#manifest-format). The script requires `version`,
       `build`, `minimumSystemVersion`, `url`, `sha256`, `size`, `releaseNotes` and `publishedAt`: `"version":
-      "1.0.0-rc.1"`, `"build": 24`, `"minimumSystemVersion": "14.0"`, `url`
-      `https://github.com/the-wilful-youth/Keyloom/releases/download/v1.0.0-rc.1/Keyloom-1.0.0-rc.1.zip`, `sha256`
-      **only the 64-character hex value** from the `Keyloom-1.0.0-rc.1.zip` line of `DIR/SHA256SUMS.txt` (not the
+      "1.0.0"`, `"build": 25`, `"minimumSystemVersion": "14.0"`, `url`
+      `https://github.com/the-wilful-youth/Keyloom/releases/download/v1.0.0/Keyloom-1.0.0.zip`, `sha256`
+      **only the 64-character hex value** from the `Keyloom-1.0.0.zip` line of `DIR/SHA256SUMS.txt` (not the
       whole line), `size` the number from step 1, `publishedAt` the current UTC time (ISO 8601; the script refuses one
       more than a day in the future), and optionally `expiresAt` (after `publishedAt` and in the future; updates.md
       recommends about 90 days). Types matter: `build` and `size` are JSON integers, `releaseNotes` a string, dates
@@ -280,7 +284,7 @@ notarisation path); with it set, the script stops because the app isn't Develope
       Expected: `VALID`. Don't reformat `manifest.json` after signing.
    5. Compare the manifest's `sha256` with the hex value of the ZIP line in `DIR/SHA256SUMS.txt`, and its `size` with
       step 1; then in `DIR`: `shasum -a 256 -c SHA256SUMS.txt` passes.
-   6. **Not checkable yet:** that the manifest `version` equals the tag `v1.0.0-rc.1` (release checklist item 8). The
+   6. **Not checkable yet:** that the manifest `version` equals the tag `v1.0.0` (release checklist item 8). The
       tag doesn't exist until the maintainer creates it; check it then, before publishing.
 5. **Clean second account, unquarantined:** install the candidate from the DMG into `/Applications`, onboarding,
    grants, expansion. **BLOCKED for the quarantined path:** no reviewed way exists to give a local copy the quarantine
@@ -289,9 +293,9 @@ notarisation path); with it set, the script stops because the app isn't Develope
 6. In-place upgrade beta.2 → candidate on an account with data: grants and snippets kept, agent re-registered
    ([release-process.md](release-process.md#release-checklist) item 4).
 
-**After publication** (the maintainer publishes separately, as a GitHub pre-release)
+**After publication** (the maintainer publishes separately, as a **normal** GitHub release marked latest, not a pre-release: stable builds skip pre-releases, `UpdateChecker.swift:100-101`, `:161`)
 
-7. Check for Updates against the live GitHub API from the previous build: rc.1 is offered with its verified manifest.
+7. Check for Updates against the live GitHub API from beta.2 (a prerelease build, so it includes all releases): 1.0.0 is offered with its verified manifest.
 8. In the clean account, download the published DMG with a browser and check that it carries the quarantine attribute
    (`xattr -p com.apple.quarantine <dmg>` prints a value); install, Open Anyway, onboarding, grants, expansion.
 

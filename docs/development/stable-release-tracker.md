@@ -12,7 +12,7 @@ per row in [VALIDATION_BACKLOG.md](../VALIDATION_BACKLOG.md) and recorded in [te
 | Item | Value |
 |---|---|
 | Branch / HEAD | `chore/beta3-isolation-and-dmg-polish` at `f42ea10`, plus uncommitted stable-audit fixes (2026-12-18) and the DMG inspection gate in [release-process.md](release-process.md) |
-| Version | candidate **1.0.0-rc.1, build 24** in source (both Info.plists); not built or signed. Beta.3 (build 23) was never published and won't be; public download: beta.2, build 22 |
+| Version | **1.0.0, build 25** in source (both Info.plists; decided 2026-12-19, rc.1/build 24 never built or published); not built or signed. Public download: beta.2, build 22 |
 | Build | clean build (fresh scratch folder): 0 warnings |
 | Unit tests | 626 passed, 0 failed (`Scripts/test.sh`) before the login-start check and the rc.1 label; after them Core (104) and Update (23) passed, full suite not re-run; `Scripts/test-cli.sh`: 210 ok, 0 FAIL (after) |
 | CI | PASS: Swift 6.1.2, 601 tests on `f42ea10` (before today's fixes) |
@@ -65,7 +65,7 @@ Maturity: Implemented · Tested (unit / harness / runtime) · Partially tested �
 
 | ID | P | Task | Depends on | Owner | Approval | Evidence | Status |
 |---|---|---|---|---|---|---|---|
-| P0-1 | P0 | TE-01 runtime evidence (Option A) | candidate build; spec gaps G1–G3 fixed | maintainer | yes (launchd, marker, prefs) | VALIDATION_BACKLOG TE-01 | NOT RUN |
+| P0-1 | P0 | TE-01 runtime evidence (Option A) | candidate build; spec gaps G1–G3 fixed | maintainer | yes (launchd, marker, prefs) | VALIDATION_BACKLOG TE-01; `~/KeyloomTest/s1-b25-20261219-060011/` | PASS (build 25, 2026-12-19) |
 | P0-2 | P0 | V-28: 17 UI / keyboard / VoiceOver checks | candidate build | maintainer | yes (app session) | V-28; S2 can't cover the XPC-dependent rows (U1 status, P1) | NOT RUN |
 | P0-3 | P0 | Supported macOS range: test 14, 15 and 26 (decided 2026-12-18; minimum stays 14.0) | access to those systems | maintainer | yes (S5) | V-16 | NOT RUN |
 | P0-4 | P0 | Clean-account install (DMG, Open Anyway) and in-place upgrade from beta.2 | candidate, packaging | maintainer | yes | release checklist item 4 | NOT RUN |
@@ -110,7 +110,7 @@ reconciled here; every finding below was re-checked in source by the orchestrato
 | SA2-3 | P2 | test robustness | `startDuringReconcileIsNotUndone` assumed the reconcile task was suspended after a 50 ms settle | the fake reconcile signals when it has started (after the monitor counted it pending and took its snapshots); same in the stop test; no production change | fixed (class 2) |
 | P2-1 / V-22 | P2 | test robustness | Two template-budget tests used wall-clock limits and failed under load (2.70 s / 5.38 s at load ~15) | thread CPU time plus a load-independent shared-budget assertion (`MaliciousPayloadTests.swift`) | fixed (class 2) |
 | SA3-1 | P1 (validation tooling) | tooling | `Scripts/compat-run.sh` ran `keyloom agent start` under the marker (refused since rc.1) and `pkill -x KeyloomApp` | the isolated agent runs as temporary job `com.keyloom.agent.test.compat`, stopped only by `launchctl bootout` of that label; refuses (never kills) an open Keyloom.app; marker removed only when no agent from that path remains; docs in compat-harness.md | fixed in source (`sh -n` only; harness NOT RUN; test-job permission inheritance NOT VERIFIED) |
-| SA3-2 | P2 | privacy (sync) | Plaintext conflict copies were already cleared by a v3 trigger, but a backup without sensitive data kept the variable's `sync_state` hash and `remote_hash` (brute-forceable for short secrets); separately, a remote update or keep-remote cleared the local sensitive flag, so the variable could sync out | backup copy drops `sync_conflicts`/`sync_state` rows of sensitive variables; remote writes keep the local flag (`MAX`); `SensitiveBackupTests` (4) | fixed (class 2) |
+| SA3-2 | P2 | privacy (sync) | Plaintext conflict copies were already cleared by a v3 trigger, but a backup without sensitive data kept the variable's `sync_state` hash and `remote_hash` (brute-forceable for short secrets); separately, a remote update or keep-remote cleared the local sensitive flag, so the variable could sync out | backup copy drops `sync_conflicts`/`sync_state` rows of sensitive variables; remote writes keep the local flag (`MAX`); `SensitiveBackupTests` (5) | fixed (class 2) |
 | SA3-3 | P2 | isolation | A dangling-symlink marker read as "no marker" (fail open to the real database); a symlink to a FIFO was read unbounded | marker `lstat`ed; anything but a missing marker or a regular file refuses (`TestIsolation.swift`); test `symlinkedOrSpecialMarkerRefusesInsteadOfFallingBackToTheRealDatabase` | fixed (class 2) |
 | SA3-4 | P2 | release pipeline | Default scratch/output in shared `/private/tmp`; key ACL lets any same-user process sign while unlocked | S0 now builds with `--out` and `--scratch` under `$HOME`; ACL residual risk documented in release-process.md | mitigated (procedure) |
 | SA3-5 | P3 | data | Backups in a subfolder of the data folder are allowed (deliberate, tested) but Delete All removes them | docs now say "directly in" and warn about subfolders | documented |
@@ -141,17 +141,17 @@ reconciled here; every finding below was re-checked in source by the orchestrato
 | CLI | Functional regression tests | PASS (test-cli, throwaway DB) |
 | Import/export | Compatibility tests | PARTIAL |
 | Sync | Full validation, if advertised | NOT APPLICABLE (not advertised for 1.0); NOT VERIFIED |
-| Packaging | Signed artifact verification | NOT RUN |
+| Packaging | Signed artifact verification | PARTIAL: S0 PASS (build 25 signed and verified 2026-12-19); packaging (S6) NOT RUN |
 | DMG | Final manual inspection | NOT RUN |
 | Documentation | Accuracy review | PARTIAL |
 | CI | Reproducible build and test evidence | PARTIAL (green before today's fixes) |
-| Release notes | Final approved release notes | PARTIAL: rc.1 draft written ([1.0.0-rc.1.md](../releases/1.0.0-rc.1.md)), not approved |
+| Release notes | Final approved release notes | PARTIAL: 1.0.0 draft written ([1.0.0.md](../releases/1.0.0.md)), results pending, not approved |
 
 ## 5. Approval-gated operations and order
 
 Each needs its own explicit maintainer approval, at the point it is needed:
 
-1. Changing version and build numbers (done 2026-12-18: 1.0.0-rc.1, build 24).
+1. Changing version and build numbers (done: 1.0.0, build 25, 2026-12-19; rc.1/24 skipped).
 2. Unlocking the release keychain and signing a candidate.
 3. Installing or replacing `/Applications/Keyloom.app`.
 4. Any `launchctl` bootstrap / bootout (TE-01 test job).
@@ -168,7 +168,7 @@ Recommended order:
 
 1. Maintainer decisions: all made (macOS range, D-1, D-2 and the rc.1 label 2026-12-18; sync scope, no beta.3, branding deferred and D-3 2026-12-19).
 2. Integrate the 2026-12-18 fixes (maintainer commits), CI green on that commit (P1-12).
-3. Signed candidate, build 24 (operations 1–3).
+3. Signed build, 1.0.0 build 25 (operations 1–3).
 4. Session 1: TE-01 Option A (P0-1).
 5. Session 2: V-28 + V-08 (P0-2, P1-1).
 6. Session 3: V-09, V-33, V-31, V-12, V-19, V-21/S-05 (P1-2…P1-7).
@@ -190,4 +190,4 @@ Recommended order:
 - Test isolation: the restore hard-link window (TE-03).
 - Text Blaze import unsupported.
 
-Last updated: 2026-12-19
+Last updated: 2026-12-19 (1.0.0 retarget)
