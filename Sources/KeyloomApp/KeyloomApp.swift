@@ -71,6 +71,7 @@ struct KeyloomCommands: Commands {
     let model: AppModel
     @FocusedValue(\.snippetCommands) private var snippet
     @Environment(\.openWindow) private var openWindow
+    @AppStorage("library.sort") private var sort = SnippetSort.shortcutAscending // same key as MainWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -83,8 +84,14 @@ struct KeyloomCommands: Commands {
             Button("New Folder…") { snippet?.newFolder() }
                 .keyboardShortcut(.newFolder)
                 .disabled(snippet == nil)
+            // HIG toolbars › every toolbar item is also a menu bar command.
+            Button("Add from Examples…") { snippet?.addFromExamples() }
+                .disabled(snippet == nil)
         }
         CommandGroup(after: .sidebar) {
+            Picker("Sort Snippets By", selection: $sort) {
+                ForEach(SnippetSort.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
             Button(snippet?.inspectorVisible == true ? "Hide Inspector" : "Show Inspector") {
                 snippet?.toggleInspector?()
             }
@@ -98,7 +105,7 @@ struct KeyloomCommands: Commands {
             Button("Duplicate") { snippet?.duplicate?() }
                 .keyboardShortcut("d")
                 .disabled(snippet?.duplicate == nil)
-            Button("Enable / Disable") { snippet?.toggleEnabled?() }
+            Button(snippet?.snippetEnabled == true ? "Disable Snippet" : "Enable Snippet") { snippet?.toggleEnabled?() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(snippet?.toggleEnabled == nil)
             Divider()

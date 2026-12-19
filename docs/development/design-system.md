@@ -143,12 +143,13 @@ There's no row border or card. Selection, focus, context menus, Delete and the u
 | Show/hide sidebar | native split-view toolbar button | system |
 | New Snippet | the **+** split button's main action; File menu | ⌘N |
 | New Folder… | the **+** arrow menu; sidebar button; File menu | ⇧⌘N |
-| Add from Examples… | the **+** arrow menu (was a separate toolbar button); empty library | — |
+| Add from Examples… | the **+** arrow menu (was a separate toolbar button); empty library; File menu | — |
+| Sort Snippets By | the list's sort menu; View menu | — |
 | Agent status | `StatusIndicator` in the status placement ("Expansion · Active" and so on), unchanged logic | — |
 | Search | toolbar field; Edit → Find Snippets | ⌘F |
 | Save / Revert / Delete | the editor's action bar (Phase 3); Snippet → Save | ⌘S (menu only) |
 | Show/Hide Inspector | editor toolbar; View menu | ⌥⌘I |
-| Duplicate, Enable / Disable, Delete… | Snippet menu (unchanged) | ⌘D, ⇧⌘E |
+| Duplicate, Enable Snippet / Disable Snippet, Delete… | Snippet menu (unchanged) | ⌘D, ⇧⌘E |
 
 **Empty states** (all `EmptyState`, except the native search one):
 
