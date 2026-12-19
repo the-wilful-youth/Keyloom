@@ -20,7 +20,7 @@ Tests that need real macOS runtime, hardware, other apps or long durations, and 
 | V-14 | 30-minute idle run | separate approval (long-duration) | K-17 | open |
 | V-15 | End-to-end 100k snippets with the real agent | separate approval | PERF | open (beta.3/rc.1) |
 | V-16 | macOS 14/15/26/other 27.x; Intel | other Macs | compat | open |
-| V-17 | Non-US layouts and IMEs; Indic/Thai multi-keystroke characters | other layouts | E7, K-14 | open (beta.4) |
+| V-17 | Non-US layouts and IMEs; Indic/Thai multi-keystroke characters | other layouts | E7, K-14 | open (beta.4). Post-build-25 source: dead keys keep the typed prefix (`KeyEffect.deadKey`, 3 simulated-event tests). To check in the app: with U.S. International or ⌥E on U.S., `;café` expands in TextEdit, and dead key + Delete doesn't erase extra text |
 | V-18 | Remote desktop/VM with keycode-0 events | RDP/VM client | E28 | open |
 | V-19 | Sleep/wake, logout/login, fast user switching | manual | compat | open |
 | V-20 | Real sync provider (iCloud Drive or similar) | manual | K-18 | open |

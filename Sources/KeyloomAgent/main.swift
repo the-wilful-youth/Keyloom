@@ -84,7 +84,7 @@ private func handleKeyDown(_ event: CGEvent) {
 
     var length = 0
     event.keyboardGetUnicodeString(maxStringLength: uniChars.count, actualStringLength: &length, unicodeString: &uniChars)
-    // Chords, modified Delete, caret keys, dead keys and control characters reset (KeyEffect.classify).
+    // Chords, modified Delete, caret keys and control characters reset; a dead key waits for its text (KeyEffect.classify).
     let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
     if let hit = engine.key(code: code, flags: event.flags.rawValue, text: uniChars[0..<length]) {
         if hit.isTemplate { expandTemplate(hit, keyTarget: targetPID); return }
