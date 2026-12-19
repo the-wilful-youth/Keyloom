@@ -2,9 +2,9 @@
 
 All notable changes to Keyloom are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Runtime verification is noted where it was done; everything else is covered by unit tests only.
 
-## [1.0.0-rc.1] — Unreleased (candidate, build 24)
+## [1.0.0] — Unreleased (build 25)
 
-Release candidate, not built, signed, runtime-tested or published. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0-rc.1.md](docs/releases/1.0.0-rc.1.md).
+First stable release; not yet built, signed, runtime-tested or published. The 1.0.0-rc.1 candidate (build 24) was never built or published; its changes are part of this section. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0.md](docs/releases/1.0.0.md).
 
 ### Added
 - The DMG opens as a styled install window: a background matching the app icon, Keyloom.app and an arrow to the `Applications` shortcut, no toolbar. Background: `Scripts/make-dmg-background.swift` → `Packaging/dmg-background.tiff`; layout set by `Scripts/package-dist.sh` through Finder. Not yet run on a release build.
@@ -18,14 +18,22 @@ Release candidate, not built, signed, runtime-tested or published. It contains e
 - Sync ignores symbolic links, pipes and oversized files in the sync folder instead of following or blocking on them, and never writes through a symlinked folder.
 - A Start clicked, or start at login changed, during the first launch after an update is no longer undone by the background agent's re-registration.
 - Released database schemas are pinned by tests, so an edit to an old migration can't silently break restoring real backups.
+- Start-at-login changes made while the background agent is re-registered after an update end in the user's last choice, and a Stop clicked during that re-registration is no longer undone.
+- Test isolation refuses a marker that is a symbolic link or special file instead of falling back to the real database.
+- A backup without sensitive variables no longer keeps their synced hashes or conflict records, and an update from another Mac no longer clears a variable's sensitive flag.
+- The compatibility harness (`Scripts/compat-run.sh`) runs the isolated agent as its own temporary launchd job, waits for agents to exit instead of killing anything, and keeps the isolation marker while any agent remains. Not yet run.
+
+### Changed
+- Sync is labelled experimental in Settings and the CLI help; it is not part of the supported 1.0 scope.
+- Check for Updates on 1.0.0 offers stable releases only, unless `updateIncludePrereleases` is set.
 
 ### Known issues
 - Keyloom turns the six text substitutions off at every launch. Edit-menu substitution changes may be reset when the text view is rebuilt and last at most until the application quits. The disable function is unit-tested; the launch-time invocation is known from source inspection only; neither is runtime-verified, including whether macOS shows those Edit-menu items in Keyloom (V-08).
 - Build 24 has no runtime evidence. The build-23 acceptance session, the beta.3 limitations accepted without runtime checks (V-31, V-27, V-33, V-09) and the unverified interface (V-28) carry over. Outstanding sessions: [stable-sessions.md](docs/development/stable-sessions.md).
 
-## 1.0.0-beta.3 — never published (draft, build 23; superseded by 1.0.0-rc.1)
+## 1.0.0-beta.3 — never published (draft, build 23; superseded by 1.0.0)
 
-Draft, never released; its changes are part of 1.0.0-rc.1. The text below is the build-23 record as drafted. One runtime acceptance session ran on build 23 (V-26 benchmark p95 11.55 ms); the terminal control-character refusal (V-31), editor terminal opt-in (V-27), two-form race fix (V-33) and launchd restore (V-09) are accepted known limitations, not verified at runtime. Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
+Draft, never released; its changes are part of 1.0.0. The text below is the build-23 record as drafted. One runtime acceptance session ran on build 23 (V-26 benchmark p95 11.55 ms); the terminal control-character refusal (V-31), editor terminal opt-in (V-27), two-form race fix (V-33) and launchd restore (V-09) are accepted known limitations, not verified at runtime. Release notes draft: [docs/releases/1.0.0-beta.3.md](docs/releases/1.0.0-beta.3.md).
 
 ### Added
 - Settings → General → Appearance: System, Light or Dark, applied to every Keyloom window and panel without a restart.
@@ -230,6 +238,6 @@ First public beta, published as a GitHub pre-release (build 15). It contains eve
 ### Measured on the RC (one Mac, direct execution)
 - 1,000/1,000 expansions in TextEdit; p95 7.64 ms; 7.0 MB after 1,000 expansions at 1k snippets; 0.000 % CPU and 0 wakeups over 60 s idle; 0 leaks ([benchmarks](docs/development/benchmarks.md)).
 
-[1.0.0-rc.1]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
+[1.0.0]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
 [1.0.0-beta.2]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1
