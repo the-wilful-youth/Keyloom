@@ -107,15 +107,33 @@ private func storeWithConflicts() throws -> SnippetStore {
     #expect(try SnippetStore.payloadDecoder().decode(SnippetStore.VariablePayload.self, from: remote).value == "remote-acme")
 }
 
-@Test func remoteUpdateOrKeepRemoteDoesNotClearTheLocalSensitiveFlag() throws {
+/// Synced variable `pin` at local revision 2: applied from a peer at revision 1, then marked sensitive here (+1).
+private func sensitivePin() throws -> SnippetStore {
     let store = try SnippetStore(url: tempDB())
     #expect(try store.applyRemote(try remoteVariable("pin", "base", revision: 1)) == .applied)
     try store.setVariableFlags(name: "pin", synced: true, sensitive: true)
-    // The local flag change bumped the revision, so the peer's next version is either applied or a conflict.
-    if case .conflict = try store.applyRemote(try remoteVariable("pin", "peer-value", revision: 2)) {
-        let conflict = try #require(try store.conflicts().first { $0.recordID == "pin" })
-        try store.resolveConflict(conflict.id, resolution: .keepRemote)
-    }
+    return store
+}
+
+@Test func nonConflictingRemoteUpdateKeepsTheLocalSensitiveFlag() throws {
+    let store = try sensitivePin()
+    // Built on our revision 2 (base 2, no base hash): the "local changed since sync" branch applies it.
+    #expect(try store.applyRemote(try remoteVariable("pin", "peer-value", revision: 3)) == .applied)
     let pin = try #require(try store.variableEntries().first { $0.name == "pin" })
+    #expect(pin.value == "peer-value")
     #expect(pin.sensitive) // before the fix, the peer's payload (sensitive: false) cleared it
+}
+
+@Test func keepRemoteResolutionKeepsTheLocalSensitiveFlag() throws {
+    let store = try sensitivePin()
+    // Built on revision 1 while we are at 2: a concurrent edit, so it must be a conflict.
+    guard case .conflict = try store.applyRemote(try remoteVariable("pin", "peer-value", revision: 2)) else {
+        Issue.record("expected a conflict"); return
+    }
+    let conflict = try #require(try store.conflicts().first { $0.recordID == "pin" })
+    try store.resolveConflict(conflict.id, resolution: .keepRemote)
+    let pin = try #require(try store.variableEntries().first { $0.name == "pin" })
+    #expect(pin.value == "peer-value")
+    #expect(pin.sensitive)
+    #expect(try store.conflicts().isEmpty)
 }
