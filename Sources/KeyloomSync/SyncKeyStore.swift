@@ -18,8 +18,10 @@ public final class InMemoryKeyStore: SyncKeyStore {
     public func delete() throws { lock.withLock { keyring = nil } }
 }
 
-/// Generic password, service "com.keyloom.sync", accessible after first unlock, this device only (never synchronised to
-/// iCloud Keychain). The keyring is stored as JSON in the item's data and is never logged.
+/// Generic password, service "com.keyloom.sync", in the login (file-based) keychain; never synchronised to iCloud
+/// Keychain. `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` is set, but that keychain doesn't enforce "this device
+/// only": the item moves with the login keychain on migration or restore (docs/user-guide/sync.md, "Keychain").
+/// The keyring is stored as JSON in the item's data and is never logged.
 public final class KeychainKeyStore: SyncKeyStore {
     public static let service = "com.keyloom.sync"
     public let account: String

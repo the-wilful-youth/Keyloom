@@ -2,6 +2,16 @@
 
 All notable changes to Keyloom are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Runtime verification is noted where it was done; everything else is covered by unit tests only.
 
+## [Unreleased]
+
+Source changes after build 25. They are not part of 1.0.0 (build 25) and not covered by its release validation.
+
+### Fixed
+- A shortcut with an accented character after its first character (`;café`) now expands when the accent is typed with a dead key (⌥E then E, or ´ then E on many layouts). The dead key used to clear what had been typed before it. Delete right after a dead key still starts over. Unit-tested with simulated key events; not yet checked with a real dead-key layout (V-17).
+
+### Documentation
+- The sync key's description no longer says "this Mac only": the login keychain item isn't synced to iCloud Keychain, but it moves with the login keychain on migration or restore. Storage is unchanged.
+
 ## [1.0.0] — Unreleased (build 25)
 
 First stable release; not yet built, signed, runtime-tested or published. The 1.0.0-rc.1 candidate (build 24) was never built or published; its changes are part of this section. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0.md](docs/releases/1.0.0.md).

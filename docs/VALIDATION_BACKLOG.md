@@ -20,7 +20,7 @@ Tests that need real macOS runtime, hardware, other apps or long durations, and 
 | V-14 | 30-minute idle run | separate approval (long-duration) | K-17 | open |
 | V-15 | End-to-end 100k snippets with the real agent | separate approval | PERF | open (beta.3/rc.1) |
 | V-16 | macOS 14/15/26/other 27.x; Intel | other Macs | compat | open |
-| V-17 | Non-US layouts and IMEs; Indic/Thai multi-keystroke characters | other layouts | E7, K-14 | open (beta.4) |
+| V-17 | Non-US layouts and IMEs; Indic/Thai multi-keystroke characters | other layouts | E7, K-14 | open (beta.4). Post-build-25 source: dead keys keep the typed prefix (`KeyEffect.deadKey`, 3 simulated-event tests). To check in the app: with U.S. International or ⌥E on U.S., `;café` expands in TextEdit, and dead key + Delete doesn't erase extra text |
 | V-18 | Remote desktop/VM with keycode-0 events | RDP/VM client | E28 | open |
 | V-19 | Sleep/wake, logout/login, fast user switching | manual | compat | open |
 | V-20 | Real sync provider (iCloud Drive or similar) | manual | K-18 | open |
@@ -37,6 +37,7 @@ Tests that need real macOS runtime, hardware, other apps or long durations, and 
 | V-32 | Agent skips an empty or over-limit body found in the database (left out of the index, logged as skipped) | test agent + hand-edited throwaway database | beta.3 engine round 2 | load path done (2026-12-14): real agent binary built with `KEYLOOM_NO_TAP`, home redirected, throwaway DB with empty, 20,001-char and 88,000-UTF-16 bodies: only the 2 valid rows indexed, reload correct, 7/7 checks. Open: the keystroke path (typing such a shortcut erases nothing) needs a tap with TCC grants; follows from the index exclusion **2026-12-15 (M3): load path PASS on the installed build 23** ("index skipped 2 invalid entries"); keystroke path USER-OBSERVED only. [session record](development/acceptance-session-beta3.md#session-record-2026-12-15-build-23-release-signed) |
 | V-33 | Form stale-result race with two forms (fix: `submittedTargets`) and all-or-nothing insertion | test agent session | beta.3 final round | open: agent code, compiled only; no unit test possible in the executable **2026-12-16: NOT RUN, accepted limitation for beta.3** (compiled and code-reviewed only). |
 | V-30 | Long-snippet chunk size and pacing (Chromium about 90 s for 20k) | approved bench session, about 3 to 4 h | item 7 | open: plan written, needs approval ([testing.md](development/testing.md#validation-status)) |
+| V-34 | Menu bar: Snippet menu reads "Enable Snippet"/"Disable Snippet" for the selected snippet; File → Add from Examples… opens the gallery; View → Sort Snippets By changes the list order and stays in step with the list's sort menu | app session (any build after this change) | HIG review 2026-12-19 | open: compiles, `KeyloomAppTests` pass (71); not run in the app |
 
 ## Beta.3 release classification (2026-12-16)
 

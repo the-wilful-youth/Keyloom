@@ -9,6 +9,8 @@ public struct KeystrokeEngine: Sendable {
     /// longest shortcut never has to resize or truncate it.
     private var buffer = TypingBuffer(capacity: ShortcutIndex.maxShortcutLength + 2)
     private var lastTarget: Int64?
+    /// A dead key was pressed and its accent is still pending in the field: the next text key completes it.
+    private var deadKeyPending = false
 
     public init(index: ShortcutIndex = ShortcutIndex([ShortcutIndex.Entry]())) { self.index = index }
 
@@ -16,7 +18,7 @@ public struct KeystrokeEngine: Sendable {
     public mutating func install(_ new: ShortcutIndex) { index = new }
 
     /// Caret moved, focus changed, a command chord, Secure Input…: what was typed no longer precedes the caret.
-    public mutating func reset() { buffer.reset() }
+    public mutating func reset() { buffer.reset(); deadKeyPending = false }
 
     public mutating func backspace() { buffer.deleteLast() }
 
@@ -25,14 +27,17 @@ public struct KeystrokeEngine: Sendable {
     public mutating func key(code: Int, flags: UInt64, text: ArraySlice<UInt16>) -> ShortcutIndex.Match? {
         switch KeyEffect.classify(code: code, flags: flags, text: text) {
         case .reset: reset(); return nil
-        case .backspace: backspace(); return nil
-        case .append: return type(String(decoding: text, as: UTF16.self))
+        case .deadKey: deadKeyPending = true; return nil // typed nothing yet; the composed text arrives with the next key
+        // Delete right after a dead key cancels the pending accent in most apps, not the character before it; how many
+        // characters it removes varies, so start over.
+        case .backspace: if deadKeyPending { reset() } else { backspace() }; return nil
+        case .append: deadKeyPending = false; return type(String(decoding: text, as: UTF16.self))
         }
     }
 
     /// Keystrokes going to a different process than the previous keystroke mean focus moved: reset.
     public mutating func target(_ pid: Int64) {
-        if pid != lastTarget { buffer.reset(); lastTarget = pid }
+        if pid != lastTarget { reset(); lastTarget = pid }
     }
 
     /// Appends typed text and returns the match it completes, if any (the buffer is then cleared).
@@ -51,6 +56,9 @@ public struct KeystrokeEngine: Sendable {
 /// trim makes a later match erase text the user didn't type as the shortcut (K-01: ⌥⌫ deletes a word, not a character).
 public enum KeyEffect: Equatable, Sendable {
     case append, backspace, reset
+    /// A dead key (⌥E, ´ on many layouts): no text yet. The buffer is kept, so a shortcut with an accented character
+    /// after its first character still matches when the composed character arrives with the next key.
+    case deadKey
 
     // CGEventFlags raw values (KeyloomCore doesn't link CoreGraphics). Caps Lock and device bits are ignored.
     public static let maskShift: UInt64 = 0x2_0000, maskControl: UInt64 = 0x4_0000
@@ -76,9 +84,10 @@ public enum KeyEffect: Equatable, Sendable {
             return flags & (maskAlternate | maskSecondaryFn) == 0 ? .backspace : .reset // ⇧⌫ deletes one character in macOS text views
         }
         if isResetKey(code) { return .reset }
-        // Empty = dead key / composition in progress. Control characters and AppKit function-key code points
-        // (U+F700–U+F74F: F-keys, arrows, Insert…) aren't text. U+F8FF (Apple logo) is.
-        if text.isEmpty { return .reset }
+        // Empty = dead key (IME composition never gets here: the agent resets on every key while an input method is
+        // active). Control characters and AppKit function-key code points (U+F700–U+F74F: F-keys, arrows, Insert…)
+        // aren't text. U+F8FF (Apple logo) is.
+        if text.isEmpty { return .deadKey }
         for u in text where u < 0x20 || u == 0x7F || (0xF700...0xF74F).contains(u) { return .reset }
         return .append
     }

@@ -384,6 +384,8 @@ struct MainWindow: View {
             delete: editor.map { _ in { confirmDelete = true } },
             find: { searchFocus += 1 },
             newFolder: { folderSheet = .create },
+            addFromExamples: { showExamples = true },
+            snippetEnabled: editor?.draft.enabled ?? false,
             toggleInspector: editor.map { _ in { setInspectorVisible(!inspectorVisible) } },
             inspectorVisible: inspectorVisible)
     }

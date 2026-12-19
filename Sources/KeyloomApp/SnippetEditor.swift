@@ -1025,6 +1025,8 @@ struct SnippetCommands {
     var delete: (() -> Void)?
     var find: () -> Void
     var newFolder: () -> Void
+    var addFromExamples: () -> Void
+    var snippetEnabled = false
     var toggleInspector: (() -> Void)?
     var inspectorVisible = false
 }

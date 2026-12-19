@@ -89,8 +89,8 @@ private func typeKeys(_ e: inout KeystrokeEngine, _ s: String, flags: UInt64 = 0
     }
 }
 
-@Test func simulatedDeadKeyControlAndFunctionKeyTextReset() {
-    #expect(KeyEffect.classify(code: 0x0E, flags: opt, text: []) == .reset)          // ⌥E dead key: no text yet
+@Test func simulatedControlAndFunctionKeyTextReset() {
+    #expect(KeyEffect.classify(code: 0x0E, flags: opt, text: []) == .deadKey)        // ⌥E dead key: no text yet
     #expect(KeyEffect.classify(code: 0x60, flags: fn, text: ArraySlice([0x10])) == .reset) // F5
     #expect(KeyEffect.classify(code: 0x00, flags: 0, text: ArraySlice([0xF704])) == .reset) // NSF1FunctionKey
     #expect(KeyEffect.classify(code: 0x00, flags: 0, text: u("a\u{1B}")) == .reset)
@@ -167,4 +167,47 @@ private func typeKeys(_ e: inout KeystrokeEngine, _ s: String, flags: UInt64 = 0
     _ = e.key(code: delete, flags: shift, text: u("\u{7F}"))
     #expect(e.typedCount == 2)
     #expect(typeKeys(&e, "l") != nil) // "/k" + "l" completes, exactly like plain Delete
+}
+
+// MARK: Dead keys (1.0.x): a shortcut with an accented character after its first character
+
+private let deadE = (code: 0x0E, flags: opt)  // ⌥E on the US layout: no text; the next key brings the composed "é"
+
+@Test func deadKeyKeepsTheTypedPrefix() {
+    var e = KeystrokeEngine(index: ShortcutIndex([.init(shortcut: ";café", expansion: "coffee"),
+                                                  .init(shortcut: "café", expansion: "coffee shop", trigger: .delimiter)]))
+    typeKeys(&e, ";caf")
+    #expect(e.key(code: deadE.code, flags: deadE.flags, text: []) == nil)
+    #expect(e.typedCount == 4)                                                      // the dead key keeps ";caf"
+    #expect(e.key(code: 0x0E, flags: 0, text: u("é"))?.deleteCount == 5)
+    typeKeys(&e, "a caf")
+    _ = e.key(code: deadE.code, flags: deadE.flags, text: [])
+    _ = e.key(code: 0x0E, flags: 0, text: u("é"))
+    #expect(typeKeys(&e, " ")?.trailing == " ")                                    // delimiter trigger
+}
+
+@Test func deleteAfterADeadKeyResets() {
+    // Delete then cancels the pending accent, not the "f": trimming the buffer would desynchronise it (K-01).
+    var e = engine()
+    typeKeys(&e, "/kx")
+    _ = e.key(code: deadE.code, flags: deadE.flags, text: [])
+    _ = e.key(code: delete, flags: 0, text: [])
+    #expect(e.typedCount == 0)
+    #expect(typeKeys(&e, "l") == nil)
+}
+
+@Test func deadKeyStateEndsWithTheNextTextOrReset() {
+    var e = engine()
+    typeKeys(&e, "/")
+    _ = e.key(code: deadE.code, flags: deadE.flags, text: [])
+    _ = e.key(code: 0x07, flags: 0, text: u("´x"))                                // no composed form: accent + letter
+    #expect(e.typedCount == 3)
+    _ = e.key(code: delete, flags: 0, text: [])                                    // an ordinary Delete again
+    #expect(e.typedCount == 2)
+    // A reset key (Return) also clears the pending state: the Delete after it trims one character as usual.
+    _ = e.key(code: deadE.code, flags: deadE.flags, text: [])
+    _ = e.key(code: 0x24, flags: 0, text: u("\r"))
+    typeKeys(&e, "/kx")
+    _ = e.key(code: delete, flags: 0, text: [])
+    #expect(typeKeys(&e, "l")?.expansion == "Keyloom")
 }

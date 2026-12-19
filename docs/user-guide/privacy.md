@@ -26,7 +26,7 @@ All in `~/Library/Application Support/Keyloom/`, readable only by your macOS acc
 | Agent state | small marker files (pause, crash-loop guard, lock) | no content |
 | Recovery copies | `keyloom.sqlite3.before-restore-*`, `.corrupt-*` from `doctor --repair` | full copies of your library; delete them when no longer needed |
 | Sync settings (only if sync is used) | `sync.json` (0600) | folder path, on/off, last attempt, last success, last error; no key (the device name lives in the database) |
-| Sync keyring (only if sync is used) | login Keychain item `com.keyloom.sync` | this Mac only, not synced to iCloud Keychain |
+| Sync keyring (only if sync is used) | login Keychain item `com.keyloom.sync` | not synced to iCloud Keychain; it moves with your login keychain if you migrate or restore this Mac |
 
 Deleting a snippet erases its name and content from the database row (SQLite `secure_delete`). Copies in backups, exports, recovery copies and the rollback journal are not scrubbed.
 
