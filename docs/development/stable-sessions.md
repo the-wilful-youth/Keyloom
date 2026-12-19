@@ -12,7 +12,9 @@ from 1.0.0-beta.2 (build 22), the latest published build; beta.3 was never publi
 Order: S0 → S1 → S2 → S3 → S4; S5 any time (other hardware); S6 last, on the final artifact. S3 and V-15 (S4) are
 **BLOCKED** until their procedures are written and reviewed.
 
-## S0 — Release-signed build (1.0.0, build 25) — NOT RUN
+## S0 — Release-signed build (1.0.0, build 25) — PASS (2026-12-19)
+
+Result: commit `faa4cab`, output `~/KeyloomRelease/v100-b25/Keyloom.app`; CDHashes app `5adc659c…`, CLI `188cdbc9…`, agent `474417ca…` (full values and checks in [testing.md](testing.md#validation-status)). Use these for S1 P1 and the S6 identity check.
 
 - **Prerequisites:** the 2026-12-18 and 2026-12-19 fixes committed on the release branch by the maintainer (an
   uncommitted tree gives an artifact that can't be traced to a commit); version `1.0.0`, build 25, in

@@ -141,7 +141,7 @@ reconciled here; every finding below was re-checked in source by the orchestrato
 | CLI | Functional regression tests | PASS (test-cli, throwaway DB) |
 | Import/export | Compatibility tests | PARTIAL |
 | Sync | Full validation, if advertised | NOT APPLICABLE (not advertised for 1.0); NOT VERIFIED |
-| Packaging | Signed artifact verification | NOT RUN |
+| Packaging | Signed artifact verification | PARTIAL: S0 PASS (build 25 signed and verified 2026-12-19); packaging (S6) NOT RUN |
 | DMG | Final manual inspection | NOT RUN |
 | Documentation | Accuracy review | PARTIAL |
 | CI | Reproducible build and test evidence | PARTIAL (green before today's fixes) |
