@@ -65,7 +65,7 @@ Maturity: Implemented · Tested (unit / harness / runtime) · Partially tested �
 
 | ID | P | Task | Depends on | Owner | Approval | Evidence | Status |
 |---|---|---|---|---|---|---|---|
-| P0-1 | P0 | TE-01 runtime evidence (Option A) | candidate build; spec gaps G1–G3 fixed | maintainer | yes (launchd, marker, prefs) | VALIDATION_BACKLOG TE-01 | NOT RUN |
+| P0-1 | P0 | TE-01 runtime evidence (Option A) | candidate build; spec gaps G1–G3 fixed | maintainer | yes (launchd, marker, prefs) | VALIDATION_BACKLOG TE-01; `~/KeyloomTest/s1-b25-20261219-060011/` | PASS (build 25, 2026-12-19) |
 | P0-2 | P0 | V-28: 17 UI / keyboard / VoiceOver checks | candidate build | maintainer | yes (app session) | V-28; S2 can't cover the XPC-dependent rows (U1 status, P1) | NOT RUN |
 | P0-3 | P0 | Supported macOS range: test 14, 15 and 26 (decided 2026-12-18; minimum stays 14.0) | access to those systems | maintainer | yes (S5) | V-16 | NOT RUN |
 | P0-4 | P0 | Clean-account install (DMG, Open Anyway) and in-place upgrade from beta.2 | candidate, packaging | maintainer | yes | release checklist item 4 | NOT RUN |

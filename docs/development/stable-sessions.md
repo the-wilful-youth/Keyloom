@@ -72,7 +72,9 @@ Result: commit `faa4cab`, output `~/KeyloomRelease/v100-b25/Keyloom.app`; CDHash
   [release notes](../releases/1.0.0.md).
 - **Approvals:** unlocking the release keychain and signing; the LaunchServices unregister the script performs.
 
-## S1 — TE-01 isolated runtime test — NOT RUN
+## S1 — TE-01 isolated runtime test — PASS (2026-12-19)
+
+Result: build 25 (`faa4cab`), Option A (`com.keyloom.agent.test.te01`, `pid 8150`), candidate app (`pid 8173`), production `com.keyloom.agent` stayed `state = not running`, `runs = 1`, `0` `Successfully spawned` events in `/usr/bin/log show`, prod DB unchanged (`48ed6b42…b30c4`), prefs restored (`plutil -p` identical). Evidence: `~/KeyloomTest/s1-b25-20261219-060011/` ([testing.md](testing.md#validation-status)).
 
 Follow [te01-option-a.md](te01-option-a.md) exactly (preflight, runtime, teardown, failure handling, verdicts).
 - **Prerequisites:** S0 build (1.0.0, build 25); the installed build-23 app not running.
