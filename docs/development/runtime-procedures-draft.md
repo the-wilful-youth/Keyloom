@@ -109,7 +109,7 @@ control `$W/backups/`. Expected: the first three show the alert "Choose another 
 file in the real support folder changes (compare `ls -la` and P7/T9).
 
 ### TE-02
-Setup: `W="$HOME/KeyloomTest/rc1-te02"` (must not exist); `mkdir -m 700 "$W" "$W/db"`;
+Setup: `W="$HOME/KeyloomTest/v100-te02"` (must not exist); `mkdir -m 700 "$W" "$W/db"`;
 `KEYLOOM_DB="$W/db/keyloom.sqlite3" "$K" add --shortcut ';kok' --content 'plain ok'`; te01 P1–P4, P7, P8, P10, P11. No job,
 no app. Needs a written amendment of te01's "no `keyloom sync`" rule.
 1. `for a in start restart enable disable uninstall; do "$K" agent $a; echo "exit=$?"; done`: each prints "refusing
@@ -185,7 +185,7 @@ KeyloomBench needs Input Monitoring and PostEvent; without them it **requests ac
 0. Maintainer: `Scripts/bundle-bench.sh` (release build, maintainer only); record `codesign -dvvv` and `-d -r-` of
    `KeyloomBench.app`; check in System Settings, launching nothing, that it is listed and on in both panes; else grant
    (approval).
-1. Dataset, no marker, production agent not running: `W="$HOME/KeyloomTest/rc1-v15"; test ! -e "$W" && mkdir -m 700
+1. Dataset, no marker, production agent not running: `W="$HOME/KeyloomTest/v100-v15"; test ! -e "$W" && mkdir -m 700
    "$W" "$W/db"`; `python3 -I Scripts/gen-dataset.py 100000 "$W/ds-100000.json" 0 2> "$W/dataset-stats.txt"`;
    `KEYLOOM_DB="$W/db/keyloom.sqlite3" "$K" import "$W/ds-100000.json"`; `stat -f %z "$W/db/keyloom.sqlite3"`.
 2. te01 P1–P11 (marker = `$W/db/keyloom.sqlite3`); TJ `…test.v15` with `StandardErrorPath` `$W/agent-stderr.log`;

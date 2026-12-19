@@ -27,8 +27,9 @@ off the keyboard and mouse for the few minutes it runs.
 
 1. **Fresh fixtures.** Seeds a new test database with `Scripts/compat-check.sh`, in
    `~/KeyloomTest/compat/<version>-<stamp>/`.
-2. **Fail-closed isolation.** Refuses to start while Keyloom.app is open (it never kills it), stops the production job,
-   writes the test-isolation marker and starts the installed agent as a temporary launchd job
+2. **Fail-closed isolation.** Refuses to start while Keyloom.app is open (it never kills it), asks the production job to
+   stop and waits up to 30 s until no `KeyloomAgent` of this user is left (otherwise it exits 5 without writing the
+   marker), writes the test-isolation marker and starts the installed agent as a temporary launchd job
    `com.keyloom.agent.test.compat` (no Mach service, no XPC listener; `keyloom agent start` is refused under the
    marker since rc.1).
    - It proves the test agent and a diagnose child are both on the test database.
@@ -36,8 +37,9 @@ off the keyboard and mouse for the few minutes it runs.
      runtime** (the same open question as TE-01, R3); the run stops if the agent logs a missing permission.
    - The harness itself refuses to run unless the marker names `--db`.
 3. **Per app.** Opens a disposable document or field, types real key events and reads the text back.
-4. **Teardown.** Boots out exactly `com.keyloom.agent.test.compat` (no `pkill`, no PID kill) and removes the marker
-   only once no agent from that path remains. It compares the real database's SHA-256 before and after,
+4. **Teardown.** Boots out exactly `com.keyloom.agent.test.compat` (no `pkill`, no PID kill), waits up to 30 s, and
+   removes the marker only once no `KeyloomAgent` of this user and no test job remain; otherwise it leaves the marker,
+   warns and exits 5. It compares the real database's SHA-256 before and after,
    and fails loudly on any change. The agent is left stopped.
 
 **Outputs:**

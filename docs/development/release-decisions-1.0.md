@@ -1,7 +1,7 @@
 # 1.0.0 release decisions and preparation (DRAFT)
 
-**Draft, 2026-12-19, prepared from a read-only review. Nothing here changes a decision or authorises a step.** The repo
-stays at `1.0.0-rc.1`, build 24, until the maintainer approves the version change.
+**Draft, 2026-12-19, prepared from a read-only review. Nothing here changes a decision or authorises a step.** **Applied 2026-12-19 at the maintainer's request:** the source is
+now `1.0.0`, build 25; rc.1 (build 24) was never built or published, so S0–S6 run once, on build 25.
 
 ## 1. Distribution and notarisation
 
@@ -23,7 +23,7 @@ and no re-grant churn. If A is wanted later, switch at a major version, fix the 
 approved upgrade and re-grant test. Sources not fully read: Apple's notarisation, SMAppService and sandboxed-helper
 documentation pages; statements resting on them are inferences.
 
-## 2. 1.0.0 change map (not applied)
+## 2. 1.0.0 change map (applied 2026-12-19, except results that need S0–S6)
 
 **Build number:** `CFBundleVersion` is a monotonic integer raised for each new candidate build (15 beta.1, 21→22
 beta.2, 23 beta.3 draft, 24 rc.1; [updates.md](updates.md): keep it monotonic). `KeyloomVersion` lives in the

@@ -8,7 +8,7 @@ Keyloom is in public beta. Only the latest beta (or, later, the latest release) 
 
 | Version | Supported |
 |---|---|
-| latest published beta or release candidate (currently 1.0.0-beta.2; 1.0.0-rc.1 is in preparation) / `main` | ✅ |
+| latest published beta or release candidate (currently 1.0.0-beta.2; 1.0.0 is in preparation) / `main` | ✅ |
 | older betas and release candidates (including the pre-beta.1 1.0.0 candidates), 0.x builds | ❌ |
 
 ## Reporting a vulnerability

@@ -22,7 +22,7 @@ Keyloom expands short abbreviations such as `;sig` into longer text, dynamic tem
 > [!NOTE]
 > **Public beta: 1.0.0-beta.2 (build 22)** is the current download. Verified on one Mac (macOS 27.3, Apple M1), including automated checks in seven apps. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0-beta.2.md), including the known limitations, before installing, and back up your snippets.
 >
-> **1.0.0-rc.1 (build 24) is the next release, a candidate for 1.0.0**: not yet built, signed, runtime-tested or published. It includes the changes of the unpublished beta.3 draft (build 23). [Draft notes](docs/releases/1.0.0-rc.1.md).
+> **1.0.0 (build 25) is the next release**: not yet built, signed, runtime-tested or published. It includes the changes of the unpublished beta.3 draft (build 23) and the never-built rc.1 candidate. [Draft notes](docs/releases/1.0.0.md).
 
 ## Features
 
@@ -96,7 +96,7 @@ Measured on an Apple M1 (macOS 27.3) with 1,000 snippets on the **beta.1 candida
 
 Full index: [docs/README.md](docs/README.md).
 
-The current source (rc.1, and the unpublished beta.3 draft before it) includes **Settings → Appearance** with System, Light and Dark and three interface densities. In narrow windows the inspector opens as a sheet, and the editor keeps Save and Revert in view. Revert asks before discarding edits. [Design system reference](docs/development/design-system.md)
+The current source (1.0.0, not yet released) includes **Settings → Appearance** with System, Light and Dark and three interface densities. In narrow windows the inspector opens as a sheet, and the editor keeps Save and Revert in view. Revert asks before discarding edits. [Design system reference](docs/development/design-system.md)
 
 ## Building from source
 
