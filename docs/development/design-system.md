@@ -40,6 +40,7 @@ The design system lives in [KeyloomApp/DesignSystem](../../Sources/KeyloomApp/De
 | `SettingsRow` | Native `LabeledContent` with an optional description and a native control such as a toggle, picker, button or navigation link. |
 | `KeyboardShortcutIndicator` | Symbolic keyboard equivalents in Control, Option, Shift, Command order with a spoken accessibility label. Bind commands using SwiftUI's `KeyboardShortcut`. |
 | `FloatingControlSurface` | Availability-aware surface for a standalone control that floats above content. Phase 1 exercises it in the preview configuration. |
+| `WindowMaterial`, `glassBackground`, `GlassCard`, `glassButtonStyle` | `Glass.swift`: behind-window vibrancy, content-layer cards on standard materials (never Liquid Glass in content), and buttons that use the system glass styles on macOS 26 with a material fallback on 14–15. Opaque under Reduce Transparency, outlined under Increase Contrast. Not yet adopted by any screen; `GlassShowcase` preview only. |
 
 The initial integrations:
 - **Settings → General:** every row uses `SettingsRow`, including the appearance picker; errors use `InlineFeedback`.
