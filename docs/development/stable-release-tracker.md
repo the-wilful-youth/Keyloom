@@ -66,17 +66,17 @@ Maturity: Implemented · Tested (unit / harness / runtime) · Partially tested �
 | ID | P | Task | Depends on | Owner | Approval | Evidence | Status |
 |---|---|---|---|---|---|---|---|
 | P0-1 | P0 | TE-01 runtime evidence (Option A) | candidate build; spec gaps G1–G3 fixed | maintainer | yes (launchd, marker, prefs) | VALIDATION_BACKLOG TE-01; `~/KeyloomTest/s1-b25-20261219-060011/` | PASS (build 25, 2026-12-19) |
-| P0-2 | P0 | V-28: 17 UI / keyboard / VoiceOver checks | candidate build | maintainer | yes (app session) | V-28; S2 can't cover the XPC-dependent rows (U1 status, P1) | NOT RUN |
-| P0-3 | P0 | Supported macOS range: test 14, 15 and 26 (decided 2026-12-18; minimum stays 14.0) | access to those systems | maintainer | yes (S5) | V-16 | NOT RUN |
-| P0-4 | P0 | Clean-account install (DMG, Open Anyway) and in-place upgrade from beta.2 | candidate, packaging | maintainer | yes | release checklist item 4 | NOT RUN |
-| P0-5 | P0 | Manual DMG inspection on the exact artifact | packaging | maintainer | yes | [release-process.md](release-process.md#manual-dmg-inspection) | NOT RUN |
-| P1-1 | P1 | V-08 editor literal fidelity at runtime | candidate | maintainer | yes | source fix + `TextSubstitutionTests` | PARTIAL (source fixed, runtime NOT RUN) |
-| P1-2 | P1 | V-09 restore / Delete All live with agent | candidate, disposable data | maintainer | yes | V-09 | BLOCKED: S3 procedure not written |
-| P1-3 | P1 | V-33 form race, Escape, non-default values | candidate | maintainer | yes | V-33 | BLOCKED: S3 procedure not written (needs XPC) |
-| P1-4 | P1 | V-31 terminal control-character refusal | candidate | maintainer | yes | V-31 | BLOCKED: S3 procedure not written; `repro-v31.sh` not reusable (`pkill`) |
-| P1-5 | P1 | V-19, V-12 sleep/wake, logout/login, tap re-enable | candidate | maintainer | yes | V-12, V-19 | BLOCKED: S3 procedure not written |
-| P1-6 | P1 | V-14 30-minute idle, V-15 100k snippets | candidate | maintainer | yes (long run) | V-14, V-15 | V-14 NOT RUN; V-15 BLOCKED (`bench-dataset.sh` runs `pkill`) |
-| P1-7 | P1 | V-21 / S-05 injection and unsigned XPC client on running agent | candidate | maintainer | yes | V-21 | BLOCKED: S3 procedure not written |
+| P0-2 | P0 | V-28: 17 UI / keyboard / VoiceOver checks | candidate build | maintainer | yes (app session) | V-28; S2 can't cover the XPC-dependent rows (U1 status, P1) | ACCEPTED LIMITATION (untested on build 25; maintainer decision 2026-12-19) |
+| P0-3 | P0 | Supported macOS range: test 14, 15 and 26 (minimum stays 14.0) | access to those systems | maintainer | yes (S5) | V-16 | ACCEPTED LIMITATION (only macOS 27.x verified; maintainer decision 2026-12-19) |
+| P0-4 | P0 | Clean-account install (DMG, Open Anyway) and in-place upgrade | candidate, packaging | maintainer | yes | [testing.md](testing.md#validation-status) | PARTIAL: in-place `beta.3 (23) → 1.0.0 (25)` PASS (2026-12-19); `beta.2 → 1.0.0` & 2nd-account clean install NOT RUN |
+| P0-5 | P0 | Manual DMG inspection on the exact artifact | packaging | maintainer | yes | [testing.md](testing.md#validation-status) | PASS (Light & Dark, macOS 27.4, 2026-12-19) |
+| P1-1 | P1 | V-08 editor literal fidelity at runtime | candidate | maintainer | yes | source fix + `TextSubstitutionTests` | ACCEPTED LIMITATION (unit-tested only; runtime NOT RUN, 2026-12-19) |
+| P1-2 | P1 | V-09 restore / Delete All live with agent | candidate, disposable data | maintainer | yes | V-09 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
+| P1-3 | P1 | V-33 form race, Escape, non-default values | candidate | maintainer | yes | V-33 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
+| P1-4 | P1 | V-31 terminal control-character refusal | candidate | maintainer | yes | V-31 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
+| P1-5 | P1 | V-19, V-12 sleep/wake, logout/login, tap re-enable | candidate | maintainer | yes | V-12, V-19 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
+| P1-6 | P1 | V-14 30-minute idle, V-15 100k snippets | candidate | maintainer | yes (long run) | V-14, V-15 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
+| P1-7 | P1 | V-21 / S-05 injection and unsigned XPC client on running agent | candidate | maintainer | yes | V-21 | ACCEPTED LIMITATION (maintainer decision 2026-12-19; NOT RUN) |
 | P1-8 | P1 | Sync: real provider, or limit 1.0 claim | decision | maintainer | — | V-20; docs say "not part of the supported 1.0 scope" (README, sync.md, usage.md, rc.1 notes) | NOT APPLICABLE (1.0): excluded 2026-12-19 |
 | P1-9 | P1 | Check for Updates against live GitHub API | candidate | maintainer | yes | [testing.md](testing.md) Outstanding | NOT RUN |
 | P1-10 | P1 | Migration compatibility matrix | — | agent | — | `ReleasedSchemaTests`; all released builds shipped schema v3 | PASS (unit tests) |

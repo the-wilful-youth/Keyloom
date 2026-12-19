@@ -220,7 +220,9 @@ Original gaps:
 - **Closes:** V-16.
 - **Approvals:** access to other Macs.
 
-## S6 — Release candidate packaging and install — NOT RUN
+## S6 — Packaging and install — IN PROGRESS
+
+So far (2026-12-19): steps 1, 3 and 4 PASS: artifacts in `~/KeyloomRelease/dist-1.0.0`, checksums OK, ZIP and DMG app CDHashes equal S0, manifest fields correct and signature `VALID` ([testing.md](testing.md#validation-status)). Open: step 2 (visual DMG inspection), 4.vi (manifest version = tag, after tagging), 5–6 (clean install, beta.2 upgrade), 7–8 (after publication).
 
 - **Prerequisites:** S0–S4 done or their limitations explicitly accepted by the maintainer; final release commit.
 
