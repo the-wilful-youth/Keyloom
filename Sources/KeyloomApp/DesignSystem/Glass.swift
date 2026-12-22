@@ -230,6 +230,59 @@ private struct GlassButtonBody: View {
     }
 }
 
+/// Miniature rounded-squircle glass icon badge for sidebars (Apple macOS 26 / Reminders / Settings style).
+/// Uses a translucent tinted gradient, subtle vertical depth, and a crisp `GlassRim` specular top edge.
+/// Becomes solid/higher-contrast under Reduce Transparency or Increase Contrast.
+struct SidebarGlassIcon: View {
+    let symbol: String
+    var tint: Color = .accentColor
+    var size: CGFloat = 22
+    var isSelected = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let radius = (size * 0.30).rounded()
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        ZStack {
+            if reduceTransparency {
+                shape.fill(isSelected ? tint : tint.opacity(dark ? 0.32 : 0.18))
+            } else {
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            tint.opacity(isSelected ? 0.95 : (dark ? 0.34 : 0.22)),
+                            tint.opacity(isSelected ? 0.78 : (dark ? 0.18 : 0.10))
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.52, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(isSelected ? Color.white : (dark ? tint.opacity(0.95) : tint))
+        }
+        .frame(width: size, height: size)
+        .overlay {
+            if contrast == .increased {
+                shape.strokeBorder(tint.opacity(0.85), lineWidth: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            } else {
+                GlassRim(shape: shape, bevel: true)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .shadow(color: tint.opacity(dark ? 0.18 : 0.12), radius: isSelected ? 3 : 1.5, y: 1)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Sample window
 
 #if DEBUG

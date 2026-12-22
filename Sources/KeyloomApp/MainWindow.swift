@@ -47,30 +47,13 @@ struct MainWindow: View {
                 }
         }
         .toolbar {
-            ToolbarItem(placement: .navigation) { BrandBlock() }
-            // One group, so the order is fixed (SPEC §2.2). Not `.primaryAction`: macOS puts that at the leading edge.
-            // The Spacer becomes a flexible space, pushing the actions to the trailing edge (M1).
             ToolbarItemGroup(placement: .automatic) {
                 Spacer()
                 AgentStatusPill()
-                Menu {
-                    Button("New Folder…") { folderSheet = .create }
-                    Divider()
-                    Button("Add from Examples…") { showExamples = true }
-                } label: {
-                    Image(systemName: "chevron.down")
-                }
-                .menuIndicator(.hidden)
-                .help("More ways to add")
-                .accessibilityLabel("More ways to add")
                 Button { request(.newSnippet(folder: currentFolder)) } label: {
-                    Label("New Snippet", systemImage: "plus").labelStyle(.titleAndIcon)
+                    Label("New Snippet", systemImage: "square.and.pencil")
                 }
-                .glassButtonStyle(.primary) // .glassProminent on 26; a toolbar flattens .borderedProminent, so 14–15 draw the fill
                 .help("New snippet (\(KeyboardShortcutIndicator(shortcut: .newSnippet).notation))")
-                Button { searchFocus += 1 } label: { Label("Search Snippets", systemImage: "magnifyingglass") }
-                    .help("Search snippets (\(KeyboardShortcutIndicator(shortcut: .find).notation))")
-                    .accessibilityLabel("Search snippets")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
                     .help("Settings")
                 Button { setInspectorVisible(!inspectorVisible) } label: {
@@ -163,17 +146,24 @@ struct MainWindow: View {
     // MARK: columns
 
     private var sidebar: some View {
+        // Pure native macOS sidebar: floating Liquid Glass on macOS 26, vibrant frosted material on 14–15,
+        // with native selection pill, focus ring, inactive dimming, arrow keys, type-select and VoiceOver.
         List(selection: $library.sidebar) {
-            Section("Library") {
-                sidebarRow("All Snippets", "tray.full", .all)
-                sidebarRow("Enabled", "checkmark.circle", .enabled)
-                sidebarRow("Disabled", "slash.circle", .disabled)
-                sidebarRow("Templates", "curlybraces", .templates)
-                sidebarRow("Unfiled", "tray", .unfiled)
+            Section {
+                sidebarRow("All Snippets", "tray.full.fill", .all, tint: Color.accentColor)
+                sidebarRow("Enabled", "checkmark.circle.fill", .enabled, tint: Color(nsColor: .systemGreen))
+                if library.count(.disabled) > 0 || library.sidebar == .disabled {
+                    sidebarRow("Disabled", "pause.circle.fill", .disabled, tint: Color(nsColor: .systemOrange))
+                }
+                sidebarRow("Templates", "curlybraces", .templates, tint: Color(nsColor: .systemPurple))
+                if library.count(.unfiled) > 0 || library.sidebar == .unfiled {
+                    sidebarRow("Unfiled", "archivebox.fill", .unfiled, tint: Color(nsColor: .systemGray))
+                }
             }
+
             Section(isExpanded: $foldersExpanded) {
-                ForEach(library.folders) { folder in
-                    sidebarRow(folder.name, "folder", .folder(folder.id))
+                ForEach(Array(library.folders.enumerated()), id: \.element.id) { index, folder in
+                    sidebarRow(folder.name, "folder.fill", .folder(folder.id), tint: Self.folderColor(index))
                         .contextMenu {
                             Button("New Snippet in Folder") { request(.newSnippet(folder: folder.id)) }
                             Button("Rename Folder…") { folderSheet = .rename(folder) }
@@ -181,31 +171,71 @@ struct MainWindow: View {
                         }
                 }
             } header: {
-                Text("Folders").padding(.top, DesignSpacing.small) // native gap plus 8 pt: ≥ 16 pt after Library (W10)
-            }
-            SidebarSyncSection()
-        }
-        // Read from the model: the density environment set on this view's body reaches only its children.
-        .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                Button { folderSheet = .create } label: { Label("New Folder", systemImage: "plus") }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                HStack(spacing: DesignSpacing.extraSmall) {
+                    Text("Folders")
+                        .font(DesignType.secondary.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button { folderSheet = .create } label: {
+                        Image(systemName: "plus")
+                            .font(DesignType.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("New Folder")
                     .help("New folder (\(KeyboardShortcutIndicator(shortcut: .newFolder).notation))")
-                Spacer()
+                }
             }
-            .padding(DesignSpacing.medium)
+
+            if SidebarSyncSummary(model.sync).status != .off {
+                Section("Sync") {
+                    SidebarSyncSection()
+                }
+            }
         }
-        .navigationSplitViewColumnWidth(min: WorkspaceLayout.sidebarMinimum, ideal: min(230, layout.sidebarMax), max: layout.sidebarMax)
+        .listStyle(.sidebar)
+        .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button { showExamples = true } label: {
+                Label("Examples", systemImage: "square.grid.2x2")
+                    .font(DesignType.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DesignSpacing.standard)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .overlay(alignment: .top) { Divider().opacity(0.25) }
+            .accessibilityLabel("Add from Examples")
+            .help("Browse template examples")
+        }
+        .navigationSplitViewColumnWidth(min: WorkspaceLayout.sidebarMinimum, ideal: min(216, layout.sidebarMax), max: layout.sidebarMax)
     }
 
-    /// A sidebar entry with its count, from counts kept by the library (computed once per reload). `.badge(0)` shows nothing.
-    /// Icons are neutral; Enabled keeps its semantic green (redundant with its text).
-    private func sidebarRow(_ title: String, _ symbol: String, _ item: SidebarItem) -> some View {
-        SidebarLibraryLabel(title: title, symbol: symbol, isEnabledFilter: item == .enabled, isSelected: library.sidebar == item)
-        .badge(library.count(item))
-        .listItemTint(.monochrome)
+    /// Subtle glass folder hues matching macOS's calm system palette.
+    private static let folderPalette: [Color] = [
+        Color(nsColor: .systemBlue), Color(nsColor: .systemTeal), Color(nsColor: .systemIndigo),
+        Color(nsColor: .systemPurple), Color(nsColor: .systemMint)
+    ]
+    private static func folderColor(_ index: Int) -> Color { folderPalette[index % folderPalette.count] }
+
+    /// Apple-style sidebar row: miniature Liquid Glass icon badge, label, and quiet right-aligned tabular count.
+    private func sidebarRow(_ title: String, _ symbol: String, _ item: SidebarItem, tint: Color? = nil) -> some View {
+        let count = library.count(item)
+        let selected = library.sidebar == item
+        return HStack(spacing: DesignSpacing.small) {
+            SidebarGlassIcon(symbol: symbol, tint: tint ?? Color.accentColor, isSelected: selected)
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: DesignSpacing.extraSmall)
+            if count > 0 {
+                Text("\(count)")
+                    .font(DesignType.secondary.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 1)
         .tag(item)
     }
 
@@ -220,7 +250,8 @@ struct MainWindow: View {
         let visible = library.visible // filtered once per render, shared by the rows, the heading and the empty state
         return List(selection: selection) {
             ForEach(visible, id: \.id) { s in
-                snippetRow(s).listRowSeparatorTint(DesignColor.separator.opacity(0.25)) // M1's faint hairline
+                snippetRow(s)
+                    .listRowSeparatorTint(DesignColor.separator.opacity(0.22))
             }
         }
         .overlay {
@@ -232,21 +263,38 @@ struct MainWindow: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: DesignSpacing.small) {
-                LibrarySearchField(text: $library.query, prompt: "Search snippets…", focusRequest: searchFocus)
-                HStack {
-                    Text(Self.listSummary(count: visible.count, searching: !library.query.isEmpty))
-                        .font(DesignType.secondary).foregroundStyle(.secondary)
-                    Spacer()
+                HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.small) {
+                    Text(listTitle).font(DesignType.listHeading)
+                        .lineLimit(1).truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(visible.count)")
+                        .font(DesignType.secondary.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
                     sortMenu
                 }
+                LibrarySearchField(text: $library.query, prompt: "Search", focusRequest: searchFocus)
             }
             .padding(.horizontal, DesignSpacing.medium)
-            .padding(.top, DesignSpacing.small)
-            .padding(.bottom, 6)
+            .padding(.top, DesignSpacing.medium)
+            .padding(.bottom, DesignSpacing.small)
             .background(.bar)
+            .overlay(alignment: .bottom) { Divider().opacity(0.25) }
         }
         .onDeleteCommand { if editor?.isNew == false { confirmDelete = true } } // only while the list has focus; still confirmed
-        .navigationSplitViewColumnWidth(min: WorkspaceLayout.listMinimum, ideal: min(300, layout.listMax), max: layout.listMax)
+        .navigationSplitViewColumnWidth(min: WorkspaceLayout.listMinimum, ideal: min(296, layout.listMax), max: layout.listMax)
+    }
+
+    /// The list heading: the sidebar selection's name (same titles as `sidebar`).
+    private var listTitle: String {
+        switch library.sidebar {
+        case .all: return "All Snippets"
+        case .enabled: return "Enabled"
+        case .disabled: return "Disabled"
+        case .templates: return "Templates"
+        case .unfiled: return "Unfiled"
+        case .folder(let id): return library.folders.first { $0.id == id }?.name ?? "Folder"
+        }
     }
 
     private var sortMenu: some View {
@@ -257,7 +305,9 @@ struct MainWindow: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Image(systemName: "line.3.horizontal.decrease")
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+                .font(DesignType.secondary)
+                .foregroundStyle(.secondary)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -509,37 +559,42 @@ struct SnippetRow: View {
     @Environment(\.interfaceDensity) private var density
     @Environment(\.backgroundProminence) private var prominence
 
-    /// Name first, then the shortcut, then one line of the text: about 62 pt with the system fonts.
+    /// Calm 2-line Apple Notes-style row: bold title + trailing shortcut on line 1, muted 1-line preview on line 2.
     var body: some View {
         let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: DesignSpacing.small) {
-                Text(snippet.name).font(DesignType.listTitle)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: DesignSpacing.small) {
+                Text(snippet.name)
+                    .font(DesignType.listTitle)
                     .foregroundStyle(snippet.enabled ? foreground.primary : foreground.secondary)
                     .lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
+                Spacer(minLength: DesignSpacing.extraSmall)
                 if !snippet.enabled {
-                    Text("Off").font(DesignType.secondary).foregroundStyle(foreground.secondary)
+                    Text("Off")
+                        .font(DesignType.caption)
+                        .foregroundStyle(foreground.secondary)
                         .fixedSize()
                 }
+                Text(snippet.shortcut)
+                    .font(DesignType.shortcutCompact)
+                    .foregroundStyle(foreground.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            HStack(spacing: DesignSpacing.small) {
-                ShortcutLabel(shortcut: snippet.shortcut, state: isSelected ? .selected : .normal, rowForeground: foreground)
-                Group {
-                    if snippet.isTemplate {
-                        Image(systemName: "curlybraces").help("Dynamic template")
-                    }
-                    if snippet.trigger == .delimiter {
-                        Image(systemName: "space").help("Expands after a space or punctuation")
-                    }
+            HStack(spacing: 5) {
+                if snippet.isTemplate {
+                    Image(systemName: "curlybraces")
+                        .font(DesignType.caption)
+                        .foregroundStyle(foreground.secondary)
+                        .accessibilityHidden(true)
                 }
-                .font(DesignType.caption).imageScale(.small).foregroundStyle(foreground.secondary)
+                Text(Self.preview(snippet.content))
+                    .font(DesignType.secondary)
+                    .foregroundStyle(foreground.secondary)
+                    .lineLimit(1).truncationMode(.tail)
             }
-            Text(Self.preview(snippet.content))
-                .font(DesignType.secondary).foregroundStyle(foreground.secondary)
-                .lineLimit(1).truncationMode(.tail)
         }
-        .padding(.vertical, density.rowVerticalPadding)
+        .padding(.vertical, density.rowVerticalPadding + 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityLabel(for: snippet))
         .accessibilityValue(Self.accessibilityValue(for: snippet))
@@ -619,23 +674,6 @@ struct BrandBlock: View {
     /// Scripts/bundle-app.sh unregisters build copies (`lsregister -u`), so they got the generic icon. The
     /// fallback covers `swift run` (no bundle resources).
     static let appIcon = Bundle.main.image(forResource: "AppIcon") ?? NSApp.applicationIconImage ?? NSImage()
-}
-
-private struct SidebarLibraryLabel: View {
-    let title: String
-    let symbol: String
-    let isEnabledFilter: Bool
-    let isSelected: Bool
-    @Environment(\.backgroundProminence) private var prominence
-
-    var body: some View {
-        let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
-        Label {
-            Text(title).foregroundStyle(foreground.primary)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(isEnabledFilter ? foreground.success : foreground.primary)
-        }
-    }
 }
 
 private extension View {
