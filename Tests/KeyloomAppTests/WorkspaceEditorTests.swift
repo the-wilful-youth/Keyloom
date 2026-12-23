@@ -31,7 +31,7 @@ import Testing
         #expect(titles == ["Date and time", "Clipboard and cursor", "Variables and counters", "Form fields",
                            "Conditions and calculations", "Text", "Other", "Snippets", "Escapes"])
         let rows = TemplateHelp.groups.flatMap(\.rows)
-        #expect(rows.count == 17 && Set(rows.map(\.0)).count == 17)
+        #expect(rows.count == 22 && Set(rows.map(\.0)).count == 22)
         #expect(rows.contains { $0.0 == "\\{  \\}  \\|  \\\\" && $0.1 == "Literal brace, pipe or backslash" })
         // Every Insert-menu group title that names a purpose appears in the help too.
         for group in TemplateInsertions.groups.map(\.title) { #expect(titles.contains(group)) }

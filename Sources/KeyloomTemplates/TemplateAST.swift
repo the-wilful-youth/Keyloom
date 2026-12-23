@@ -36,6 +36,8 @@ public struct CompiledTemplate: Equatable, Sendable {
     public let hasCursor: Bool
     /// Form fields, in order of first definition, one per name (repeated definitions are merged).
     public let fields: [TemplateField]
+    /// `{note:…}` texts, shown in the form panel above the fields; never typed.
+    public var notes: [String] = []
     /// True when evaluating needs form input.
     public var isInteractive: Bool { !fields.isEmpty }
 }

@@ -71,6 +71,8 @@ public final class FormSession: Identifiable {
     public let title: String
     public let templateSource: String
     public let fields: [TemplateField]
+    /// `{note:…}` texts from the template, shown above the fields.
+    public let notes: [String]
     public let expiresAt: Date
     public private(set) var values: [String: TemplateFieldValue] = [:]
     public private(set) var phase: Phase = .editing
@@ -86,6 +88,7 @@ public final class FormSession: Identifiable {
                 sources: PreviewSources = PreviewSources()) {
         self.id = id; self.shortcut = shortcut; self.title = title; self.templateSource = templateSource
         self.fields = fields; self.expiresAt = expiresAt; self.sources = sources
+        notes = (try? TemplateCompiler.compile(templateSource))?.notes ?? []
         for f in fields { if let d = f.defaultValue { values[f.name] = d } } // defaults are shown, not hidden
     }
 

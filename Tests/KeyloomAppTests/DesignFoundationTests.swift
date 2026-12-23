@@ -101,7 +101,7 @@ struct DesignFoundationTests {
     /// (field references next to the fields they name, as in any template that uses them).
     @Test func everyInsertableExpressionCompiles() {
         let tokens = (TemplateInsertions.groups + TemplateInsertions.submenus).flatMap(\.items).map(\.token).filter { !$0.isEmpty }
-        #expect(tokens.count == 36)
+        #expect(tokens.count == 43)
         #expect(Set(tokens).count == tokens.count)
         // {value:x} must refer to a declared field, so field references are compiled next to the fields they name.
         let fields = "{field:name}{field:a}{field:b}{number:qty}{number:price}{multiselect:items|A|B}"

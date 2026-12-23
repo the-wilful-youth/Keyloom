@@ -623,6 +623,7 @@ enum TemplateInsertions {
 
     static let groups: [(title: String, items: [Item])] = [
         ("Date and time", [("Date", "{date}"), ("Date (yyyy-MM-dd)", "{date:yyyy-MM-dd}"), ("Date in a week", "{date:+7d}"),
+                           ("Start of next month", "{date:d MMM|+1M<M}"), ("Next Monday", "{date:EEEE d MMM|>mon}"),
                            ("Time", "{time:HH:mm}")]),
         ("Clipboard and cursor", [("Clipboard", "{clipboard}"), ("Cursor position", "{cursor}")]),
         ("Variables and counters", [("Variable…", "{var:name|default}"), ("Counter…", "{counter:name|4}")]),
@@ -638,10 +639,14 @@ enum TemplateInsertions {
                         ("Time", "{timefield:at|label=Time}"), ("", ""), ("Value of a field", "{value:name}")]),
         ("Conditions", [("If… then… else", "{if:{eq:{value:name}|text}|then|else}"), ("Not empty", "{if:{not:{empty:{value:name}}}|then}"),
                         ("And / Or", "{and:{value:a}|{value:b}}"), ("Greater than", "{gt:{value:qty}|10}"),
-                        ("Contains", "{contains:{value:items}|A}"), ("", ""), ("For each line or item", "{each:{value:items}|- {item}|\n}")]),
+                        ("Contains", "{contains:{value:items}|A}"), ("", ""), ("For each line or item", "{each:{value:items}|- {item}|\n}"),
+                        ("Repeat N times", "{repeat:{value:qty}|Item {item}|\n}"), ("", ""),
+                        ("Stop with a message", "{if:{gt:{value:qty}|100}|{error:Order at most 100.}}"),
+                        ("Note in the form", "{note:Check the customer's name before sending.}")]),
         ("Calculations", [("Add", "{add:{value:a}|{value:b}}"), ("Subtract", "{sub:{value:a}|{value:b}}"),
                           ("Multiply", "{mul:{value:qty}|{value:price}}"), ("Divide", "{div:{value:a}|{value:b}}"),
-                          ("Round", "{round:{value:a}|2}"), ("Min / Max", "{max:{value:a}|{value:b}}")]),
+                          ("Round", "{round:{value:a}|2}"), ("Min / Max", "{max:{value:a}|{value:b}}"),
+                          ("Format number", "{format:{value:a}|2}"), ("Format as currency", "{format:{value:price}|2|USD}")]),
     ]
 }
 
@@ -955,6 +960,7 @@ struct TemplateHelp: View {
         ("Date and time", [
             ("{date}  {date:yyyy-MM-dd}", "Today; custom format (ICU pattern) or iso"),
             ("{date:+7d}  {date:d MMM|-1M}", "Offsets: y M w d h m; combine like +1y-2d"),
+            ("{date:|+1M<M}  {date:|>w}  {date:|>mon}", "Start (<) or end (>) of y M w d h; next (>) or previous (<) weekday"),
             ("{time:HH:mm||UTC}", "Time, with an optional time zone"),
         ]),
         ("Clipboard and cursor", [
@@ -973,6 +979,10 @@ struct TemplateHelp: View {
             ("{if:{eq:{value:x}|A}|then|else}", "Conditionals: eq neq gt gte lt lte contains empty and or not"),
             ("{add:…} {sub:…} {mul:…} {div:…} {round:…|2}", "Calculations"),
             ("{each:{value:items}|- {item}|⏎}", "Repeat for each line or chosen item"),
+            ("{repeat:3|Row {item}|⏎}", "Repeat a number of times; {item} is 1, 2, 3…"),
+            ("{format:{value:x}|2|EUR}", "Number with grouping and places; optional currency"),
+            ("{if:{empty:{value:x}}|{error:Enter x}}", "Stop the expansion with your message"),
+            ("{note:Read this first}", "Shown in the form, never typed"),
         ]),
         ("Text", [
             ("{upper:…} {lower:…} {title:…} {trim:…}", "Transform text, including nested expressions"),
