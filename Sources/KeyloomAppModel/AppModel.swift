@@ -67,6 +67,38 @@ public final class AppModel {
         return try await Task.detached(priority: .userInitiated, operation: work).value
     }
 
+    // MARK: automatic backups
+
+    /// The last automatic backup's failure, shown in Settings; nil after a success.
+    public var autoBackupError: String?
+    @ObservationIgnored private var autoBackupTimer: Timer?
+
+    /// App launch: checks now and then hourly. Backups run only while the app is open (it usually stays in the menu bar).
+    /// shortcut: missed while Keyloom is quit, caught up at next launch; upgrade to a launchd job if that's not enough.
+    public func startAutoBackups() {
+        guard autoBackupTimer == nil else { return }
+        autoBackupTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.runAutoBackupIfDue() }
+        }
+        Task { await runAutoBackupIfDue() }
+    }
+
+    /// Runs a backup if one is due and nothing else is using the data. Busy: skipped, retried on the next check.
+    public func runAutoBackupIfDue(now: Date = Date(), storeURL: URL = SnippetStore.defaultURL()) async {
+        guard AutoBackup.isDue(last: settings.lastAutoBackup, now: now, frequency: settings.autoBackupFrequency),
+              let folder = settings.autoBackupFolder, dataOperation == nil else { return }
+        let keep = settings.autoBackupKeep
+        do {
+            _ = try await performArchiveOperation {
+                try AutoBackup.run(into: URL(fileURLWithPath: folder), keep: keep, now: now, storeURL: storeURL)
+            }
+            settings.lastAutoBackup = now
+            autoBackupError = nil
+        } catch {
+            autoBackupError = UserMessage.text(for: error)
+        }
+    }
+
     /// "Delete All Local Data" after the user confirmed. Nothing is changed until every precondition holds:
     /// 1. no login-item change is in flight;
     /// 2. in-app sync is drained;
@@ -232,6 +264,11 @@ public final class AppSettings {
     private var densityStorage: InterfaceDensity
     public var onboardingCompleted: Bool { didSet { defaults.set(onboardingCompleted, forKey: "onboardingCompleted") } }
     public var defaultTrigger: Trigger { didSet { defaults.set(defaultTrigger.rawValue, forKey: "defaultTrigger") } }
+    /// Automatic backups (Settings → Data & Backups).
+    public var autoBackupFrequency: BackupFrequency { didSet { defaults.set(autoBackupFrequency.rawValue, forKey: "autoBackup.frequency") } }
+    public var autoBackupFolder: String? { didSet { defaults.set(autoBackupFolder, forKey: "autoBackup.folder") } }
+    public var autoBackupKeep: Int { didSet { defaults.set(autoBackupKeep, forKey: "autoBackup.keep") } }
+    public var lastAutoBackup: Date? { didSet { defaults.set(lastAutoBackup, forKey: "autoBackup.last") } }
     /// Mirrors SMAppService.mainApp (the menu bar app at login; independent of the agent).
     public private(set) var openAtLogin = false
 
@@ -244,6 +281,11 @@ public final class AppSettings {
         densityStorage = defaults.string(forKey: "interfaceDensity").flatMap(InterfaceDensity.init(rawValue:)) ?? .balanced
         onboardingCompleted = defaults.bool(forKey: "onboardingCompleted")
         defaultTrigger = Trigger(rawValue: defaults.string(forKey: "defaultTrigger") ?? "") ?? .immediate
+        autoBackupFrequency = defaults.string(forKey: "autoBackup.frequency").flatMap(BackupFrequency.init(rawValue:)) ?? .off
+        autoBackupFolder = defaults.string(forKey: "autoBackup.folder")
+        let keep = defaults.integer(forKey: "autoBackup.keep")
+        autoBackupKeep = AutoBackup.keepRange.contains(keep) ? keep : 10
+        lastAutoBackup = defaults.object(forKey: "autoBackup.last") as? Date
     }
 
     public func refreshOpenAtLogin() { openAtLogin = SMAppService.mainApp.status == .enabled }

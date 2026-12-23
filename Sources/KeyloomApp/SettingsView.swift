@@ -497,6 +497,7 @@ private struct TransferSettings: View {
             } footer: {
                 caption("Restoring stops the expansion agent, replaces your library and keeps the previous database next to it.")
             }
+            AutoBackupSection()
             Section {
                 LabeledContent("Database") {
                     Button(SnippetStore.defaultURL().path) {
@@ -521,6 +522,47 @@ private struct TransferSettings: View {
             ArchiveTransfer.runExport(scope: request.scope, format: request.format,
                                       variables: request.variables, counters: request.counters)
         }) { ExportSheet { pendingExport = $0 } }
+    }
+}
+
+/// Scheduled backups: frequency, folder, how many to keep, and the last result.
+private struct AutoBackupSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Section {
+            Picker("Back up automatically", selection: Binding(
+                get: { settings.autoBackupFrequency },
+                set: { frequency in
+                    if frequency != .off, settings.autoBackupFolder == nil { ArchiveTransfer.chooseAutoBackupFolder(settings) }
+                    guard frequency == .off || settings.autoBackupFolder != nil else { return } // no folder chosen: stay off
+                    settings.autoBackupFrequency = frequency
+                    Task { await model.runAutoBackupIfDue() }
+                })) {
+                ForEach(BackupFrequency.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            if settings.autoBackupFrequency != .off {
+                LabeledContent("Folder") {
+                    HStack {
+                        if let folder = settings.autoBackupFolder {
+                            Button(folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)]) }
+                                .buttonStyle(.link).lineLimit(1).truncationMode(.middle)
+                                .help("Show in Finder")
+                        }
+                        Button("Change…") { ArchiveTransfer.chooseAutoBackupFolder(settings) }
+                    }
+                }
+                Stepper("Keep the last \(settings.autoBackupKeep)", value: $settings.autoBackupKeep, in: AutoBackup.keepRange)
+                LabeledContent("Last automatic backup",
+                               value: settings.lastAutoBackup?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
+                if let error = model.autoBackupError { InlineFeedback(error, tone: .warning) }
+            }
+        } header: {
+            Text("Automatic backups")
+        } footer: {
+            caption("Runs while Keyloom is open, including from the menu bar. Older automatic backups are deleted; other files in the folder are never touched. Sensitive variables are left out. A folder in iCloud Drive or Google Drive keeps copies off this Mac.")
+        }
     }
 }
 

@@ -94,7 +94,7 @@ enum ArchiveTransfer {
         }
     }
 
-    private static func allowsArchiveDestination(_ url: URL) -> Bool {
+    static func allowsArchiveDestination(_ url: URL) -> Bool {
         let production = TestIsolation.supportDirectory(home: FileManager.default.homeDirectoryForCurrentUser)
         let databaseDirectory = SnippetStore.defaultURL().deletingLastPathComponent()
         guard isInsideDataDirectory(url, directories: [production, LocalData.supportDirectory, databaseDirectory]) else { return true }
@@ -110,6 +110,61 @@ enum ArchiveTransfer {
             return destination == path || destination.hasPrefix(path + "/")
                 || containingDirectory == path || containingDirectory.hasPrefix(path + "/")
         }
+    }
+
+    /// Folder for automatic backups. Outside Keyloom's data folder, which Delete All removes.
+    static func chooseAutoBackupFolder(_ settings: AppSettings) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.message = "Choose a folder for automatic backups, for example in iCloud Drive or Google Drive"
+        if let base = CloudFolders.available().first?.url { panel.directoryURL = base }
+        guard panel.runModal() == .OK, let url = panel.url, allowsArchiveDestination(url.appendingPathComponent("x")) else { return }
+        settings.autoBackupFolder = url.standardizedFileURL.path
+    }
+
+    /// A printable list of enabled shortcuts by folder; the print panel also saves it as PDF.
+    static func printShortcutList() {
+        let groups: [ShortcutSheet.Group]
+        do {
+            let store = try SnippetStore(url: SnippetStore.defaultURL(), mode: .readOnly)
+            defer { store.close() }
+            groups = ShortcutSheet.groups(try store.all())
+        } catch {
+            inform("Couldn't read your snippets.", detail: UserMessage.withDetails(error), style: .warning)
+            return
+        }
+        let text = NSMutableAttributedString()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .left, location: 180)]
+        paragraph.headIndent = 180 // long names wrap under the name column
+        func add(_ s: String, _ font: NSFont, color: NSColor = .black, style: NSParagraphStyle? = nil) {
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if let style { attributes[.paragraphStyle] = style }
+            text.append(NSAttributedString(string: s, attributes: attributes))
+        }
+        add("Keyloom shortcuts\n", .systemFont(ofSize: 20, weight: .bold))
+        add("\(Date().formatted(date: .long, time: .omitted))\n", .systemFont(ofSize: 10), color: .darkGray)
+        if groups.isEmpty { add("\nNo enabled snippets.\n", .systemFont(ofSize: 11)) }
+        for group in groups {
+            add("\n\(group.folder)\n", .systemFont(ofSize: 13, weight: .semibold))
+            for row in group.rows {
+                add(row.shortcut, .monospacedSystemFont(ofSize: 11, weight: .regular), style: paragraph)
+                add("\t\(row.name)\n", .systemFont(ofSize: 11), color: .darkGray, style: paragraph)
+            }
+        }
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.isVerticallyCentered = false
+        info.horizontalPagination = .fit
+        let width = info.paperSize.width - info.leftMargin - info.rightMargin
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1))
+        view.textStorage?.setAttributedString(text)
+        view.sizeToFit()
+        let operation = NSPrintOperation(view: view, printInfo: info)
+        operation.jobTitle = "Keyloom shortcuts"
+        operation.run()
     }
 
     static func runRestore(model: AppModel) {
