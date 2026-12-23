@@ -46,16 +46,32 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: return "gearshape"
-        case .appearance: return "paintbrush"
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintbrush.fill"
         case .expansion: return "character.cursor.ibeam"
         case .templates: return "curlybraces"
-        case .permissions: return "lock.shield"
-        case .agent: return "power"
+        case .permissions: return "lock.shield.fill"
+        case .agent: return "bolt.fill"
         case .sync: return "arrow.triangle.2.circlepath"
-        case .privacy: return "hand.raised"
-        case .data: return "externaldrive"
-        case .about: return "info.circle"
+        case .privacy: return "hand.raised.fill"
+        case .data: return "externaldrive.fill"
+        case .about: return "info"
+        }
+    }
+
+    /// Apple System Settings–style sidebar icon tile color.
+    var iconColor: Color {
+        switch self {
+        case .general: return .gray
+        case .appearance: return .indigo
+        case .expansion: return .blue
+        case .templates: return .purple
+        case .permissions: return .green
+        case .agent: return .teal
+        case .sync: return .cyan
+        case .privacy: return .blue
+        case .data: return .orange
+        case .about: return .gray // a translucent style would wash out the white glyph
         }
     }
 }
@@ -122,10 +138,18 @@ private struct SettingsCategoryLabel: View {
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
+            let badgeShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
             Image(systemName: category.symbol)
-                .font(.system(size: 15))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
-                .foregroundStyle(isSelected ? foreground.primary : AnyShapeStyle(.tint))
+                .background {
+                    badgeShape.fill(category.iconColor.gradient)
+                        .overlay {
+                            badgeShape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
+                        }
+                }
+                .accessibilityHidden(true)
         }
     }
 }
@@ -652,7 +676,7 @@ struct AboutSettings: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 20, for: .scrollContent)
-        .background(DesignColor.window)
+        .background { WindowMaterial(material: .underWindowBackground) }
     }
 }
 

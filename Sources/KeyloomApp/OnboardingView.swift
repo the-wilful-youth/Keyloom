@@ -24,6 +24,7 @@ struct OnboardingView: View {
                         Image(nsImage: BrandBlock.appIcon)
                             .resizable()
                             .frame(width: 64, height: 64)
+                            .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
                             .accessibilityHidden(true)
                             .padding(.bottom, DesignSpacing.small)
                     }
@@ -70,6 +71,7 @@ struct OnboardingView: View {
             }
         }
         .frame(width: 540, height: 480)
+        .background { WindowMaterial(material: .underWindowBackground) }
     }
 
     static let titles = ["Welcome to Keyloom", "Background agent", "Allow access"]
