@@ -217,10 +217,10 @@ Confirmed unchanged:
 - **Tests run (exact):** `swift build` complete; `Scripts/test.sh --filter "MaintenanceCrossProcessTests|TerminalSafetyTests|OnboardingMenuTests|ShortcutIndexTests"`: 14 + 5 + 5 tests passed; V-32 script 7/7.
 
 **Release-documentation round (build 23, 2026-12-15; nothing launched, nothing run at runtime).**
-- **V-26 not run:** `bench-isolated.sh` drives the installed `/Applications/Keyloom.app`, which is beta.2 build 22 (checked: `KeyloomVersion` 1.0.0-beta.2, `CFBundleVersion` 22, release leaf `be887dbf…`); a run now would measure the wrong build. `KeyloomBench.app` isn't built. Moved to the approval-gated [acceptance session](acceptance-session-beta3.md), block D. The build 22 attempt of 2026-12-08 was found to be invalid (aborted before plain latency) and is recorded in [benchmarks.md](benchmarks.md).
+- **V-26 not run:** `bench-isolated.sh` drives the installed `/Applications/Keyloom.app`, which is beta.2 build 22 (checked: `KeyloomVersion` 1.0.0-beta.2, `CFBundleVersion` 22, release leaf `be887dbf…`); a run now would measure the wrong build. `KeyloomBench.app` isn't built. Moved to the approval-gated acceptance session, block D. The build 22 attempt of 2026-12-08 was found to be invalid (aborted before plain latency) and is recorded in [benchmarks.md](benchmarks.md).
 - **Performance standard agreed:** plain p95 < 20 ms hard release ceiling, < 10 ms preferred (AGENTS.md, benchmarks.md, V-13, V-26 aligned). The metric was checked to be agent detection plus posting, excluding app drawing.
 - **Release docs:** draft `docs/releases/1.0.0-beta.3.md`, CHANGELOG `[1.0.0-beta.3] — Unreleased (draft, build 23)`, README, SECURITY.md, installation, troubleshooting and compatibility (re-baselined on the build 22 harness evidence, build 23 marked untested). Stale "TextEdit only" and beta.1 status headers annotated as superseded.
-- **Session prepared:** [acceptance-session-beta3.md](acceptance-session-beta3.md) (setup, D, E, M, optional L in a disposable macOS account for V-09, teardown, approvals). iTerm is not installed on this Mac, so its control-character behaviour stays untested.
+- **Session prepared** (since removed; results are in VALIDATION_BACKLOG.md): setup, D, E, M, optional L in a disposable macOS account for V-09, teardown, approvals. iTerm is not installed on this Mac, so its control-character behaviour stays untested.
 - **Tests run:** none (documentation only).
 
 **Long-snippet measurement plan (item 7; not run; needs approval).**
