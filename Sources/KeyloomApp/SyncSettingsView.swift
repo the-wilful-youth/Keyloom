@@ -71,7 +71,7 @@ struct SyncSettingsView: View {
             } else {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
-                    Text("Keep your snippets in step across your Macs through a folder you choose, for example in iCloud Drive or Dropbox. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers.")
+                    Text("Keep your snippets in step across your Macs through a folder in iCloud Drive (your Apple ID), Google Drive or Dropbox. Keyloom never signs in: the drive's own app moves the files. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers.")
                     HStack {
                         Button("Set Up Sync…") { sheet = .setUp }.prominentButton()
                         Button("Join from Another Mac…") { sheet = .join }.buttonStyle(.bordered)
@@ -140,6 +140,7 @@ private struct SyncJoinSheet: View {
     @State private var name = Host.current().localizedName ?? "Mac"
     @State private var recovery = ""
     @State private var error: String?
+    private let cloud = CloudFolders.available()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -166,6 +167,16 @@ private struct SyncJoinSheet: View {
                     Button("Choose…", action: choose)
                 }
             }
+            if !cloud.isEmpty {
+                LabeledContent("Or use") {
+                    HStack {
+                        ForEach(cloud, id: \.self) { location in
+                            Button(location.name) { folder = location.url.appendingPathComponent(CloudFolders.syncFolderName) }
+                                .help("Uses the “\(CloudFolders.syncFolderName)” folder in \(location.name). Choose the same on every Mac.")
+                        }
+                    }
+                }
+            }
             TextField("This Mac's name", text: $name)
             if join {
                 SecureField("Recovery code", text: $recovery)
@@ -188,6 +199,10 @@ private struct SyncJoinSheet: View {
     private func submit() {
         guard let folder else { return }
         do {
+            // A preset's "Keyloom Sync" folder may not exist yet on the first Mac.
+            if !join, folder.lastPathComponent == CloudFolders.syncFolderName {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
             if join { try model.sync.join(folder: folder, recoveryCode: recovery, deviceName: name) }
             else { onCode(try model.sync.setUp(folder: folder, deviceName: name)) }
             dismiss()

@@ -88,6 +88,24 @@ struct KeyloomCommands: Commands {
             Button("Add from Examples…") { snippet?.addFromExamples() }
                 .disabled(snippet == nil)
         }
+        CommandGroup(before: .saveItem) {
+            // The same dialogs as Settings → Data & Backups, where export also offers a folder, chosen snippets or CSV.
+            Button("Import Snippets…") { ArchiveTransfer.runImport(format: nil) }
+                .disabled(model.dataOperation != nil)
+            Button("Export All Snippets…") { ArchiveTransfer.runExport(scope: .all, format: .json, variables: [], counters: false) }
+                .disabled(model.dataOperation != nil)
+            Divider()
+            Button("Back Up Now…") { ArchiveTransfer.runBackup(includeSensitive: false) }
+                .disabled(model.dataOperation != nil)
+            Button("Restore from Backup…") { ArchiveTransfer.runRestore(model: model) }
+                .disabled(model.dataOperation != nil)
+            Divider()
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Print Shortcut List…") { ArchiveTransfer.printShortcutList() }
+                .keyboardShortcut("p")
+                .disabled(model.isReplacingLocalData)
+        }
         CommandGroup(after: .sidebar) {
             Picker("Sort Snippets By", selection: $sort) {
                 ForEach(SnippetSort.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -155,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         forms.onPresent = { FormPanelController.shared.present($0) }
         Task { await forms.checkPending() }
         AppModel.shared.sync.activate() // watches the sync folder only while the app runs
+        AppModel.shared.startAutoBackups()
         if launchedAsLoginItem {
             DispatchQueue.main.async {
                 for window in NSApp.windows where window.identifier?.rawValue.hasPrefix(WindowID.main) == true { window.close() }
