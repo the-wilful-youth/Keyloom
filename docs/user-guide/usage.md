@@ -124,11 +124,12 @@ Field kinds: text, multiline text, number, select, radio, checkbox, multi-select
 
 ## Import, export and backup
 
-Settings → Data & Backups, or the CLI.
+Settings → Data & Backups, the **File** menu (Import Snippets…, Export All Snippets…, Back Up Now…, Restore from Backup…), or the CLI. The File menu's export saves every snippet as Keyloom JSON; for a folder, chosen snippets, CSV, variables or counters use Settings.
 
 - **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML or macOS text replacements (plist); **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Text Blaze isn't supported yet (its export format isn't documented). Details and limits: [migration.md](migration.md).
 - **Export Snippets…**: all, one folder or chosen snippets, as Keyloom JSON or CSV (snippets only); optionally named variables and counters. Exports are clear text, saved readable only by you. Don't open CSV files from untrusted sources in a spreadsheet (formula risk).
 - **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. Save it outside Keyloom's data folder (`~/Library/Application Support/Keyloom`): Keyloom refuses a backup directly in that folder, and Delete All Local Data removes everything under it, subfolders included. **Restore from Backup…** checks the file, stops the background agent, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). From the CLI, stop the agent first.
+- **Automatic backups** (Settings → Data & Backups): Daily or Weekly into a folder you choose, keeping the last 1–100 (10 by default). Only files named `Keyloom auto-backup <date> <time>.sqlite3` are ever deleted from that folder. Sensitive variables are left out. Backups run while Keyloom is open, including from the menu bar; one missed while Keyloom was quit runs at the next launch, and a failure is shown on the page and retried hourly. A folder in iCloud Drive or Google Drive keeps the copies off this Mac.
 - **Delete All Local Data…** (Settings → Data & Backups) removes every snippet, folder, variable, counter and kept restore backup after stopping the agent. You can **Export First…**. The second confirmation offers to **also remove the sync key** from this Mac's keychain and **also remove Keyloom's login items**.
 
 ## Sync

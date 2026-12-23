@@ -46,16 +46,32 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: return "gearshape"
-        case .appearance: return "paintbrush"
+        case .general: return "gearshape.fill"
+        case .appearance: return "paintbrush.fill"
         case .expansion: return "character.cursor.ibeam"
         case .templates: return "curlybraces"
-        case .permissions: return "lock.shield"
-        case .agent: return "power"
+        case .permissions: return "lock.shield.fill"
+        case .agent: return "bolt.fill"
         case .sync: return "arrow.triangle.2.circlepath"
-        case .privacy: return "hand.raised"
-        case .data: return "externaldrive"
-        case .about: return "info.circle"
+        case .privacy: return "hand.raised.fill"
+        case .data: return "externaldrive.fill"
+        case .about: return "info"
+        }
+    }
+
+    /// Apple System Settings–style sidebar icon tile color.
+    var iconColor: Color {
+        switch self {
+        case .general: return .gray
+        case .appearance: return .indigo
+        case .expansion: return .blue
+        case .templates: return .purple
+        case .permissions: return .green
+        case .agent: return .teal
+        case .sync: return .cyan
+        case .privacy: return .blue
+        case .data: return .orange
+        case .about: return .gray // a translucent style would wash out the white glyph
         }
     }
 }
@@ -122,10 +138,18 @@ private struct SettingsCategoryLabel: View {
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
+            let badgeShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
             Image(systemName: category.symbol)
-                .font(.system(size: 15))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
-                .foregroundStyle(isSelected ? foreground.primary : AnyShapeStyle(.tint))
+                .background {
+                    badgeShape.fill(category.iconColor.gradient)
+                        .overlay {
+                            badgeShape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
+                        }
+                }
+                .accessibilityHidden(true)
         }
     }
 }
@@ -497,6 +521,7 @@ private struct TransferSettings: View {
             } footer: {
                 caption("Restoring stops the expansion agent, replaces your library and keeps the previous database next to it.")
             }
+            AutoBackupSection()
             Section {
                 LabeledContent("Database") {
                     Button(SnippetStore.defaultURL().path) {
@@ -521,6 +546,47 @@ private struct TransferSettings: View {
             ArchiveTransfer.runExport(scope: request.scope, format: request.format,
                                       variables: request.variables, counters: request.counters)
         }) { ExportSheet { pendingExport = $0 } }
+    }
+}
+
+/// Scheduled backups: frequency, folder, how many to keep, and the last result.
+private struct AutoBackupSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Section {
+            Picker("Back up automatically", selection: Binding(
+                get: { settings.autoBackupFrequency },
+                set: { frequency in
+                    if frequency != .off, settings.autoBackupFolder == nil { ArchiveTransfer.chooseAutoBackupFolder(settings) }
+                    guard frequency == .off || settings.autoBackupFolder != nil else { return } // no folder chosen: stay off
+                    settings.autoBackupFrequency = frequency
+                    Task { await model.runAutoBackupIfDue() }
+                })) {
+                ForEach(BackupFrequency.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            if settings.autoBackupFrequency != .off {
+                LabeledContent("Folder") {
+                    HStack {
+                        if let folder = settings.autoBackupFolder {
+                            Button(folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)]) }
+                                .buttonStyle(.link).lineLimit(1).truncationMode(.middle)
+                                .help("Show in Finder")
+                        }
+                        Button("Change…") { ArchiveTransfer.chooseAutoBackupFolder(settings) }
+                    }
+                }
+                Stepper("Keep the last \(settings.autoBackupKeep)", value: $settings.autoBackupKeep, in: AutoBackup.keepRange)
+                LabeledContent("Last automatic backup",
+                               value: settings.lastAutoBackup?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
+                if let error = model.autoBackupError { InlineFeedback(error, tone: .warning) }
+            }
+        } header: {
+            Text("Automatic backups")
+        } footer: {
+            caption("Runs while Keyloom is open, including from the menu bar. Older automatic backups are deleted; other files in the folder are never touched. Sensitive variables are left out. A folder in iCloud Drive or Google Drive keeps copies off this Mac.")
+        }
     }
 }
 
@@ -652,7 +718,7 @@ struct AboutSettings: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 20, for: .scrollContent)
-        .background(DesignColor.window)
+        .background { WindowMaterial(material: .underWindowBackground) }
     }
 }
 

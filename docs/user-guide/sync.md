@@ -11,6 +11,8 @@ user chooses. Any file-sync tool can move that folder between Macs: iCloud Drive
 a USB disk. Keyloom has no server, no account, no network code and no CloudKit, and it needs no paid Apple service
 ([release-process.md](../development/release-process.md)). Only the app runs sync. The agent never does.
 
+**Using your Apple ID or Google account.** Set Up Sync and Join offer one-click buttons for iCloud Drive and for each signed-in Google Drive for desktop account found on the Mac (`~/Library/Mobile Documents/com~apple~CloudDocs`, `~/Library/CloudStorage/GoogleDrive-<account>/My Drive`). Each uses a `Keyloom Sync` folder there, created by Set Up; choose the same one on every Mac. Keyloom still never signs in to either service: the provider's own app moves the encrypted files (decided 2026-12-22 over CloudKit, which needs the paid Apple Developer Program, and Google sign-in, which would need network code in the app).
+
 **Sync encryption is not database encryption.** Keyloom doesn't encrypt its local SQLite database. FileVault and file
 permissions protect it ([architecture.md](../development/architecture.md) §9). Sync encryption protects only the copies that leave the Mac through the
 sync folder. The live database file is never written to that folder.
@@ -216,6 +218,7 @@ records changed after the backup come back from it and from the other Macs: paus
   - iCloud Drive may evict files to `.icloud` placeholders. Reading an evicted file can fail until macOS downloads it;
     the engine reports the error and retries next run.
   - Syncthing and Dropbox may surface their own temp names, which are ignored.
+  - Google Drive for desktop in streaming mode keeps files online-only, like an evicted iCloud file. Making the `Keyloom Sync` folder available offline avoids slow or failed reads. Not yet tested with real Google Drive.
   - The two-writers-one-file problem never arises, because each device writes only its own folder.
 - **Clocks:** ordering never depends on clocks. `createdAt` and `modifiedAt` are informational, and the order comes from
   per-device sequences. Conflict detection uses revisions.
