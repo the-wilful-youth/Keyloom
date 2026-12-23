@@ -4,7 +4,21 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
-Source changes after build 25. They are not part of 1.0.0 (build 25) and not covered by its release validation.
+## [1.1.0] — Unreleased (build 26)
+
+Changes since 1.0.0 (build 25). Not yet built, signed, runtime-tested or published; everything below is covered by unit tests only unless stated. Upgrade path: from 1.0.0. Sync stays experimental and outside the supported scope. Release notes: [docs/releases/1.1.0.md](docs/releases/1.1.0.md).
+
+### Added
+- **Automatic backups** (Settings → Data & Backups): Daily or Weekly into a folder you choose, keeping the last 1–100 (10 by default). Only files named `Keyloom auto-backup <date> <time>.sqlite3` are ever deleted from that folder, and sensitive variables are left out. Backups run while Keyloom is open; one missed while it was quit runs at the next launch.
+- **File menu:** Import Snippets…, Export All Snippets… (Keyloom JSON), Back Up Now…, Restore from Backup…, Add from Examples… and Print Shortcut List… (⌘P; enabled snippets grouped by folder, can be saved as PDF). **View → Sort Snippets By** follows the list's sort menu.
+- **Sync folder buttons:** Set Up Sync and Join offer iCloud Drive and each signed-in Google Drive for desktop account, using a `Keyloom Sync` folder there. Not tested with real providers.
+- **Template functions:** `{format:NUMBER|PLACES|CURRENCY}` (locale-aware number and currency formatting), `{error:MESSAGE}` (stops the expansion and shows the message; keeps the form open), `{note:TEXT}` (shown above the form fields, never typed) and `{repeat:COUNT|BODY|SEP}` (0–100, `{item}` is 1, 2, 3…).
+- **Date shifts** in the `{date}`/`{time}` OFFSET: `<UNIT` / `>UNIT` start and end of the year, month, week, day or hour, and `>mon`…`>sun` / `<mon`…`<sun` for the next or previous weekday. Example: `{date:d MMM|+1M<M}` is the first of next month.
+
+### Changed
+- **Liquid Glass interface on macOS 26:** vibrant window and Settings backgrounds, system glass buttons (including the toolbar's New Snippet), a restyled Expansion status pill and Settings sidebar badges, and flat inset wells. macOS 14–15 use material fallbacks; Reduce Transparency makes surfaces opaque and Increase Contrast adds outlines. Not yet checked visually.
+- Snippet menu reads **Enable Snippet / Disable Snippet** for the selection; Add from Examples… moved from its own toolbar button into the **+** menu.
+- The background agent links the template engine, so the new functions expand only with the 1.1.0 agent; an older agent rejects such snippets as an unknown function while the editor already accepts them.
 
 ### Fixed
 - A shortcut with an accented character after its first character (`;café`) now expands when the accent is typed with a dead key (⌥E then E, or ´ then E on many layouts). The dead key used to clear what had been typed before it. Delete right after a dead key still starts over. Unit-tested with simulated key events; not yet checked with a real dead-key layout (V-17).
@@ -12,9 +26,9 @@ Source changes after build 25. They are not part of 1.0.0 (build 25) and not cov
 ### Documentation
 - The sync key's description no longer says "this Mac only": the login keychain item isn't synced to iCloud Keychain, but it moves with the login keychain on migration or restore. Storage is unchanged.
 
-## [1.0.0] — Unreleased (build 25)
+## [1.0.0] — 2026-12-19 (build 25)
 
-First stable release; not yet built, signed, runtime-tested or published. The 1.0.0-rc.1 candidate (build 24) was never built or published; its changes are part of this section. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0.md](docs/releases/1.0.0.md).
+First stable release, published on GitHub on 2026-12-19. The runtime checks this section marks as outstanding were still open at publication. The 1.0.0-rc.1 candidate (build 24) was never built or published; its changes are part of this section. It contains every change in the unpublished 1.0.0-beta.3 draft below (build 23) plus the changes in this section. The intended upgrade path is from 1.0.0-beta.2, the latest published build; that upgrade is not yet tested. Sync is not part of the supported 1.0 scope. Release notes: [docs/releases/1.0.0.md](docs/releases/1.0.0.md).
 
 ### Added
 - The DMG opens as a styled install window: a background matching the app icon, Keyloom.app and an arrow to the `Applications` shortcut, no toolbar. Background: `Scripts/make-dmg-background.swift` → `Packaging/dmg-background.tiff`; layout set by `Scripts/package-dist.sh` through Finder. Not yet run on a release build.
@@ -248,6 +262,8 @@ First public beta, published as a GitHub pre-release (build 15). It contains eve
 ### Measured on the RC (one Mac, direct execution)
 - 1,000/1,000 expansions in TextEdit; p95 7.64 ms; 7.0 MB after 1,000 expansions at 1k snippets; 0.000 % CPU and 0 wakeups over 60 s idle; 0 leaks ([benchmarks](docs/development/benchmarks.md)).
 
-[1.0.0]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0...HEAD
+[1.1.0]: https://github.com/the-wilful-youth/Keyloom/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0
 [1.0.0-beta.2]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0-beta.1

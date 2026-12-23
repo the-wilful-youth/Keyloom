@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom 1.0.0-beta.2 is the current public beta, verified on one Mac (macOS 27.3, Apple M1; [release notes](../releases/1.0.0-beta.2.md)). 1.0.0 is in preparation and not yet runtime-tested ([draft notes](../releases/1.0.0.md)); it includes the changes of the never-published beta.3 draft and rc.1 candidate. Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
+Keyloom 1.0.0 is the current release ([release notes](../releases/1.0.0.md)). 1.1.0 is in preparation and not yet runtime-tested ([draft notes](../releases/1.1.0.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
