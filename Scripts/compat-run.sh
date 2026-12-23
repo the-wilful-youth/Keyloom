@@ -37,7 +37,7 @@ agents_running() { pgrep -U "$(id -u)" -x KeyloomAgent >/dev/null; }
 wait_agents_gone() { i=0; while agents_running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done; ! agents_running; }
 KEYLOOM_DB=$DB "$K" agent stop >/dev/null 2>&1 || true
 wait_agents_gone || { echo "a KeyloomAgent is still running 30 s after the stop request: marker not written; quit it and run again"; exit 5; }
-# The isolated agent runs as a temporary launchd job with its own label (as in docs/development/te01-option-a.md):
+# The isolated agent runs as a temporary launchd job with its own label:
 # `keyloom agent start` is refused under the marker (IsolationPolicy), and launchctl bootout of this exact label is the
 # only way it is stopped (no pkill, no PID kill). No MachServices and no KEYLOOM_LAUNCHD_JOB: no XPC listener.
 JOB=com.keyloom.agent.test.compat

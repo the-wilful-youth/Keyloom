@@ -39,7 +39,7 @@ First stable release; not yet built, signed, runtime-tested or published. The 1.
 
 ### Known issues
 - Keyloom turns the six text substitutions off at every launch. Edit-menu substitution changes may be reset when the text view is rebuilt and last at most until the application quits. The disable function is unit-tested; the launch-time invocation is known from source inspection only; neither is runtime-verified, including whether macOS shows those Edit-menu items in Keyloom (V-08).
-- Build 24 has no runtime evidence. The build-23 acceptance session, the beta.3 limitations accepted without runtime checks (V-31, V-27, V-33, V-09) and the unverified interface (V-28) carry over. Outstanding sessions: [stable-sessions.md](docs/development/stable-sessions.md).
+- Build 24 has no runtime evidence. The build-23 acceptance session, the beta.3 limitations accepted without runtime checks (V-31, V-27, V-33, V-09) and the unverified interface (V-28) carry over. Outstanding sessions are tracked in docs/VALIDATION_BACKLOG.md.
 
 ## 1.0.0-beta.3 — never published (draft, build 23; superseded by 1.0.0)
 
