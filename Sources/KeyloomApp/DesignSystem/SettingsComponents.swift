@@ -19,7 +19,7 @@ struct SettingsPage<Content: View>: View {
                     .padding(.top, density.contentSpacing + 8)
                     .padding(.bottom, 4)
             }
-            .background(DesignColor.window)
+            .background { WindowMaterial(material: .underWindowBackground) }
     }
 }
 
@@ -35,8 +35,11 @@ struct AppearanceTile: View {
             VStack(alignment: .leading, spacing: DesignSpacing.small) {
                 AppearanceThumbnail(appearance: appearance)
                     .aspectRatio(1.6, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: DesignRadius.compact))
-                    .overlay { RoundedRectangle(cornerRadius: DesignRadius.compact).strokeBorder(DesignColor.separator) }
+                    .clipShape(RoundedRectangle(cornerRadius: DesignRadius.compact, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: DesignRadius.compact, style: .continuous)
+                            .strokeBorder(DesignColor.separator, lineWidth: 0.75)
+                    }
                 HStack(alignment: .firstTextBaseline, spacing: 6) { // M2: caption under the title, not the radio
                     Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                         .foregroundStyle(isSelected ? DesignColor.accent : DesignColor.secondary)
@@ -51,8 +54,8 @@ struct AppearanceTile: View {
             }
             .padding(density.cardPadding - 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .containerSurface(selected: isSelected)
-            .contentShape(RoundedRectangle(cornerRadius: DesignRadius.container))
+            .glassBackground(.regular, radius: GlassRadius.card, elevated: isSelected, selected: isSelected)
+            .contentShape(RoundedRectangle(cornerRadius: GlassRadius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

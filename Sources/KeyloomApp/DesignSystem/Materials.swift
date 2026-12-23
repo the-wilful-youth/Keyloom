@@ -24,23 +24,27 @@ struct FloatingControlSurface: ViewModifier {
     }
 }
 
-/// Card / container: rounded fill with a hairline border; 2 pt accent border when selected.
+/// Card / container: continuous rounded fill with an adaptive hairline and 2 pt accent border when selected.
+/// Raised containers (the default content fill) add the glass bevel; filled wells stay flat.
 private struct ContainerSurface<S: ShapeStyle>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     let fill: S
     let radius: CGFloat
     let selected: Bool
+    let raised: Bool
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background(fill, in: shape)
             .overlay {
                 Group {
                     if selected {
                         shape.strokeBorder(DesignColor.accent, lineWidth: 2)
+                    } else if contrast == .increased {
+                        shape.strokeBorder(DesignColor.secondary, lineWidth: 1)
                     } else {
-                        shape.strokeBorder(contrast == .increased ? DesignColor.secondary : DesignColor.separator, lineWidth: 1)
+                        GlassRim(shape: shape, bevel: raised)
                     }
                 }
                 .allowsHitTesting(false)
@@ -50,8 +54,14 @@ private struct ContainerSurface<S: ShapeStyle>: ViewModifier {
 }
 
 extension View {
-    func containerSurface<S: ShapeStyle>(_ fill: S = DesignColor.content, radius: CGFloat = DesignRadius.container,
+    /// A raised card on the content background.
+    func containerSurface(radius: CGFloat = DesignRadius.container, selected: Bool = false) -> some View {
+        modifier(ContainerSurface(fill: DesignColor.content, radius: radius, selected: selected, raised: true))
+    }
+
+    /// A flat well with `fill` (inset previews, code boxes, the editor).
+    func containerSurface<S: ShapeStyle>(_ fill: S, radius: CGFloat = DesignRadius.container,
                                          selected: Bool = false) -> some View {
-        modifier(ContainerSurface(fill: fill, radius: radius, selected: selected))
+        modifier(ContainerSurface(fill: fill, radius: radius, selected: selected, raised: false))
     }
 }

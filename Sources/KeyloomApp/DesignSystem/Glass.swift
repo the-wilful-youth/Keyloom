@@ -94,11 +94,24 @@ struct GlassBackground<S: InsettableShape>: ViewModifier {
         } else if contrast == .increased || reduceTransparency {
             shape.strokeBorder(DesignColor.secondary, lineWidth: 1)
         } else {
-            let dark = colorScheme == .dark
-            ZStack {
-                // Outer hairline: separates the card from a background of similar brightness.
-                shape.strokeBorder(dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08), lineWidth: 0.5)
-                // Bevel: a light top edge that fades out by mid-height, like light catching the rim.
+            GlassRim(shape: shape)
+        }
+    }
+}
+
+/// Adaptive hairline plus, when `bevel`, a light top edge that fades out by mid-height. Raised surfaces only:
+/// a bevel on an inset well (preview output, code box, text editor) makes it read as raised.
+struct GlassRim<S: InsettableShape>: View {
+    let shape: S
+    var bevel = true
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        ZStack {
+            // Outer hairline: separates the surface from a background of similar brightness.
+            shape.strokeBorder(dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08), lineWidth: 0.5)
+            if bevel {
                 shape.inset(by: 0.5).strokeBorder(
                     LinearGradient(colors: [.white.opacity(dark ? 0.22 : 0.70), .white.opacity(0)],
                                    startPoint: .top, endPoint: .center),
