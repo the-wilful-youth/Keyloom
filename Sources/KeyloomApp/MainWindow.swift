@@ -66,7 +66,7 @@ struct MainWindow: View {
                 Button { request(.newSnippet(folder: currentFolder)) } label: {
                     Label("New Snippet", systemImage: "plus").labelStyle(.titleAndIcon)
                 }
-                .buttonStyle(ToolbarProminentButtonStyle())
+                .glassButtonStyle(.primary) // .glassProminent on 26; a toolbar flattens .borderedProminent, so 14–15 draw the fill
                 .help("New snippet (\(KeyboardShortcutIndicator(shortcut: .newSnippet).notation))")
                 Button { searchFocus += 1 } label: { Label("Search Snippets", systemImage: "magnifyingglass") }
                     .help("Search snippets (\(KeyboardShortcutIndicator(shortcut: .find).notation))")
@@ -592,7 +592,7 @@ struct AgentStatusPill: View {
             StatusIndicator(state: state, title: "Expansion · \(state.title)")
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .glassButtonStyle(.secondary)
         .buttonBorderShape(.capsule)
         .fixedSize()
         .accessibilityLabel("Expansion: \(state.title)")
@@ -635,25 +635,6 @@ private struct SidebarLibraryLabel: View {
         } icon: {
             Image(systemName: symbol).foregroundStyle(isEnabledFilter ? foreground.success : foreground.primary)
         }
-    }
-}
-
-/// The toolbar's filled accent button. A toolbar flattens `.borderedProminent` into a plain item, so the fill is drawn
-/// here; it stays a Button (keyboard focus, Space/Return, VoiceOver "button").
-struct ToolbarProminentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .labelStyle(.titleAndIcon)
-            .font(.body.weight(.medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1)))
-            .opacity(isEnabled ? 1 : 0.5)
-            .contentShape(Rectangle())
     }
 }
 
