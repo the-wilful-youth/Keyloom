@@ -61,6 +61,7 @@ struct FormSections: View {
 
     var body: some View {
         Section {
+            ForEach(Array(session.notes.enumerated()), id: \.offset) { InlineFeedback($0.element, tone: .information) }
             ForEach(session.visibleFields, id: \.name) { field in
                 FieldRow(session: session, field: field, focus: $focusedField)
             }

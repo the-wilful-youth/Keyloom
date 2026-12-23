@@ -49,6 +49,17 @@ argtext   = any character except "{", "}", "|" and an escaping "\"
 
 Offset units: `y` years, `M` months, `w` weeks, `d` days, `h` hours, `m` minutes. Months and years follow the calendar: Jan 31 + 1M = Feb 28/29.
 
+**Shifts** go in the same OFFSET argument and apply left to right:
+- `<UNIT` start and `>UNIT` end (last second) of the year, month, week, day or hour (`y M w d h`). Weeks start on the locale's first weekday.
+- `>mon` … `>sun` the next such weekday (strictly after today); `<mon` … `<sun` the previous one. The time of day is kept. Names ignore case.
+- Examples: `{date:d MMM|+1M<M}` the first of next month; `{date:|>M}` the last day of this month; `{date:EEEE d MMM|>fri}` next Friday.
+
+| Function | Arguments | Result |
+|---|---|---|
+| `{format:NUMBER\|PLACES\|CURRENCY}` | PLACES 0–10 and an ISO currency code (`USD`, `EUR`, `INR`), both optional literals | The number with grouping in the user's locale: `{format:1234.5\|2}` → `1,234.50`, `{format:{value:price}\|2\|USD}` → `$9.99`. Without PLACES: the currency's own, else as many as needed. Rounds half away from zero, like `{round}` |
+| `{error:MESSAGE}` | the message (may contain expressions) | Stops the whole expansion and shows MESSAGE; nothing is typed. Use it inside `{if}` to validate: `{if:{gt:{value:qty}\|100}\|{error:Order at most 100.}}`. In the form panel the message appears on Insert and the form stays open |
+| `{note:TEXT}` | plain text | Never typed. In a template with form fields, TEXT is shown above the fields in the form panel; otherwise it is a comment for whoever edits the snippet |
+
 **Literal arguments.** These must be plain text, without nested expressions, so they can be checked when saving:
 - `date` and `time`: format, offset and time zone;
 - `var` and `counter`: name and width;
@@ -184,7 +195,8 @@ Operands are converted as described above; an operand that isn't a number is an 
 
 - LIST is a list (multiselect) or text, which is split into lines; blank lines are skipped. A placeholder iterates zero times. Numbers and booleans are errors.
 - At most **100 items** per `each`; more is an error, not a silent truncation.
-- `{item}` refers to the innermost `each`, and is a compile error outside an `each` body.
+- `{item}` refers to the innermost `each` or `repeat`, and is a compile error outside their bodies.
+- `{repeat:COUNT|BODY|SEPARATOR}` evaluates BODY COUNT times with `{item}` bound to 1, 2, 3…; COUNT is a whole number from 0 to 100, which may come from a field (`{repeat:{value:rows}|Row {item}|\n}`). An empty field repeats nothing.
 - Each iteration counts toward the expression limit (10,000), the output limits and the time limit, so nested loops stay bounded (three nested 100-item loops already exceed the expression limit).
 
 ```

@@ -15,7 +15,7 @@ public enum TemplateCompiler {
         try checkConditionCycles(info)
         return CompiledTemplate(source: source, nodes: nodes, snippetReferences: info.references,
                                 usesClipboard: info.clipboard, usesCounters: info.counters, hasCursor: info.cursors == 1,
-                                fields: info.fields)
+                                fields: info.fields, notes: info.notes)
     }
 
     struct Info {
@@ -24,6 +24,7 @@ public enum TemplateCompiler {
         var cursors = 0
         var secondCursor: Int?
         var fields: [TemplateField] = []
+        var notes: [String] = []
         var fieldIndex: [String: Int] = [:]
         var fieldPositions: [String: Int] = [:]
         var valueReferences: [(String, Int)] = []
@@ -78,7 +79,7 @@ public enum TemplateCompiler {
             for (i, argument) in call.arguments.enumerated() {
                 var inner = scope
                 inner.inArgument = true
-                if call.name == "each" && i == 1 { inner.inEach = true }
+                if (call.name == "each" || call.name == "repeat") && i == 1 { inner.inEach = true }
                 try validate(argument, inner, info: &info)
             }
         }
@@ -203,7 +204,21 @@ enum TemplateFunctions {
         }),
         // Iteration
         "each": spec(2, 3),
+        "repeat": spec(2, 3),
         "item": spec(0, 0),
+        // Text Blaze parity (docs/development/text-blaze-gap-analysis.md: C1, C2, C4)
+        "note": spec(1, 1, literal: [0], check: { call, info in info.notes.append(call.literal(0) ?? "") }),
+        "error": spec(1, 1),
+        "format": spec(1, 3, literal: [1, 2], check: { call, _ in
+            if let raw = call.literal(1), !raw.isEmpty {
+                guard let p = Int(raw), (0...TemplateLimits.roundPlaces).contains(p) else {
+                    throw TemplateError("{format} places must be a number from 0 to \(TemplateLimits.roundPlaces)")
+                }
+            }
+            if let code = call.literal(2), !code.isEmpty, !Locale.commonISOCurrencyCodes.contains(code.uppercased()) {
+                throw TemplateError("“\(code)” isn't a currency code; use e.g. USD, EUR, INR")
+            }
+        }),
     ]
 
     static func checkDate(_ call: TemplateCall, _ info: inout TemplateCompiler.Info) throws {
@@ -211,10 +226,21 @@ enum TemplateFunctions {
     }
 }
 
+/// One step of a date offset: `+7d`, `<M` (start of month), `>w` (end of week), `>mon` (next Monday).
+enum DateShift: Equatable {
+    case add(Calendar.Component, Int)
+    case start(Calendar.Component)
+    case end(Calendar.Component)
+    /// Weekday 1 (Sunday)…7; `next` is strictly after today, otherwise strictly before.
+    case weekday(Int, next: Bool)
+
+    static let weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+}
+
 /// `FORMAT | OFFSET | TIMEZONE` for date/time, with the single-offset shorthand (`{date:+7d}`).
 struct DateArguments {
     var format = ""
-    var offsets: [(Calendar.Component, Int)] = []
+    var offsets: [DateShift] = []
     var timeZone: TimeZone?
 
     init(_ raw: [String]) throws {
@@ -223,7 +249,7 @@ struct DateArguments {
         if args.count > 0 { format = args[0] }
         if args.count > 1, !args[1].isEmpty {
             guard let parsed = Self.offsets(args[1]) else {
-                throw TemplateError("“\(args[1])” isn't a date offset; use e.g. +7d, -1M, +1y-2d, +90m")
+                throw TemplateError("“\(args[1])” isn't a date offset; use e.g. +7d, -1M, +1y-2d, +90m, <M (start of month), >w (end of week), >mon (next Monday)")
             }
             offsets = parsed
         }
@@ -233,13 +259,26 @@ struct DateArguments {
         }
     }
 
-    /// `(+|-)digits unit` repeated; units y M w d h m. nil if malformed.
-    static func offsets(_ s: String) -> [(Calendar.Component, Int)]? {
-        var result: [(Calendar.Component, Int)] = []
+    /// Steps, applied left to right: `(+|-)digits unit` (units y M w d h m), `<unit`/`>unit` start/end of that period
+    /// (y M w d h), `>mon`…`>sun` next weekday, `<mon`…`<sun` previous weekday. nil if malformed.
+    static func offsets(_ s: String) -> [DateShift]? {
+        var result: [DateShift] = []
         var chars = Substring(s)
         while let sign = chars.first {
-            guard sign == "+" || sign == "-" else { return nil }
             chars = chars.dropFirst()
+            if sign == "<" || sign == ">" {
+                if let day = DateShift.weekdays.firstIndex(where: { chars.lowercased().hasPrefix($0) }) {
+                    result.append(.weekday(day + 1, next: sign == ">"))
+                    chars = chars.dropFirst(3)
+                    continue
+                }
+                let periods: [Character: Calendar.Component] = ["y": .year, "M": .month, "w": .weekOfYear, "d": .day, "h": .hour]
+                guard let unit = chars.first, let component = periods[unit] else { return nil }
+                chars = chars.dropFirst()
+                result.append(sign == "<" ? .start(component) : .end(component))
+                continue
+            }
+            guard sign == "+" || sign == "-" else { return nil }
             let digits = chars.prefix(while: \.isASCII).prefix(while: \.isNumber)
             guard !digits.isEmpty, digits.count <= 6, let value = Int(digits) else { return nil }
             chars = chars.dropFirst(digits.count)
@@ -255,7 +294,7 @@ struct DateArguments {
             case "m": component = .minute
             default: return nil
             }
-            result.append((component, sign == "-" ? -value : value))
+            result.append(.add(component, sign == "-" ? -value : value))
         }
         return result
     }

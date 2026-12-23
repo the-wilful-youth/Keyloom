@@ -220,6 +220,15 @@ struct Evaluator {
             return text(item)
         case "each":
             return text(try each(call))
+        case "repeat":
+            return text(try repeatBody(call))
+        case "note":
+            return text("")
+        case "error": // stops the whole expansion with the author's message (e.g. inside {if}: validation)
+            let message = try argument(call, 0).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw TemplateError(message.isEmpty ? "the snippet stopped with an error" : message, at: call.position)
+        case "format":
+            return text(try formatNumber(call))
         default:
             if let result = try logic(call) { return (.bool(result), nil) }
             return (try arithmetic(call), nil)
@@ -326,6 +335,25 @@ struct Evaluator {
         guard list.count <= TemplateLimits.eachItems else {
             throw TemplateError("{each}: the list has \(list.count) items; the limit is \(TemplateLimits.eachItems)", at: call.position)
         }
+        return try joined(list, call)
+    }
+
+    /// `{repeat:COUNT|BODY|SEPARATOR}`: BODY COUNT times (0…100), `{item}` bound to 1, 2, 3…
+    mutating func repeatBody(_ call: TemplateCall) throws -> String {
+        let raw = try argValue(call, 0)
+        if raw.isMissing { return "" }
+        let count = try number(raw, call)
+        var c = count, whole = Decimal()
+        NSDecimalRound(&whole, &c, 0, .plain)
+        guard count >= 0, count <= Decimal(TemplateLimits.eachItems), count == whole else {
+            throw TemplateError("{repeat} needs a whole number from 0 to \(TemplateLimits.eachItems)", at: call.position)
+        }
+        let n = NSDecimalNumber(decimal: count).intValue
+        return try joined(n == 0 ? [] : (1...n).map(String.init), call)
+    }
+
+    /// BODY (argument 1) once per item with `{item}` bound, joined with SEPARATOR (argument 2), within the output limits.
+    private mutating func joined(_ list: [String], _ call: TemplateCall) throws -> String {
         let separator = list.count > 1 && call.arguments.count > 2 ? try argument(call, 2) : ""
         var out = ""
         var length = 0, units = 0
@@ -366,14 +394,42 @@ struct Evaluator {
         }
     }
 
+    /// `{format:NUMBER|PLACES|CURRENCY}`: grouped digits in the user's locale; PLACES fixed (default: the currency's own,
+    /// else as many as needed, up to 10); rounding half away from zero, like {round}.
+    mutating func formatNumber(_ call: TemplateCall) throws -> String {
+        let raw = try argValue(call, 0)
+        if case .missing = raw { return raw.text }
+        let value = try number(raw, call)
+        let places = (call.literal(1)).flatMap { Int($0) }
+        let currency = call.literal(2).flatMap { $0.isEmpty ? nil : $0.uppercased() }
+        let locale = context.locale
+        let key = "nf|\(locale.identifier)|\(places.map(String.init) ?? "-")|\(currency ?? "-")"
+        let f = DateFormatterCache.shared.formatter(key) { () -> NumberFormatter in
+            let f = NumberFormatter()
+            f.locale = locale
+            f.numberStyle = currency == nil ? .decimal : .currency
+            if let currency { f.currencyCode = currency }
+            f.roundingMode = .halfUp
+            f.usesGroupingSeparator = true
+            if let places { f.minimumFractionDigits = places; f.maximumFractionDigits = places }
+            else if currency == nil { f.minimumFractionDigits = 0; f.maximumFractionDigits = TemplateLimits.roundPlaces }
+            return f
+        }
+        guard let s = f.string(from: NSDecimalNumber(decimal: value)) else {
+            throw TemplateError("{format}: can't format “\(raw.operand)”", at: call.position)
+        }
+        return s
+    }
+
     func formatDate(_ call: TemplateCall, time: Bool) throws -> String {
         let args = try DateArguments(call.arguments.indices.map { call.literal($0) ?? "" })
         let zone = args.timeZone ?? context.timeZone
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
+        calendar.locale = context.locale // first day of the week for <w and >w
         var date = context.now
-        for (component, value) in args.offsets {
-            guard let moved = calendar.date(byAdding: component, value: value, to: date) else {
+        for shift in args.offsets {
+            guard let moved = Self.apply(shift, to: date, in: calendar) else {
                 throw TemplateError("date offset out of range", at: call.position)
             }
             date = moved
@@ -401,6 +457,26 @@ struct Evaluator {
             return f
         }
         return f.string(from: date)
+    }
+}
+
+extension Evaluator {
+    static func apply(_ shift: DateShift, to date: Date, in calendar: Calendar) -> Date? {
+        switch shift {
+        case .add(let component, let value):
+            return calendar.date(byAdding: component, value: value, to: date)
+        case .start(let component):
+            return calendar.dateInterval(of: component, for: date)?.start
+        case .end(let component): // the last second of the period
+            return calendar.dateInterval(of: component, for: date).map { $0.end.addingTimeInterval(-1) }
+        case .weekday(let weekday, let next):
+            // Whole days, so the time of day is kept (and DST doesn't shift it).
+            let today = calendar.startOfDay(for: date)
+            guard let target = calendar.nextDate(after: today, matching: DateComponents(weekday: weekday), matchingPolicy: .nextTime,
+                                                 direction: next ? .forward : .backward),
+                  let days = calendar.dateComponents([.day], from: today, to: target).day else { return nil }
+            return calendar.date(byAdding: .day, value: days, to: date)
+        }
     }
 }
 
