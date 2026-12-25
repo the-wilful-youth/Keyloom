@@ -194,6 +194,8 @@ struct MainWindow: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background { SidebarSelectionSuppressor() }
         .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button { showExamples = true } label: {
@@ -202,14 +204,15 @@ struct MainWindow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DesignSpacing.standard)
                     .padding(.vertical, 10)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .overlay(alignment: .top) { Divider().opacity(0.25) }
+            .overlay(alignment: .top) { Divider().opacity(0.22) }
             .accessibilityLabel("Add from Examples")
             .help("Browse template examples")
         }
-        .navigationSplitViewColumnWidth(min: WorkspaceLayout.sidebarMinimum, ideal: min(216, layout.sidebarMax), max: layout.sidebarMax)
+        .navigationSplitViewColumnWidth(min: WorkspaceLayout.sidebarMinimum, ideal: min(220, layout.sidebarMax), max: layout.sidebarMax)
     }
 
     /// Subtle glass folder hues matching macOS's calm system palette.
@@ -219,24 +222,16 @@ struct MainWindow: View {
     ]
     private static func folderColor(_ index: Int) -> Color { folderPalette[index % folderPalette.count] }
 
-    /// Apple-style sidebar row: miniature Liquid Glass icon badge, label, and quiet right-aligned tabular count.
+    /// Apple-style sidebar row: miniature Liquid Glass icon badge, neutral glass selection pill, and quiet tabular count.
     private func sidebarRow(_ title: String, _ symbol: String, _ item: SidebarItem, tint: Color? = nil) -> some View {
         let count = library.count(item)
         let selected = library.sidebar == item
-        return HStack(spacing: DesignSpacing.small) {
-            SidebarGlassIcon(symbol: symbol, tint: tint ?? Color.accentColor, isSelected: selected)
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: DesignSpacing.extraSmall)
-            if count > 0 {
-                Text("\(count)")
-                    .font(DesignType.secondary.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 1)
-        .tag(item)
+        return SidebarRowView(title: title, symbol: symbol, tint: tint ?? Color.accentColor,
+                              count: count, isSelected: selected)
+            .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .tag(item)
     }
 
     private var snippetList: some View {
@@ -268,7 +263,31 @@ struct MainWindow: View {
                     Spacer(minLength: 0)
                     sortMenu
                 }
-                LibrarySearchField(text: $library.query, prompt: "Search", focusRequest: searchFocus)
+                HStack(spacing: DesignSpacing.small) {
+                    Image(systemName: "magnifyingglass")
+                        .font(DesignType.secondary)
+                        .foregroundStyle(.tertiary)
+                    LibrarySearchField(text: $library.query, prompt: "Search", focusRequest: searchFocus)
+                    if library.query.isEmpty {
+                        Text("⌘F")
+                            .font(DesignType.caption.weight(.medium))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(DesignColor.subtleFill))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(DesignColor.subtleFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(DesignColor.separator.opacity(0.28), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                )
             }
             .padding(.horizontal, DesignSpacing.medium)
             .padding(.top, DesignSpacing.medium)
@@ -330,19 +349,17 @@ struct MainWindow: View {
     @ViewBuilder private var emptyList: some View {
         if !library.query.isEmpty {
             ContentUnavailableView.search(text: library.query)
-        } else if library.snippets.isEmpty {
-            EmptyState(title: "A few keys. Endless possibilities.", symbol: "text.badge.plus",
-                       description: "Create a snippet for something you type often.") {
-                Button("New Snippet") { request(.newSnippet(folder: currentFolder)) }
-                Button("Browse Examples") { showExamples = true }
-            }
-        } else if case .folder = library.sidebar {
-            EmptyState(title: "Empty Folder", symbol: "folder",
-                       description: "Create a snippet here, or move one in with Move to in its context menu.") {
-                Button("New Snippet in Folder") { request(.newSnippet(folder: currentFolder)) }
-            }
         } else {
-            EmptyState(title: "Nothing Here", symbol: "tray", description: "No snippets match this filter.") {}
+            VStack(spacing: DesignSpacing.extraSmall) {
+                Text(library.snippets.isEmpty ? "No snippets yet" : "Nothing in \(listTitle)")
+                    .font(DesignType.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text(library.snippets.isEmpty ? "Press ⌘N to create your first one." : "Try another filter or add a snippet here.")
+                    .font(DesignType.secondary)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(DesignSpacing.large)
         }
     }
 
@@ -362,8 +379,11 @@ struct MainWindow: View {
                           inspectorMaxWidth: layout.inspectorMax)
                 .id(ObjectIdentifier(editor))
         } else {
-            EmptyState(title: "Select a Snippet", symbol: "character.cursor.ibeam",
-                       description: "Choose a snippet to edit, or press \(KeyboardShortcutIndicator(shortcut: .newSnippet).notation) to create one.") {}
+            WelcomeDetailPane(
+                isLibraryEmpty: library.snippets.isEmpty,
+                onNewSnippet: { request(.newSnippet(folder: currentFolder)) },
+                onBrowseExamples: { showExamples = true }
+            )
         }
     }
 
@@ -651,6 +671,106 @@ struct AgentStatusPill: View {
     }
 }
 
+private struct SidebarRowView: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let count: Int
+    let isSelected: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: DesignSpacing.small) {
+            SidebarGlassIcon(symbol: symbol, tint: tint, isSelected: isSelected)
+            Text(title)
+                .font(isSelected ? DesignType.listTitle : DesignType.body)
+                .foregroundStyle(isSelected ? DesignColor.primary : DesignColor.primary.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: DesignSpacing.extraSmall)
+            if count > 0 {
+                Text("\(count)")
+                    .font(DesignType.secondary.monospacedDigit())
+                    .foregroundStyle(isSelected ? DesignColor.primary.opacity(0.85) : DesignColor.secondary)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background { SidebarGlassRowBackground(isSelected: isSelected, isHovered: isHovered) }
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Calm, cohesive empty/welcome detail pane — replaces competing side-by-side empty states.
+private struct WelcomeDetailPane: View {
+    let isLibraryEmpty: Bool
+    let onNewSnippet: () -> Void
+    let onBrowseExamples: () -> Void
+
+    var body: some View {
+        VStack(spacing: DesignSpacing.large) {
+            SidebarGlassIcon(symbol: isLibraryEmpty ? "sparkles" : "character.cursor.ibeam",
+                             tint: .accentColor, size: 52, isSelected: false)
+
+            VStack(spacing: DesignSpacing.small) {
+                Text(isLibraryEmpty ? "Ready when you type" : "Select a snippet")
+                    .font(DesignType.windowHeading)
+                    .foregroundStyle(.primary)
+                Text(isLibraryEmpty
+                     ? "Create your first shortcut or start from a built-in template example."
+                     : "Pick a snippet from the list to edit, or create a new one.")
+                    .font(DesignType.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+            }
+
+            HStack(spacing: DesignSpacing.medium) {
+                Button(action: onNewSnippet) {
+                    Label("New Snippet", systemImage: "plus")
+                }
+                .glassButtonStyle(.primary)
+                .controlSize(.large)
+
+                Button("Browse Examples", action: onBrowseExamples)
+                    .glassButtonStyle(.secondary)
+                    .controlSize(.large)
+            }
+
+            HStack(spacing: DesignSpacing.medium) {
+                shortcutHint("⌘N", "New snippet")
+                shortcutHint("⌘F", "Search")
+                shortcutHint(";sig", "Type anywhere")
+            }
+            .padding(.top, DesignSpacing.small)
+        }
+        .padding(DesignSpacing.extraLarge)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func shortcutHint(_ key: String, _ label: String) -> some View {
+        VStack(spacing: 6) {
+            Text(key)
+                .font(DesignType.shortcutCompact.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(DesignColor.subtleFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(DesignColor.separator.opacity(0.35), lineWidth: 0.5)
+                )
+            Text(label)
+                .font(DesignType.caption)
+                .foregroundStyle(.tertiary)
+        }
+    }
+}
+
 /// The production app icon (onboarding, About).
 enum Brand {
     /// Read from the bundle's AppIcon.icns, not `NSApp.applicationIconImage`: that asks LaunchServices, and
@@ -679,6 +799,9 @@ struct LibrarySearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = prompt
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
         field.setAccessibilityLabel("Search snippets")
         field.delegate = context.coordinator
         field.target = context.coordinator
