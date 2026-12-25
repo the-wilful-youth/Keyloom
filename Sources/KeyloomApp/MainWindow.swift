@@ -264,9 +264,6 @@ struct MainWindow: View {
                     sortMenu
                 }
                 HStack(spacing: DesignSpacing.small) {
-                    Image(systemName: "magnifyingglass")
-                        .font(DesignType.secondary)
-                        .foregroundStyle(.tertiary)
                     LibrarySearchField(text: $library.query, prompt: "Search", focusRequest: searchFocus)
                     if library.query.isEmpty {
                         Text("⌘F")
@@ -591,11 +588,13 @@ struct SnippetRow: View {
                         .foregroundStyle(foreground.secondary)
                         .fixedSize()
                 }
-                Text(snippet.shortcut)
-                    .font(DesignType.shortcutCompact)
-                    .foregroundStyle(foreground.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
+                if snippet.name != snippet.shortcut {
+                    Text(snippet.shortcut)
+                        .font(DesignType.shortcutCompact)
+                        .foregroundStyle(foreground.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
             HStack(spacing: 5) {
                 if snippet.isTemplate {
