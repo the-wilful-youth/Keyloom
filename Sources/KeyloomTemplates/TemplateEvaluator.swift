@@ -72,7 +72,16 @@ public enum TemplateEngine {
         var evaluator = Evaluator(context: context, fields: fields, placeholders: missingFields == .placeholder)
         if let shortcut { evaluator.stack = [shortcut] }
         let (text, cursor) = try evaluator.sequence(template.nodes, cursorAllowed: true)
-        return TemplateOutput(text: text, cursorFromEnd: cursor.map { evaluator.length(of: text) - $0 })
+        return TemplateOutput(text: text, cursorFromEnd: cursor.map { charactersAfter(utf16Offset: $0, in: text) })
+    }
+
+    /// Characters from a UTF-16 offset to the end; an offset inside a character (pieces that merged into one grapheme,
+    /// such as two flag halves) counts that whole character, so the cursor lands before it.
+    static func charactersAfter(utf16Offset: Int, in text: String) -> Int {
+        let target = String.Index(utf16Offset: utf16Offset, in: text)
+        var i = text.endIndex, n = 0
+        while i > target { text.formIndex(before: &i); n += 1 }
+        return n
     }
 }
 
@@ -103,14 +112,13 @@ struct Evaluator {
         deadline = context.clock() + UInt64(TemplateLimits.evaluationSeconds * 1e9)
     }
 
-    func length(of s: String) -> Int { s.count }
-
     /// Longer than the output limits in characters or UTF-16 units (S-02).
     static func tooLong(_ s: String) -> Bool {
         s.utf16.count > TemplateLimits.outputUTF16 || s.count > TemplateLimits.outputLength
     }
 
-    /// Evaluates a node sequence. Returns the text and, if `{cursor}` occurred (only where allowed), its character index.
+    /// Evaluates a node sequence. Returns the text and, if `{cursor}` occurred (only where allowed), its UTF-16 offset
+    /// (pieces may merge into one grapheme when joined, so character counts of the pieces don't add up).
     mutating func sequence(_ nodes: [TemplateNode], cursorAllowed: Bool) throws -> (String, Int?) {
         var out = ""
         var count = 0, units = 0
@@ -130,12 +138,12 @@ struct Evaluator {
             case .call(let call) where call.name == "cursor":
                 guard cursorAllowed else { throw TemplateError("{cursor} can't be inside another function", at: call.position) }
                 guard cursor == nil else { throw TemplateError("{cursor} can be used only once", at: call.position) }
-                cursor = count
+                cursor = units
             case .call(let call):
                 let (value, nestedCursor) = try evaluate(call, cursorAllowed: cursorAllowed && cursor == nil)
                 if let nestedCursor {
                     guard cursor == nil else { throw TemplateError("{cursor} can be used only once", at: call.position) }
-                    cursor = count + nestedCursor
+                    cursor = units + nestedCursor
                 }
                 let text = value.text
                 try append(text, text.count)
@@ -170,6 +178,11 @@ struct Evaluator {
         }
         if conditionMode, !TemplateFunctions.conditionFunctions.contains(call.name) {
             throw TemplateError("{\(call.name)} can't be used in a field condition", at: call.position)
+        }
+        // Condition sources may be uncompiled (IPC), so the arity compile() enforces is re-checked before indexing arguments.
+        if conditionMode, let spec = TemplateFunctions.registry[call.name],
+           !(spec.minArguments...spec.maxArguments).contains(call.arguments.count) {
+            throw TemplateError("{\(call.name)} \(spec.arityDescription)", at: call.position)
         }
         let locale = context.locale
         func text(_ s: String) -> (Value, Int?) { (.text(s), nil) }

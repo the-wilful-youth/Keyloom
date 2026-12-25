@@ -334,9 +334,9 @@ extension TemplateNode {
         for node in nodes {
             switch node {
             case .text(let t):
-                for c in t {
-                    if "{}|\\".contains(c) { s.append("\\") }
-                    s.append(c)
+                for c in t.unicodeScalars { // per scalar, as the parser reads them
+                    if "{}|\\".unicodeScalars.contains(c) { s.append("\\") }
+                    s.unicodeScalars.append(c)
                 }
             case .call(let call):
                 s += "{" + call.name
