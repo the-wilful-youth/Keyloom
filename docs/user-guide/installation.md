@@ -1,6 +1,6 @@
 # Installing Keyloom
 
-Keyloom 1.0.0 is the current release ([release notes](../releases/1.0.0.md)); 1.1.0 is in preparation and not yet published ([draft notes](../releases/1.1.0.md)). It is open source and **not notarised by Apple** (no paid Developer ID), so macOS asks you to approve the first launch yourself.
+Keyloom 1.1.0 is the current release ([release notes](../releases/1.1.0.md)); 1.1.1 is in preparation and not yet published ([draft notes](../releases/1.1.1.md)). It is open source and **not notarised by Apple** (no paid Developer ID), so macOS asks you to approve the first launch yourself.
 
 ## Supported macOS versions
 

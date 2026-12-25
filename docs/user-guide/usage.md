@@ -2,7 +2,7 @@
 
 Keyloom replaces short abbreviations with longer text as you type, in any app. Type `;sig` and it becomes your signature. Everything stays on your Mac unless you turn on sync.
 
-> **Current download: 1.0.0 (build 25).** This page describes the current source (1.1.0, build 26, not yet built or published); the File menu, automatic backups and the new template functions are not in 1.0.0. Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status).
+> **Current download: 1.1.0 (build 26).** This page describes the current source (1.1.1, build 27, not yet built or published); the refreshed main window and editor are not in 1.1.0. Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status).
 
 Contents: [Install](#install) · [First run](#first-run) · [Menu bar](#menu-bar) · [Snippets](#snippets) · [Folders](#folders) · [Triggers](#triggers) · [Templates](#templates) · [Forms](#forms-and-workflows) · [Pause and exclusions](#pause-and-exclusions) · [Import, export, backup](#import-export-and-backup) · [Sync](#sync) · [Updates](#updates) · [Command line](#command-line) · [Uninstall](#uninstall)
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom 1.0.0 is the current release ([release notes](../releases/1.0.0.md)). 1.1.0 is in preparation and not yet runtime-tested ([draft notes](../releases/1.1.0.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
+Keyloom 1.1.0 is the current release ([release notes](../releases/1.1.0.md)). 1.1.1 is in preparation and not yet runtime-tested ([draft notes](../releases/1.1.1.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
