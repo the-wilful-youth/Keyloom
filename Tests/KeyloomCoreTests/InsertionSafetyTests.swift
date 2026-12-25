@@ -37,26 +37,36 @@ private let matched = InsertionContext(typingGeneration: 7, frontPID: 100, body:
     #expect(idx.body(for: "/missing") == nil)
 }
 
-@Test func exclusionsResolveOncePerTargetChangeAndNeverWhenEmpty() {
+@Test func exclusionsResolveOncePerTargetChange() {
     var calls = 0
     let resolve: (Int64) -> String? = { calls += 1; return $0 == 1 ? "com.example.secret" : "com.example.other" }
     var ex = AppExclusions()
     func excluded(_ pid: Int64, _ r: (Int64) -> String? = resolve) -> Bool { ex.isExcluded(pid: pid, resolve: r) }
     #expect(!excluded(1))
-    #expect(calls == 0) // nothing excluded: no lookup at all
+    #expect(calls == 1)
 
     ex.excludedBundleIDs = ["com.example.secret"]
     #expect(excluded(1))
     #expect(excluded(1))
-    #expect(calls == 1) // cached while the target stays the same
+    #expect(calls == 2) // cached while the target stays the same
     #expect(!excluded(2))
     #expect(excluded(1))
-    #expect(calls == 3)
+    #expect(calls == 4)
 
     ex.excludedBundleIDs = ["com.example.other"] // a new list invalidates the cache
     #expect(!excluded(1))
-    #expect(calls == 4)
+    #expect(calls == 5)
     #expect(!excluded(3, { _ in nil })) // unresolvable process: not excluded
+}
+
+@Test func keyloomAppIsAlwaysExcluded() {
+    // D-IPC-9: typing ";sig2" into Keyloom's own Shortcut field must not expand ";sig" there.
+    var ex = AppExclusions()
+    func excluded(_ pid: Int64, _ id: String) -> Bool { ex.isExcluded(pid: pid, resolve: { _ in id }) }
+    #expect(excluded(7, "com.keyloom.app"))
+    ex.excludedBundleIDs = ["com.example.secret"]
+    #expect(excluded(7, "com.keyloom.app"))
+    #expect(!excluded(8, "com.keyloom.agent"))
 }
 
 @Test func appBundlePathIsInnermostApp() {
