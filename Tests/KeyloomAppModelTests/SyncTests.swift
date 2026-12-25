@@ -74,6 +74,8 @@ private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
     try SyncSettings(folder: NSTemporaryDirectory(), enabled: true).save(storeURL: url)
     let c = SyncCoordinator(storeURL: url, keys: InMemoryKeyStore(), makeRunner: { _, _, _ in runner },
                             makeWatcher: { _ in nil }, notifies: false)
+    let fixedNow = Date(timeIntervalSince1970: 1_000_000)
+    c.now = { fixedNow }
     c.requestSync()
     await c.waitUntilIdle()
     #expect(!c.localChangeNotified()) // our own post after applying: ignored

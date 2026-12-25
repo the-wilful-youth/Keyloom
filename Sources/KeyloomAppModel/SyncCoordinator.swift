@@ -119,6 +119,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var ignoreChangesUntil = Date.distantPast
     /// The local change journal's end when `ignoreChangesUntil` was set: a write past it is not our own echo.
     @ObservationIgnored private var sequenceAtIgnore: Int64 = 0
+    /// Clock used for the echo quiet window; overridden in tests so slow CI runners can't expire the 1 s window.
+    @ObservationIgnored var now: () -> Date = Date.init
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var maintainingDatabase = false
     /// What sync looked like when maintenance began; the database found afterwards must match it before sync resumes.
@@ -200,7 +202,7 @@ public final class SyncCoordinator {
     /// A local write (app, CLI) or our own post after applying remote changes; true when a sync was scheduled.
     @discardableResult
     func localChangeNotified() -> Bool {
-        if Date() <= ignoreChangesUntil, latestLocalSequence() <= sequenceAtIgnore { return false }
+        if now() <= ignoreChangesUntil, latestLocalSequence() <= sequenceAtIgnore { return false }
         schedule(after: Self.writeDebounce)
         return true
     }
@@ -266,7 +268,7 @@ public final class SyncCoordinator {
         }
         if r.applied > 0 || r.conflicts > 0 {
             sequenceAtIgnore = latestLocalSequence()
-            ignoreChangesUntil = Date().addingTimeInterval(1)
+            ignoreChangesUntil = now().addingTimeInterval(1)
             if notifies { ChangeNotification.post() } // the agent and open windows reload
         }
         refresh()
