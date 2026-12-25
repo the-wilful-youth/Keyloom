@@ -67,6 +67,48 @@ private func isolatedModel() throws -> AppModel {
     #expect(e.draft.folderID == home.id && e.save(in: lib) && lib.snippet(s.id)?.content == "mine")
 }
 
+@MainActor @Test func deletingTheOpenSnippetsFolderKeepsACleanEditorClean() throws {
+    let lib = try openLibrary()
+    let work = try lib.createFolder("Work")
+    let s = try lib.save(Snippet(name: "A", shortcut: ";a", content: "one", folderID: work.id), isNew: true)
+    let clean = EditorModel(snippet: s, isNew: false)
+    let fresh = EditorModel.newSnippet(folderID: work.id, trigger: .immediate)
+    let moved = EditorModel(snippet: try lib.save(Snippet(name: "B", shortcut: ";b", content: "b"), isNew: true), isNew: false)
+    moved.draft.folderID = work.id; moved.draft.content = "edited"             // unsaved edits, one picks the folder
+    try lib.deleteFolder(work.id)
+    for e in [clean, fresh, moved] { e.folderDeleted(work.id) }
+    #expect(!clean.isDirty && clean.draft.folderID == work.id)                 // left for the clean-editor reload
+    #expect(!fresh.isDirty && fresh.draft.folderID == nil)
+    #expect(moved.isDirty && moved.draft.folderID == nil && moved.save(in: lib))
+    let reloaded = EditorModel(snippet: try #require(lib.snippet(s.id)), isNew: false) // what refreshCleanEditor does
+    reloaded.draft.content = "two"
+    #expect(reloaded.save(in: lib) && lib.snippet(s.id)?.folderID == nil)
+}
+
+@MainActor @Test func unsavedEditsToASnippetDeletedElsewhereCanBeSavedAsNew() throws {
+    let lib = try openLibrary([Snippet(name: "A", shortcut: ";a", content: "one")])
+    let s = lib.snippets[0]
+    let e = EditorModel(snippet: s, isNew: false)
+    e.draft.content = "mine"
+    try SnippetStore(url: lib.storeURL).delete(id: s.id)                       // CLI, sync or restore
+    lib.reload()
+    #expect(!e.save(in: lib) && e.isNew && e.isDirty && e.draft.content == "mine")
+    #expect(e.saveError?.contains("deleted elsewhere") == true && e.snippetID == e.draft.id && e.draft.id != s.id)
+    #expect(e.canSave(in: lib) && e.save(in: lib) && !e.isNew)
+    #expect(lib.snippets.map(\.content) == ["mine"] && lib.snippets[0].shortcut == ";a")
+}
+
+@MainActor @Test func previewCountersComeFromTheLoadedLibrary() throws {
+    let lib = try openLibrary()
+    let store = try SnippetStore(url: lib.storeURL)
+    try store.setCounter("inv", to: 4)
+    #expect(lib.peekCounter("inv") == 1)                                       // no database read per preview
+    lib.reload()                                                               // the agent's change notification
+    #expect(lib.peekCounter("inv") == 5 && lib.peekCounter("other") == 1)
+    lib.close()
+    #expect(lib.peekCounter("inv") == 1)
+}
+
 @MainActor @Test func rebaseKeepsTheUsersOwnChoiceOnTheSameField() throws {
     let lib = try openLibrary([Snippet(name: "A", shortcut: ";a", content: "x")])
     let s = lib.snippets[0]

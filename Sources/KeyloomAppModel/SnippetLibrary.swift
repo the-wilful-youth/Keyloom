@@ -75,6 +75,8 @@ public final class SnippetLibrary {
     public private(set) var snippets: [Snippet] = []
     public private(set) var folders: [Folder] = []
     public private(set) var variables: [String: String] = [:]
+    /// Counter values as of the last reload (the agent's increments post a change, which reloads), for previews.
+    private var counters: [String: Int] = [:]
     public private(set) var loadError: String?
     /// Sidebar badge counts, refreshed with `snippets` (SidebarItem.counts).
     public private(set) var counts: [SidebarItem: Int] = [:]
@@ -146,6 +148,7 @@ public final class SnippetLibrary {
         counts = [:]
         folders = []
         variables = [:]
+        counters = [:]
     }
 
     /// The connection, reopened when the file at `storeURL` is no longer the one it was opened on (restore, repair,
@@ -175,6 +178,7 @@ public final class SnippetLibrary {
                 counts = SidebarItem.counts(snippets)
                 folders = try store.folders()
                 variables = try store.variables()
+                counters = Dictionary(((try? store.counters()) ?? []).map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a })
             }
             if case .folder(let id) = sidebar, folder(id) == nil { sidebar = .all }
             loadError = nil
@@ -245,7 +249,7 @@ public final class SnippetLibrary {
 
     /// Would-be next value of a counter (never writes); for previews.
     public func peekCounter(_ name: String) -> Int {
-        ((try? withStore { try $0.counterValue(name) }) ?? 0) + 1
+        (counters[name] ?? 0) + 1
     }
 
     private func didWrite() {

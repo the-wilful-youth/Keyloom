@@ -10,9 +10,9 @@ public final class EditorModel {
     public private(set) var isNew: Bool
     public private(set) var original: Snippet
     public var draft: Snippet
-    /// The edited snippet's id (draft.id never changes for one editor). Unobserved, so selection and view identity
-    /// don't depend on the draft and an editor keystroke doesn't re-render the whole window.
-    @ObservationIgnored public let snippetID: UUID
+    /// The edited snippet's id (draft.id changes only when a snippet deleted elsewhere becomes a new one on save).
+    /// Unobserved, so selection and view identity don't depend on the draft and an editor keystroke doesn't re-render the whole window.
+    @ObservationIgnored public private(set) var snippetID: UUID
     public var saveError: String?
     /// Preview with live values (real clipboard, real randomness) instead of samples; set only by an explicit user action.
     public var livePreview = false
@@ -149,6 +149,16 @@ public final class EditorModel {
             isNew = false
             saveError = nil
             return true
+        } catch StoreError.notFound where !isNew {
+            // Deleted elsewhere (CLI, sync, restore): keep the work as a new snippet. A new id, because the tombstone keeps the old one.
+            let copy = Snippet(name: draft.name, shortcut: draft.shortcut, content: draft.content, description: draft.description,
+                               folderID: draft.folderID, isTemplate: draft.isTemplate, trigger: draft.trigger, enabled: draft.enabled)
+            original = copy
+            draft = copy
+            snippetID = copy.id
+            isNew = true
+            isDuplicate = true // unsaved work, so it stays dirty and savable
+            saveError = "This snippet was deleted elsewhere. Save again to recreate it with your changes."
         } catch {
             saveError = UserMessage.text(for: error) // a revision conflict says "changed elsewhere … Revert"
         }
@@ -166,6 +176,13 @@ public final class EditorModel {
         keep(\.isTemplate); keep(\.trigger); keep(\.enabled)
         original = current
         draft = merged
+    }
+
+    /// This window deleted folder `id`; the picker can't show it. A new or edited draft leaves it. A clean editor of a
+    /// stored snippet is left untouched, so it stays clean and reloads the stored (now unfiled) version.
+    public func folderDeleted(_ id: UUID) {
+        if isNew, original.folderID == id { original.folderID = nil }
+        if draft.folderID == id, isNew || isDirty { draft.folderID = nil }
     }
 
     public func revert(from library: SnippetLibrary) {
