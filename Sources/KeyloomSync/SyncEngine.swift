@@ -124,6 +124,8 @@ public final class SyncEngine {
                 if let data = try transport.readManifest(deviceID: id) {
                     let (keyID, manifest) = try SyncManifest.open(data, deviceID: id, keyring: keyring, limits: limits)
                     if keyID == keyring.currentKeyID, keyring.mergeRetired(manifest.retiredKeys) { try keys.save(keyring) }
+                    // Caught up with a manifest sealed with a newer epoch: everything the peer writes from now on uses it.
+                    if keyID > peer.keyEpoch, manifest.latestSequence <= peer.lastSequence { peer.keyEpoch = keyID; dirty = true }
                     if manifest.latestSequence < peer.lastSequence {
                         result.issues.append(SyncIssue(deviceID: id, error: .manifestRollback(
                             deviceID: id, manifest: manifest.latestSequence, lastApplied: peer.lastSequence)))
@@ -169,8 +171,13 @@ public final class SyncEngine {
         guard header.previous <= peer.lastSequence else {
             throw SyncError.gap(deviceID: peer.deviceID, lastApplied: peer.lastSequence, bundlePrevious: header.previous)
         }
+        // Devices never downgrade their key, so a later bundle under an older epoch was forged by a removed Mac.
+        guard header.keyID >= peer.keyEpoch else {
+            throw SyncError.retiredKey(deviceID: peer.deviceID, keyID: header.keyID, peerEpoch: peer.keyEpoch)
+        }
         var synced: [SyncRecord] = []
-        for record in records {
+        // Folders first: a snippet filed in a folder created in the same bundle must find it (else it lands unfiled).
+        for record in records.filter({ $0.kind == .folder }) + records.filter({ $0.kind != .folder }) {
             switch try store.applyRemote(record) {
             case .applied: result.applied += 1; synced.append(record)
             case .unchanged: result.unchanged += 1; synced.append(record)
@@ -180,6 +187,7 @@ public final class SyncEngine {
         }
         for record in synced { try store.markSynced(record) }
         peer.lastSequence = header.sequence
+        peer.keyEpoch = max(peer.keyEpoch, header.keyID)
         peer.lastSeen = now()
         try store.upsertPeer(peer)
     }

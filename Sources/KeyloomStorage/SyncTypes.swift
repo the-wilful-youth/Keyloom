@@ -70,8 +70,12 @@ public struct SyncPeer: Equatable, Sendable {
     public var lastSequence: Int64
     public var lastSeen: Date?
     public var removed: Bool
+    /// Newest sync key epoch this peer is known to have adopted (0 = unknown). Its later bundles sealed with an older
+    /// epoch can only come from a removed Mac. Never moves backwards.
+    public var keyEpoch: UInt32
 
-    public init(deviceID: String, name: String, lastSequence: Int64, lastSeen: Date?, removed: Bool) {
+    public init(deviceID: String, name: String, lastSequence: Int64, lastSeen: Date?, removed: Bool, keyEpoch: UInt32 = 0) {
         self.deviceID = deviceID; self.name = name; self.lastSequence = lastSequence; self.lastSeen = lastSeen; self.removed = removed
+        self.keyEpoch = keyEpoch
     }
 }

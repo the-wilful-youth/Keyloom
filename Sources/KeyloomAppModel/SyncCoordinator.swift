@@ -117,6 +117,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var changeToken: Int32 = 0
     @ObservationIgnored private var listening = false
     @ObservationIgnored private var ignoreChangesUntil = Date.distantPast
+    /// The local change journal's end when `ignoreChangesUntil` was set: a write past it is not our own echo.
+    @ObservationIgnored private var sequenceAtIgnore: Int64 = 0
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var maintainingDatabase = false
     /// What sync looked like when maintenance began; the database found afterwards must match it before sync resumes.
@@ -180,10 +182,7 @@ public final class SyncCoordinator {
         if notifies, !listening {
             // Local writes (app, CLI) post this; our own posts after applying remote changes are ignored briefly.
             notify_register_dispatch(ChangeNotification.snippetsChanged, &changeToken, .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, Date() > self.ignoreChangesUntil else { return }
-                    self.schedule(after: Self.writeDebounce)
-                }
+                MainActor.assumeIsolated { _ = self?.localChangeNotified() }
             }
             listening = true
         }
@@ -196,6 +195,20 @@ public final class SyncCoordinator {
         debounce?.cancel()
         debounce = nil
         if listening { notify_cancel(changeToken); listening = false }
+    }
+
+    /// A local write (app, CLI) or our own post after applying remote changes; true when a sync was scheduled.
+    @discardableResult
+    func localChangeNotified() -> Bool {
+        if Date() <= ignoreChangesUntil, latestLocalSequence() <= sequenceAtIgnore { return false }
+        schedule(after: Self.writeDebounce)
+        return true
+    }
+
+    private func latestLocalSequence() -> Int64 {
+        guard let store = try? SnippetStore(url: storeURL) else { return .max } // unreadable: sync rather than drop
+        defer { store.close() }
+        return (try? store.latestLocalSequence()) ?? .max
     }
 
     /// One-shot delay that restarts on each new event, so a burst becomes one request.
@@ -251,9 +264,10 @@ public final class SyncCoordinator {
             if failure == nil, r.issues.isEmpty { s.lastSuccess = s.lastAttempt }
             try? s.save(storeURL: storeURL)
         }
-        if r.applied > 0 || r.conflicts > 0, notifies {
+        if r.applied > 0 || r.conflicts > 0 {
+            sequenceAtIgnore = latestLocalSequence()
             ignoreChangesUntil = Date().addingTimeInterval(1)
-            ChangeNotification.post() // the agent and open windows reload
+            if notifies { ChangeNotification.post() } // the agent and open windows reload
         }
         refresh()
         isRunning = false

@@ -49,15 +49,16 @@ public enum AutoBackup {
     public static func run(into folder: URL, keep: Int, now: Date = Date(), storeURL: URL = SnippetStore.defaultURL()) throws -> URL {
         let target = folder.appendingPathComponent(fileName(at: now))
         try ArchiveService.backup(to: target, includeSensitiveVariables: false, storeURL: storeURL)
-        try prune(folder, keep: keep)
+        try prune(folder, keep: keep, sparing: target.lastPathComponent)
         return target
     }
 
     /// Deletes the oldest auto-backups beyond `keep` (at least one is always kept). Never follows or deletes symlinks.
+    /// `sparing` (the file just written) counts first: after the clock is set back its name sorts oldest.
     @discardableResult
-    static func prune(_ folder: URL, keep: Int) throws -> [URL] {
+    static func prune(_ folder: URL, keep: Int, sparing: String? = nil) throws -> [URL] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        let ours = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
+        var ours = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
             .filter { url in
                 let name = url.lastPathComponent
                 guard name.hasPrefix(prefix), name.hasSuffix(suffix),
@@ -65,6 +66,7 @@ public enum AutoBackup {
                 return v.isRegularFile == true && v.isSymbolicLink != true
             }
             .sorted { $0.lastPathComponent > $1.lastPathComponent } // newest first
+        if let i = ours.firstIndex(where: { $0.lastPathComponent == sparing }) { ours.insert(ours.remove(at: i), at: 0) }
         let excess = Array(ours.dropFirst(max(1, keep)))
         for url in excess { try FileManager.default.removeItem(at: url) }
         return excess

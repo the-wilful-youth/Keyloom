@@ -35,11 +35,12 @@ private final class FakeRunner: SyncRunner, @unchecked Sendable {
     var moreRuns: Int
     let gate = DispatchSemaphore(value: 0)
     var blockFirst: Bool
-    init(blockFirst: Bool, moreRuns: Int = 0) { self.blockFirst = blockFirst; self.moreRuns = moreRuns }
+    let applied: Int
+    init(blockFirst: Bool, moreRuns: Int = 0, applied: Int = 0) { self.blockFirst = blockFirst; self.moreRuns = moreRuns; self.applied = applied }
     func runOnce() throws -> SyncSummary {
         lock.lock(); runs += 1; let first = runs == 1; let more = moreRuns > 0; moreRuns -= 1; lock.unlock()
         if first && blockFirst { gate.wait() }
-        return SyncSummary(applied: 0, hasMore: more)
+        return SyncSummary(applied: applied, hasMore: more)
     }
     func rotateKey() throws -> String { "code" }
     func removeDevice(_ deviceID: String) throws -> String { "code" }
@@ -65,6 +66,21 @@ private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
     await c.waitUntilIdle()
     #expect(runner.runs == 2 && c.runCount == 2 && !c.isRunning)
     #expect(c.settings?.lastSuccess != nil && c.settings?.lastError == nil)
+}
+
+@MainActor @Test func localWriteRightAfterAnApplyingRunStillSchedulesASync() async throws {
+    let runner = FakeRunner(blockFirst: false, applied: 1)
+    let url = try tempStore()
+    try SyncSettings(folder: NSTemporaryDirectory(), enabled: true).save(storeURL: url)
+    let c = SyncCoordinator(storeURL: url, keys: InMemoryKeyStore(), makeRunner: { _, _, _ in runner },
+                            makeWatcher: { _ in nil }, notifies: false)
+    c.requestSync()
+    await c.waitUntilIdle()
+    #expect(!c.localChangeNotified()) // our own post after applying: ignored
+    let store = try SnippetStore(url: url)
+    try store.insert(Snippet(name: "T", shortcut: ";t", content: "x")) // a save inside the 1 s quiet window
+    store.close()
+    #expect(c.localChangeNotified())
 }
 
 @MainActor @Test func databaseMaintenanceDrainsSyncAndSuppressesNewWriters() async throws {

@@ -245,6 +245,36 @@ private func sync(_ devices: Device..., rounds: Int = 1) throws -> [SyncRunResul
     #expect(r.issues.isEmpty && a.db.text("z") == nil)
 }
 
+/// A removed Mac still holds the old key. Once a peer is known to use the new epoch, an old-epoch bundle planted in its
+/// folder (huge sequence, previous 0) is rejected: no forged record, and the peer's real later edits still apply.
+@Test func removedDeviceCannotForgeOldEpochBundlesForAPeerOnTheNewKey() throws {
+    let folder = makeTempFolder()
+    let d = try pair(["A", "B", "C"], folder: folder)
+    let (a, b, c) = (d[0], d[1], d[2])
+    b.db.edit("x", "from B")
+    try sync(b, a, c)
+
+    let code = try a.engine.removeDevice("C")
+    try b.keys.save(try #require(try b.keys.load()).adopting(recoveryCode: code))
+    try sync(b, a) // B writes a new-epoch manifest; A, caught up, learns B uses epoch 2
+    #expect(a.peer("B")?.keyEpoch == 2)
+    let applied = try #require(a.peer("B")).lastSequence
+
+    let forged = SyncRecord(kind: .snippet, id: "evil", revision: 1, modifiedAt: Date(), deviceID: "B", deleted: false,
+                            payload: Data("forged".utf8))
+    try c.transport.writeBundle(try SyncBundle.encode(records: [forged], deviceID: "B", sequence: 999_999_999, previous: 0,
+                                                      createdAt: Date(), keyring: try #require(try c.keys.load())),
+                                deviceID: "B", sequence: 999_999_999)
+    var r = try a.engine.syncOnce()
+    #expect(r.issues.contains(SyncIssue(deviceID: "B", error: .retiredKey(deviceID: "B", keyID: 1, peerEpoch: 2))))
+    #expect(a.db.text("evil") == nil && a.peer("B")?.lastSequence == applied)
+
+    b.db.edit("y", "real edit")
+    try sync(b)
+    r = try a.engine.syncOnce()
+    #expect(a.db.text("y") == "real edit" && a.db.text("evil") == nil)
+}
+
 @Test func syncWithoutKeysFails() throws {
     let db = FakeDatabase("A")
     let engine = SyncEngine(store: db, transport: FolderTransport(url: makeTempFolder()), keys: InMemoryKeyStore())

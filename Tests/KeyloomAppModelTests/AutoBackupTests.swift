@@ -64,6 +64,15 @@ private func database() throws -> URL {
     for f in files { #expect(try ArchiveService.inspectBackup(at: f).snippets == 1) }
 }
 
+@Test func runAfterTheClockWasSetBackKeepsTheNewBackup() throws {
+    let db = try database()
+    let dir = try tempDir("backups")
+    for i in 1...2 { try Data("x".utf8).write(to: dir.appendingPathComponent(AutoBackup.fileName(at: Date(timeIntervalSince1970: 3_000_000 + Double(i))))) }
+    let new = try AutoBackup.run(into: dir, keep: 2, now: Date(timeIntervalSince1970: 1_000_000), storeURL: db)
+    let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    #expect(left.count == 2 && left.contains(new.lastPathComponent))
+}
+
 @MainActor @Test func schedulerRunsOnlyWhenDueAndRecordsTheTime() async throws {
     let db = try database()
     let dir = try tempDir("backups")

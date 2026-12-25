@@ -23,6 +23,8 @@ public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
     case gap(deviceID: String, lastApplied: Int64, bundlePrevious: Int64)
     /// An authentic but older manifest (or a peer re-exporting): state is not rolled back.
     case manifestRollback(deviceID: String, manifest: Int64, lastApplied: Int64)
+    /// A bundle sealed with an older key epoch than the device already uses: written by a removed Mac.
+    case retiredKey(deviceID: String, keyID: UInt32, peerEpoch: UInt32)
     case keyIDCollision(UInt32)
     case transport(String)
     case database(String)
@@ -44,6 +46,7 @@ public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
         case .replay(let d, let s, let l): "Replayed bundle \(s) from \(d) (already applied \(l))."
         case .gap(let d, let l, let p): "Waiting for bundles \(l + 1)…\(p) from \(d)."
         case .manifestRollback(let d, let m, let l): "Manifest of \(d) went back to \(m) (applied \(l))."
+        case .retiredKey(let d, let k, let e): "Bundle in \(d)'s folder uses retired key \(k) (it already uses \(e)): likely a removed Mac."
         case .keyIDCollision(let id): "Recovery code reuses key \(id) with a different secret: it belongs to another sync group."
         case .transport(let why): "Sync folder error: \(why)."
         case .database(let why): "Database error: \(why)."

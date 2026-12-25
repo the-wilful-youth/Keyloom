@@ -17,6 +17,7 @@ import Testing
         let m = AgentMonitor(observe: false, isTestIsolated: { false })
         m.serviceStart = { log.add("start"); return .running(pid: 1) }
         m.serviceStop = { log.add("stop") }
+        m.serviceRestart = { log.add("restart") }
         m.serviceSetStartAtLogin = { log.add("login \($0)") }
         return m
     }
@@ -77,6 +78,19 @@ import Testing
         await settle(rounds: 40) // a wrong start would land by now
         #expect(!log.all.contains("start"))
         #expect(log.all.last == "stop") // the agent the reconcile kickstarted is stopped again
+    }
+
+    @Test func stopClickedAfterAWaitingStartOrRestartWins() async {
+        let log = Log()
+        let m = monitor(log)
+        let finish = m.beginRegistrationChangeForTesting()
+        m.restart()
+        m.start()
+        m.stop()
+        await settle(until: { log.all == ["stop"] })
+        finish()
+        await settle(rounds: 40) // a wrong start or restart would land by now
+        #expect(log.all == ["stop"])
     }
 
     @Test func queuedStartAtLoginChangesEndInTheLastChoice() async {

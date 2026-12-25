@@ -54,10 +54,17 @@ which adds a new random epoch and returns the new code. The user types that code
 What rotation guarantees:
 - The removed Mac can't read anything sealed after the rotation.
 - It can't forge new-epoch files.
+- Once a Mac knows a peer uses the new epoch, it rejects that peer's later bundles sealed with an older epoch
+  (`retiredKey`), so the removed Mac can't plant records in that peer's folder. A Mac learns this when it applies a
+  new-epoch bundle from the peer, or reads a new-epoch manifest from it after applying everything that manifest lists.
+  The epoch is kept per peer and never goes back.
 
 What rotation doesn't guarantee:
 - The removed Mac still knows everything it saw before.
 - It can still decrypt old bundles left in the folder.
+- Until a remaining Mac has entered the new code and synced once, its old-epoch bundles are still accepted (they
+  can't be told apart from the removed Mac's), so the removed Mac can still write files that look like that Mac's
+  during that window. Enter the new code on every Mac promptly.
 
 Old keys stay readable indefinitely: the "rotation completes" step (re-encrypting history and pruning old epochs) isn't
 implemented. If the old data matters, delete the removed device's folder and start a fresh sync folder: each device
@@ -115,8 +122,10 @@ AES-GCM: nonce (12, random) | ciphertext | tag (16)
      - its header sequence equals the file name (else `sequenceMismatch`, which catches renamed old bundles);
      - its sequence is above `lastSequence` (else `replay`);
      - its `previous` ≤ `lastSequence` (else `gap`). On a gap the engine stops for that peer and retries next run,
-       because a sync provider may deliver files out of order.
-   - **Apply.** Apply every record with `applyRemote`, then `markSynced` the applied and unchanged ones, and only then
+       because a sync provider may deliver files out of order;
+     - its key epoch isn't older than the one the peer is known to use (else `retiredKey`, see rotation above).
+   - **Apply.** Apply every record with `applyRemote` (folder records before snippet records, so a snippet filed in a
+     folder created or renamed in the same bundle finds it), then `markSynced` the applied and unchanged ones, and only then
      save `lastSequence`. An interrupted run re-applies the bundle next time, and re-applied records come back
      `.unchanged`. Any error stops that peer for this run without advancing state.
 2. **Push.** Read this device's own manifest to find the last exported journal sequence. Export `localChanges(after:)`
@@ -207,7 +216,7 @@ records changed after the backup come back from it and from the other Macs: paus
 | Record contents, names, folder structure and device names inside bundles and manifests (confidentiality and integrity against anyone without the code) | Metadata visible in the folder: device ids, the number, sizes and timestamps of bundles, sequence numbers, key epoch ids |
 | Tampering, truncation, renaming, replaying an old bundle under a new name, or moving a bundle between device folders | Deletion or withholding of files by the provider or anyone with folder access: sync stalls at a reported `gap` and data isn't lost or corrupted, but availability isn't guaranteed |
 | Rolling back peer state with an old manifest | Group members impersonating each other: one shared symmetric key, so any Mac holding the code can write files that look like another device's. There are no per-device signatures. |
-| Reading new data after a rotation, by a removed Mac | A removed Mac reading what it already had or old bundles |
+| Reading new data after a rotation, by a removed Mac, and writing into the folder of a Mac known to use the new key | A removed Mac reading what it already had or old bundles, or writing as a Mac that hasn't entered the new code yet |
 | | The local database (not encrypted at rest: FileVault and permissions), and malware running as the user, which can read the Keychain item after unlock and the database |
 
 ## Limitations and assumptions
