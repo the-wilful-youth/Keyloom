@@ -8,12 +8,13 @@ Keyloom has its own update signing: an **Ed25519 signature over a JSON manifest*
 |---|---|---|
 | `UpdateVerifier` | `Sources/KeyloomUpdate` (Foundation + CryptoKit, no networking) | parses the public key file, verifies the detached signature over the exact manifest bytes **before** decoding, validates fields (https URL, ASCII 64-hex SHA-256, size > 0, strict SemVer), and hashes the downloaded file through one open descriptor |
 | `UpdatePolicy` | same module, pure logic | expiry, replay/rollback floor per channel, prerelease opt-in, "newer than running" decision |
-| `UpdateChecker` | `Sources/KeyloomAppModel/UpdateChecker.swift` | network access only when the user clicks **Check for Updates** and **Download**. Discovers the release through the GitHub Releases API per channel (*Channels and release discovery*). Loads the public key from `Bundle.main` (`Contents/Resources/update-public-key.txt`) and persists the floor in UserDefaults (`updateLastAcceptedManifest`). Downloads into a private 0700 temporary directory, verifies that exact file, makes it read-only (0400) and reveals it in Finder |
+| `UpdateChecker` | `Sources/KeyloomAppModel/UpdateChecker.swift` | network access only when the user clicks **Check for Updates** and **Download**. Discovers the release through the GitHub Releases API per channel (*Channels and release discovery*). Loads the public key from `Bundle.main` (`Contents/Resources/update-public-key.txt`) and persists the floor in UserDefaults (`updateLastAcceptedManifest`). Downloads into a private 0700 temporary directory, verifies that exact file and makes it read-only (0400) |
+| `UpdateInstaller` | `Sources/KeyloomAppModel/UpdateInstaller.swift` | **Install and Relaunch** (only on a click, see *In-app install*); otherwise the file is revealed in Finder |
 | `Scripts/release-sign-manifest.swift` | maintainer machine | key generation and manifest signing |
 | `Scripts/release-selftest.sh` | maintainer machine | regression checks of the signing script with disposable keys |
 | `Scripts/update-signing-selftest.sh` | maintainer machine | end-to-end check with a disposable key: signs test manifests with the real script and verifies them with the real `KeyloomUpdate` code (see *Self-test*) |
 
-The agent has no network code and isn't involved. Keyloom never installs anything: the user replaces the app by hand (docs/user-guide/installation.md).
+The agent has no network code and isn't involved. Keyloom installs only when the user clicks **Install and Relaunch** (*In-app install*); otherwise the user replaces the app by hand (docs/user-guide/installation.md).
 
 ### Check flow
 
@@ -60,6 +61,18 @@ Everything after discovery (signature, expiry, replay floor, minimum macOS, stre
 ```
 
 `expiresAt` is optional, and older builds ignore it. `manifest.json.sig` contains the base64 of the raw 64-byte Ed25519 signature over the exact bytes of `manifest.json`. Don't reformat the file after signing.
+
+## In-app install
+
+After a verified download the app offers **Install and Relaunch** (`UpdateInstaller`):
+
+1. Refused up front, falling back to Show in Finder with the manual steps, when the running copy is not an `.app`, runs from `/Volumes/…` or an `AppTranslocation` path, its folder isn't writable by the user, the artifact isn't a ZIP, or a snippet has unsaved changes (checked before anything changes on disk, so a cancelled quit can't leave a replaced app running).
+2. `ditto -x -k` unpacks the 0400 ZIP inside the same private directory. The archive must hold exactly one `Keyloom.app` (not a symlink) whose `CFBundleIdentifier` equals the running app's and whose `KeyloomVersion` equals the signed manifest's version.
+3. **Signer pin:** the new app must pass the running app's designated requirement, and its nested agent the installed agent's, with strict validation of all architectures and nested code. Both requirements must name a certificate, so ad-hoc and development builds always fall back to the manual path. A leaked update key alone therefore can't install anything; it also needs the code-signing key.
+4. The new app is moved next to the old one under a hidden temporary name, the old app goes to the Trash, and the new one is renamed into place. If that rename fails, the old app is moved back.
+5. A detached `/bin/sh` waits for the app's pid to exit and runs `open` on the installed path (passed as an argument, never interpolated); the app then terminates. The first launch re-registers the agent and restarts an old one (`recoverFromVersionMismatch`), as after a manual upgrade.
+
+The downloaded file carries no quarantine attribute, so Gatekeeper doesn't show "Open Anyway" for an in-app install; the signer pin in step 3 replaces that first-launch approval, which the user already gave to the same certificate.
 
 ## Threat model
 

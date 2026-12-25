@@ -283,6 +283,73 @@ struct SidebarGlassIcon: View {
     }
 }
 
+/// Suppresses the enclosing sidebar `NSTableView`'s solid accent-color selection bar so rows can render a
+/// neutral frosted glass pill instead — preventing bright system accents (e.g. Orange) from clashing with
+/// tinted `SidebarGlassIcon` badges. Strictly stops before `NSSplitView` so sibling columns are untouched.
+struct SidebarSelectionSuppressor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { Self.configure(from: view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { Self.configure(from: nsView) }
+    }
+
+    private static func configure(from view: NSView) {
+        var ancestor: NSView? = view.superview
+        while let current = ancestor {
+            if current is NSSplitView { return }
+            if let table = firstTableView(in: current) {
+                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                if table.backgroundColor != .clear { table.backgroundColor = .clear }
+                if table.enclosingScrollView?.drawsBackground == true { table.enclosingScrollView?.drawsBackground = false }
+                return
+            }
+            ancestor = current.superview
+        }
+    }
+
+    private static func firstTableView(in root: NSView) -> NSTableView? {
+        if let table = root as? NSTableView { return table }
+        for subview in root.subviews where !(subview is NSSplitView) {
+            if let found = firstTableView(in: subview) { return found }
+        }
+        return nil
+    }
+}
+
+/// Neutral frosted glass row highlight for sidebars — lets tinted `SidebarGlassIcon` badges read cleanly
+/// under any macOS system accent color, in both Light and Dark mode.
+struct SidebarGlassRowBackground: View {
+    let isSelected: Bool
+    let isHovered: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let fill: Color = isSelected
+            ? (dark ? Color.white.opacity(0.115) : Color.black.opacity(0.065))
+            : (isHovered ? Color.primary.opacity(dark ? 0.055 : 0.04) : .clear)
+        shape
+            .fill(fill)
+            .overlay {
+                if isSelected {
+                    if contrast == .increased {
+                        shape.strokeBorder(DesignColor.secondary, lineWidth: 1)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    } else {
+                        GlassRim(shape: shape, bevel: true)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+            }
+    }
+}
+
 // MARK: - Sample window
 
 #if DEBUG

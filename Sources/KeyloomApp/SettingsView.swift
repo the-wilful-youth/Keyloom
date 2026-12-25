@@ -86,16 +86,15 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(SettingsCategory.allCases, selection: Binding(get: { category }, set: { if let new = $0 { category = new } })) { item in
-                HStack(spacing: DesignSpacing.small) {
-                    SidebarGlassIcon(symbol: item.symbol, tint: item.tint, isSelected: category == item)
-                    Text(item.title)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 1)
-                .tag(item)
+                SettingsSidebarRowView(title: item.title, symbol: item.symbol, tint: item.tint, isSelected: category == item)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .tag(item)
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background { SidebarSelectionSuppressor() }
             .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
             // Keep the M2 proportions at the default size. If the column is narrow or labels scale, let them wrap.
             .navigationSplitViewColumnWidth(min: 220, ideal: min(max(preferredSidebarWidth, 220), 320), max: 320)
@@ -127,6 +126,31 @@ struct SettingsView: View {
         case .data: TransferSettings()
         case .about: AboutSettings()
         }
+    }
+}
+
+private struct SettingsSidebarRowView: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let isSelected: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: DesignSpacing.small) {
+            SidebarGlassIcon(symbol: symbol, tint: tint, isSelected: isSelected)
+            Text(title)
+                .font(isSelected ? DesignType.listTitle : DesignType.body)
+                .foregroundStyle(isSelected ? DesignColor.primary : DesignColor.primary.opacity(0.88))
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background { SidebarGlassRowBackground(isSelected: isSelected, isHovered: isHovered) }
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onHover { isHovered = $0 }
     }
 }
 
