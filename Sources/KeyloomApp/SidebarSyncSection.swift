@@ -52,52 +52,51 @@ struct SidebarSyncSummary: Equatable {
     }
 }
 
-/// Sidebar section below Folders: the sync state, opening Settings → Sync. Header is "Sync", not the mockup's
-/// "Accounts", because Keyloom has no accounts.
+/// Native sidebar row under Sync: opens Settings → Sync.
 struct SidebarSyncSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
     @AppStorage(SettingsCategory.storageKey) private var settingsCategory = SettingsCategory.general
-    @AppStorage("sidebar.syncExpanded") private var expanded = true
-    @Environment(\.interfaceDensity) private var density
 
     var body: some View {
         let summary = SidebarSyncSummary(model.sync)
-        Section(isExpanded: $expanded) {
-            Button { settingsCategory = .sync; openSettings() } label: { row(summary) }
-                .buttonStyle(.plain)
-                .help(summary.detail ?? "Open Sync settings")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(summary.accessibilityLabel)
-                .accessibilityHint("Opens Sync settings")
-                .accessibilityAddTraits(.isButton)
-        } header: {
-            Text("Sync")
-        }
+        Button { settingsCategory = .sync; openSettings() } label: { row(summary) }
+            .buttonStyle(.plain)
+            .help(summary.detail ?? "Open Sync settings")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary.accessibilityLabel)
+            .accessibilityHint("Opens Sync settings")
+            .accessibilityAddTraits(.isButton)
     }
 
     private func row(_ s: SidebarSyncSummary) -> some View {
-        HStack(spacing: DesignSpacing.small) {
-            Image(systemName: s.status == .off ? "internaldrive" : "icloud")
-                .foregroundStyle(DesignColor.accent)
-                .frame(width: 28, height: 28)
-                .background(DesignColor.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: DesignRadius.compact))
-            VStack(alignment: .leading, spacing: 0) {
-                Text(s.title).font(DesignType.body)
-                if !s.subtitle.isEmpty {
-                    Text(s.subtitle).font(DesignType.caption).foregroundStyle(DesignColor.secondary).lineLimit(1).truncationMode(.middle)
-                }
+        let stateColor: Color = s.status == .attention ? DesignColor.warning
+            : s.status == .on ? DesignColor.success
+            : DesignColor.secondary
+
+        return HStack(spacing: DesignSpacing.small) {
+            SidebarGlassIcon(
+                symbol: s.status == .off ? "internaldrive.fill" : "icloud.fill",
+                tint: s.status == .attention ? Color(nsColor: .systemOrange) : Color(nsColor: .systemCyan)
+            )
+            Text(s.title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: DesignSpacing.extraSmall)
+            if s.status == .syncing {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityHidden(true) // the row's label already says "Syncing"
+            } else {
+                Circle()
+                    .fill(stateColor)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
             }
-            Spacer(minLength: 0)
-            switch s.status {
-            case .off: EmptyView()
-            case .on: Image(systemName: "checkmark.circle.fill").foregroundStyle(DesignColor.success)
-            case .syncing: ProgressView().controlSize(.small)
-            case .attention: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DesignColor.warning)
-            }
-            Image(systemName: "chevron.right").font(DesignType.caption).foregroundStyle(DesignColor.tertiary)
+            Text(s.status == .attention ? "Attention" : s.stateText)
+                .font(DesignType.caption)
+                .foregroundStyle(stateColor)
         }
-        .padding(.vertical, density.rowVerticalPadding / 2)
         .contentShape(Rectangle())
     }
 }

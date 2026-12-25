@@ -47,31 +47,30 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: return "gearshape.fill"
-        case .appearance: return "paintbrush.fill"
-        case .expansion: return "character.cursor.ibeam"
+        case .appearance: return "circle.lefthalf.filled"
+        case .expansion: return "keyboard.fill"
         case .templates: return "curlybraces"
-        case .permissions: return "lock.shield.fill"
+        case .permissions: return "checkmark.shield.fill"
         case .agent: return "bolt.fill"
         case .sync: return "arrow.triangle.2.circlepath"
         case .privacy: return "hand.raised.fill"
         case .data: return "externaldrive.fill"
-        case .about: return "info"
+        case .about: return "info.circle.fill"
         }
     }
 
-    /// Apple System Settings–style sidebar icon tile color.
-    var iconColor: Color {
+    var tint: Color {
         switch self {
-        case .general: return .gray
-        case .appearance: return .indigo
-        case .expansion: return .blue
-        case .templates: return .purple
-        case .permissions: return .green
-        case .agent: return .teal
-        case .sync: return .cyan
-        case .privacy: return .blue
-        case .data: return .orange
-        case .about: return .gray // a translucent style would wash out the white glyph
+        case .general: return Color(nsColor: .systemGray)
+        case .appearance: return Color(nsColor: .systemBlue)
+        case .expansion: return Color(nsColor: .systemTeal)
+        case .templates: return Color(nsColor: .systemPurple)
+        case .permissions: return Color(nsColor: .systemGreen)
+        case .agent: return Color(nsColor: .systemOrange)
+        case .sync: return Color(nsColor: .systemCyan)
+        case .privacy: return Color(nsColor: .systemIndigo)
+        case .data: return Color(nsColor: .systemBlue)
+        case .about: return Color(nsColor: .systemGray)
         }
     }
 }
@@ -87,10 +86,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(SettingsCategory.allCases, selection: Binding(get: { category }, set: { if let new = $0 { category = new } })) { item in
-                SettingsCategoryLabel(category: item, isSelected: category == item)
-                    .padding(.vertical, model.settings.interfaceDensity.rowVerticalPadding - 2)
-                    .tag(item)
+                HStack(spacing: DesignSpacing.small) {
+                    SidebarGlassIcon(symbol: item.symbol, tint: item.tint, isSelected: category == item)
+                    Text(item.title)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 1)
+                .tag(item)
             }
+            .listStyle(.sidebar)
+            .environment(\.sidebarRowSize, model.settings.interfaceDensity.sidebarRowSize)
             // Keep the M2 proportions at the default size. If the column is narrow or labels scale, let them wrap.
             .navigationSplitViewColumnWidth(min: 220, ideal: min(max(preferredSidebarWidth, 220), 320), max: 320)
             .toolbar(removing: .sidebarToggle)
@@ -120,36 +126,6 @@ struct SettingsView: View {
         case .privacy: PrivacySettings { category = .expansion }
         case .data: TransferSettings()
         case .about: AboutSettings()
-        }
-    }
-}
-
-private struct SettingsCategoryLabel: View {
-    let category: SettingsCategory
-    let isSelected: Bool
-    @Environment(\.backgroundProminence) private var prominence
-
-    var body: some View {
-        let foreground = ListRowForeground(isSelected: isSelected, prominence: prominence)
-        Label {
-            Text(category.title)
-                .font(.body)
-                .foregroundStyle(foreground.primary)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            let badgeShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-            Image(systemName: category.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background {
-                    badgeShape.fill(category.iconColor.gradient)
-                        .overlay {
-                            badgeShape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
-                        }
-                }
-                .accessibilityHidden(true)
         }
     }
 }
@@ -203,13 +179,13 @@ private struct AppearanceSettings: View {
                 InlineFeedback(settings.appearance.selectionNote, tone: .information)
                     .padding(DesignSpacing.small)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .containerSurface(DesignColor.inset, radius: DesignRadius.compact)
+                    .containerSurface(DesignColor.inset)
             }
             Section {
                 SettingsRow(title: "Accent Colour",
                             description: "Keyloom follows the accent colour chosen in System Settings → Appearance.") {
                     HStack(spacing: DesignSpacing.small) {
-                        RoundedRectangle(cornerRadius: DesignRadius.compact).fill(Color.accentColor)
+                        RoundedRectangle(cornerRadius: DesignRadius.chip, style: .continuous).fill(Color.accentColor)
                             .frame(width: 28, height: 28).accessibilityHidden(true)
                         Text("System Accent").foregroundStyle(.secondary)
                     }
@@ -262,7 +238,11 @@ private struct ExpansionSettings: View {
                     LabeledContent(app.name) {
                         HStack {
                             Text(app.bundleID).font(DesignType.secondary.monospaced()).foregroundStyle(.secondary)
-                            Button(role: .destructive) { exclusions.remove(app) } label: { Image(systemName: "minus.circle") }
+                            Button(role: .destructive) { exclusions.remove(app) } label: {
+                                Image(systemName: "minus.circle")
+                                    .font(DesignType.icon)
+                                    .foregroundStyle(.secondary)
+                            }
                                 .buttonStyle(.borderless).help("Remove").accessibilityLabel("Stop excluding \(app.name)")
                         }
                     }
@@ -318,7 +298,11 @@ private struct TemplateSettings: View {
                             Toggle("Sync", isOn: Binding(get: { variable.synced },
                                                          set: { data.setFlags(variable.name, synced: $0, sensitive: variable.sensitive) }))
                                 .toggleStyle(.checkbox).accessibilityLabel("Sync, \(variable.name)").help("Share this variable with your other Macs when sync is set up")
-                            Button(role: .destructive) { variableToRemove = variable.name } label: { Image(systemName: "minus.circle") }
+                            Button(role: .destructive) { variableToRemove = variable.name } label: {
+                                Image(systemName: "minus.circle")
+                                    .font(DesignType.icon)
+                                    .foregroundStyle(.secondary)
+                            }
                                 .buttonStyle(.borderless).help("Remove variable").accessibilityLabel("Remove \(variable.name)")
                         }
                     }
@@ -397,7 +381,7 @@ private struct AgentSettings: View {
             }
             Section("Status") {
                 SettingsRow(title: "Agent", description: agent.summary) {
-                    StatusIndicator(state: InterfaceStatus(agent: agent.status, lifecycle: agent.agentState))
+                    StatusIndicator(state: InterfaceStatus(agent: agent.status, lifecycle: agent.agentState), style: .chip)
                 }
                 LabeledContent("Background job", value: agent.isInstalled ? "Installed" : "Not set up (starting the agent sets it up)")
                 if let d = agent.details {

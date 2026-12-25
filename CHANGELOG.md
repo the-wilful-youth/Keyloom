@@ -16,8 +16,10 @@ Changes since 1.0.0 (build 25). Not yet built, signed, runtime-tested or publish
 - **Date shifts** in the `{date}`/`{time}` OFFSET: `<UNIT` / `>UNIT` start and end of the year, month, week, day or hour, and `>mon`…`>sun` / `<mon`…`<sun` for the next or previous weekday. Example: `{date:d MMM|+1M<M}` is the first of next month.
 
 ### Changed
-- **Liquid Glass interface on macOS 26:** vibrant window and Settings backgrounds, system glass buttons (including the toolbar's New Snippet), a restyled Expansion status pill and Settings sidebar badges, and flat inset wells. macOS 14–15 use material fallbacks; Reduce Transparency makes surfaces opaque and Increase Contrast adds outlines. Not yet checked visually.
-- Snippet menu reads **Enable Snippet / Disable Snippet** for the selection; Add from Examples… moved from its own toolbar button into the **+** menu.
+- **Liquid Glass interface on macOS 26:** vibrant Settings and onboarding backgrounds, a floating glass Save bar in the snippet editor, system glass buttons, a restyled Expansion status pill and Settings sidebar badges, and flat inset wells. macOS 14–15 use material fallbacks; Reduce Transparency makes surfaces opaque and Increase Contrast adds outlines. Not yet checked visually.
+- Snippet menu reads **Enable Snippet / Disable Snippet** for the selection; the toolbar keeps only the status pill, Settings and Inspector: **New Snippet** is a button at the top of the sidebar, search is the list's search field (⌘F), and New Folder and Add from Examples… sit at the bottom of the sidebar and in the File menu. Sync, Disabled and Unfiled appear in the sidebar only when they have something to show.
+- **Refreshed look:** soft tinted tags for shortcuts, templates and statuses, a large heading over the snippet list, all-caps sidebar group labels, a sectioned editor and rounder corners. Not yet checked visually.
+- Quieter snippet list and editor: shortcuts and the Off status sit in small chips (outlined under Increase Contrast), the folder shows as a compact pill, the shortcut field is narrower, and Delete in the Save bar is a borderless red icon. Not yet checked visually.
 - The background agent links the template engine, so the new functions expand only with the 1.1.0 agent; an older agent rejects such snippets as an unknown function while the editor already accepts them.
 
 ### Fixed

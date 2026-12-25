@@ -1,3 +1,4 @@
+import AppKit
 import KeyloomAppModel
 import KeyloomCore
 import KeyloomService
@@ -52,35 +53,54 @@ enum InterfaceStatus: Equatable {
 
     var symbol: String {
         switch self {
-        case .active: return "checkmark.circle.fill"
+        case .active: return "checkmark.seal"
         case .paused: return "pause.circle"
         case .stopped: return "stop.circle"
         case .starting, .checking, .allowedNotActive: return "clock"
-        case .permissionRequired: return "lock.shield"
+        case .permissionRequired: return "exclamationmark.triangle"
         case .secureInput: return "lock"
-        case .error: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.circle"
         }
     }
 
-    var tint: Color {
+    var tint: Color { Color(nsColor: chipTint) }
+
+    /// The same hue as `tint`, for `TintedChip`.
+    var chipTint: NSColor {
         switch self {
-        case .active: return DesignColor.success
-        case .permissionRequired, .allowedNotActive, .secureInput: return DesignColor.warning
-        case .error: return DesignColor.error
-        default: return DesignColor.secondary
+        case .active: return .systemGreen
+        case .paused, .stopped: return .systemGray
+        case .starting, .checking: return .systemBlue
+        case .permissionRequired, .allowedNotActive: return .systemOrange
+        case .secureInput: return .systemPurple
+        case .error: return .systemRed
         }
     }
 }
 
 struct StatusIndicator: View {
+    /// `.inline`: tinted icon + plain text. `.chip`: a `TintedChip` tag, for a status beside a row title.
+    enum Style { case inline, chip }
+
     let state: InterfaceStatus
     var title: String? = nil
+    var style: Style = .inline
 
     var body: some View {
+        if style == .chip {
+            TintedChip(title: title ?? state.title, symbol: state.symbol, tint: state.chipTint)
+        } else {
+            inline
+        }
+    }
+
+    private var inline: some View {
         Label {
             Text(title ?? state.title).foregroundStyle(DesignColor.primary)
         } icon: {
-            Image(systemName: state.symbol).foregroundStyle(state.tint)
+            Image(systemName: state.symbol)
+                .font(DesignType.secondary)
+                .foregroundStyle(DesignColor.tagForeground(state.chipTint))
                 .accessibilityHidden(true)
         }
         .labelStyle(.titleAndIcon)
@@ -91,8 +111,9 @@ struct StatusIndicator: View {
 struct PermissionStatus: View {
     let state: AgentMonitor.PermissionRowState
     var waiting = false
+    var style: StatusIndicator.Style = .inline
 
     var body: some View {
-        StatusIndicator(state: InterfaceStatus(permission: state), title: waiting ? "Waiting…" : nil)
+        StatusIndicator(state: InterfaceStatus(permission: state), title: waiting ? "Waiting…" : nil, style: style)
     }
 }

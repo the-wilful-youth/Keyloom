@@ -24,6 +24,7 @@ struct SnippetEditor: View {
     /// Line-number gutter for templates; off by default. Stored here (the view), never in Commands/App.
     @AppStorage("editor.lineNumbers") private var showLineNumbers = false
     @Environment(\.interfaceDensity) private var density
+    @Environment(\.colorSchemeContrast) private var contrast
     /// Measured height of header + mode row + status line (they don't depend on the preview cap, so it settles).
     @State private var fixedPartsHeight: CGFloat = 157
     @FocusState private var focus: Field?
@@ -120,55 +121,80 @@ struct SnippetEditor: View {
     // MARK: header
 
     private func header(conflict: String?, compactHeight: Bool) -> some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.small) {
-            let folderName = library.folder(editor.draft.folderID)?.name ?? "Unfiled"
-            Button(action: openInspector) {
-                Label(folderName, systemImage: editor.draft.folderID == nil ? "tray" : "folder")
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: compactHeight ? DesignSpacing.small : density.contentSpacing) {
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                titleField
+                metaRow
             }
-            .buttonStyle(.borderless)
-            .font(DesignType.body).foregroundStyle(.secondary)
-            .accessibilityLabel("Folder: \(folderName)")
-            .accessibilityHint("Shows the inspector, where you can change the folder")
-            .help("Change the folder in the inspector")
-            TextField("Name", text: $editor.draft.name, prompt: Text("Snippet name"))
-                .textFieldStyle(.plain)
-                .font(DesignType.windowHeading)
-                .focused($focus, equals: .name)
-                .padding(.horizontal, DesignSpacing.extraSmall)
-                // The plain heading field has no focus ring of its own: show the system focus colour while editing.
-                .overlay {
-                    if focus == .name {
-                        RoundedRectangle(cornerRadius: DesignRadius.compact)
-                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
-                            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                GroupLabel(title: "Shortcut")
+                // Wide: Enabled right-aligned to the trailing inset. Narrow: stacked (the spacer collapses).
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DesignSpacing.medium) {
+                        shortcutField; triggerPicker
+                        Spacer(minLength: DesignSpacing.medium)
+                        enabledToggle
+                    }
+                    VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                        HStack(spacing: DesignSpacing.medium) { shortcutField; enabledToggle }
+                        triggerPicker
                     }
                 }
-            // Wide: Enabled right-aligned to the trailing inset. Narrow: stacked (the spacer collapses).
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DesignSpacing.medium) {
-                    shortcutField; triggerPicker
-                    Spacer(minLength: DesignSpacing.medium)
-                    enabledToggle
-                }
-                VStack(alignment: .leading, spacing: DesignSpacing.small) {
-                    HStack(spacing: DesignSpacing.medium) { shortcutField; enabledToggle }
-                    triggerPicker
-                }
+                // Next to the shortcut it concerns.
+                if let message = conflict ?? shortcutProblem { editorFeedback(message, tone: .warning) }
             }
-            // Next to the shortcut it concerns.
-            if let message = conflict ?? shortcutProblem { editorFeedback(message, tone: .warning) }
+            .padding(density.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .containerSurface()
         }
         .padding(.horizontal, DesignSpacing.large)
         .padding(.top, compactHeight ? DesignSpacing.medium : 20)
         .padding(.bottom, compactHeight ? DesignSpacing.small : density.contentSpacing)
     }
 
+    /// Document-style title: large, bold, borderless.
+    private var titleField: some View {
+        TextField("Name", text: $editor.draft.name, prompt: Text("Snippet name"))
+            .textFieldStyle(.plain)
+            .font(DesignType.windowHeading)
+            .focused($focus, equals: .name)
+            .padding(.horizontal, DesignSpacing.extraSmall)
+            // The plain heading field has no focus ring of its own: show the system focus colour while editing.
+            .overlay {
+                if focus == .name {
+                    RoundedRectangle(cornerRadius: DesignRadius.compact)
+                        .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
+    /// Folder (opens the inspector), kind and enabled state under the title — calm plain metadata, no pill noise.
+    private var metaRow: some View {
+        let folderName = library.folder(editor.draft.folderID)?.name ?? "Unfiled"
+        return HStack(spacing: DesignSpacing.small) {
+            Button(action: openInspector) {
+                Label(folderName, systemImage: editor.draft.folderID == nil ? "tray.fill" : "folder.fill")
+                    .font(DesignType.secondary)
+                    .foregroundStyle(DesignColor.secondary)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Folder: \(folderName)")
+            .accessibilityHint("Shows the inspector, where you can change the folder")
+            .help("Change the folder in the inspector")
+            Text("·").foregroundStyle(DesignColor.tertiary).accessibilityHidden(true)
+            Text(editor.draft.isTemplate ? "Template" : "Plain text")
+                .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+        }
+        .symbolRenderingMode(.monochrome)
+    }
+
     private var shortcutField: some View {
         TextField("Shortcut", text: $editor.draft.shortcut, prompt: Text("Shortcut"))
             .font(DesignType.shortcut)
             .textFieldStyle(.roundedBorder)
-            .frame(idealWidth: 240, maxWidth: 240)
+            .frame(idealWidth: 200, maxWidth: 220)
             .focused($focus, equals: .shortcut)
     }
 
@@ -192,27 +218,30 @@ struct SnippetEditor: View {
     // MARK: mode row, editor container and status
 
     private func modeRow(bottomSpacing: CGFloat) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignSpacing.small) {
-                modeSelector
-                Spacer(minLength: DesignSpacing.small)
-                if editor.draft.isTemplate { templateTools(compact: false) }
-            }
-            HStack(spacing: DesignSpacing.small) {
-                modeSelector
-                Spacer(minLength: DesignSpacing.small)
-                if editor.draft.isTemplate { templateTools(compact: true) }
-            }
-            VStack(alignment: .leading, spacing: DesignSpacing.small) {
-                modeSelector
-                if editor.draft.isTemplate { templateTools(compact: true) }
-            }
-            VStack(alignment: .leading, spacing: DesignSpacing.small) {
-                Picker("Snippet Type", selection: $editor.draft.isTemplate) {
-                    Text("Plain text").tag(false)
-                    Text("Dynamic template").tag(true)
+        VStack(alignment: .leading, spacing: DesignSpacing.small) {
+            GroupLabel(title: "Content")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignSpacing.small) {
+                    modeSelector
+                    Spacer(minLength: DesignSpacing.small)
+                    if editor.draft.isTemplate { templateTools(compact: false) }
                 }
-                if editor.draft.isTemplate { templateTools(compact: true) }
+                HStack(spacing: DesignSpacing.small) {
+                    modeSelector
+                    Spacer(minLength: DesignSpacing.small)
+                    if editor.draft.isTemplate { templateTools(compact: true) }
+                }
+                VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                    modeSelector
+                    if editor.draft.isTemplate { templateTools(compact: true) }
+                }
+                VStack(alignment: .leading, spacing: DesignSpacing.small) {
+                    Picker("Snippet Type", selection: $editor.draft.isTemplate) {
+                        Text("Plain text").tag(false)
+                        Text("Dynamic template").tag(true)
+                    }
+                    if editor.draft.isTemplate { templateTools(compact: true) }
+                }
             }
         }
         .buttonStyle(.borderless)
@@ -230,21 +259,28 @@ struct SnippetEditor: View {
     private func templateTools(compact: Bool) -> some View {
         let count = editor.fields.count
         let fieldsTitle = count == 0 ? "Form fields" : "\(count) form field\(count == 1 ? "" : "s")"
+        let outlined = contrast == .increased
         return HStack(spacing: DesignSpacing.small) {
-            insertMenu(compact: compact)
+            insertMenu(compact: compact).quietButtonChrome(outlined: outlined)
             Toggle(isOn: $showLineNumbers) { Label("Show line numbers", systemImage: "list.number") }
                 .toggleStyle(.button)
                 .labelStyle(.iconOnly)
                 .help(showLineNumbers ? "Hide line numbers" : "Show line numbers")
+                .quietButtonChrome(outlined: outlined)
             Button { showHelp = true } label: { Label("Template Help", systemImage: "questionmark.circle") }
                 .labelStyle(.iconOnly)
                 .help("Template syntax")
+                .quietButtonChrome(outlined: outlined)
             Button(action: openInspector) {
                 if compact { Label(fieldsTitle, systemImage: "list.bullet.rectangle").labelStyle(.iconOnly) }
                 else { Label(fieldsTitle, systemImage: "list.bullet.rectangle") }
             }
             .help("Show form fields in the inspector")
+            .quietButtonChrome(outlined: outlined)
         }
+        .font(DesignType.body)
+        .symbolRenderingMode(.monochrome)
+        .symbolVariant(.none)
         .fixedSize()
     }
 
@@ -255,12 +291,13 @@ struct SnippetEditor: View {
         return TemplateTextView(text: $editor.draft.content, controller: textController,
                                 label: editor.draft.isTemplate ? "Template text" : "Expansion text",
                                 highlights: editor.draft.isTemplate, showsLineNumbers: lineNumbers)
-            .clipShape(RoundedRectangle(cornerRadius: DesignRadius.container))
+            .clipShape(RoundedRectangle(cornerRadius: DesignRadius.container, style: .continuous))
             .overlay(alignment: .topLeading) {
                 if editor.draft.content.isEmpty {
                     Text(Self.emptyGuidance(isTemplate: editor.draft.isTemplate))
                         .font(DesignType.template).foregroundStyle(.tertiary)
-                        .padding(.leading, DesignSpacing.medium + DesignSpacing.extraSmall
+                        // Matches textContainerInset with lineFragmentPadding 0, so the hint starts at the caret.
+                        .padding(.leading, DesignSpacing.medium
                                  + (lineNumbers ? LineNumberRuler.thickness(lineCount: 1) : 0))
                         .padding(.top, DesignSpacing.medium)
                         .allowsHitTesting(false)
@@ -326,9 +363,16 @@ struct SnippetEditor: View {
                 .padding(.bottom, DesignSpacing.standard)
         } else {
             Button { showPreviewSheet = true } label: {
-                Label("Expansion preview…", systemImage: "rectangle.on.rectangle")
+                Label {
+                    Text("Expansion preview…")
+                } icon: {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .font(DesignType.body)
+                }
             }
             .buttonStyle(.borderless)
+            .symbolRenderingMode(.monochrome)
+            .symbolVariant(.none)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, DesignSpacing.large)
             .padding(.vertical, DesignSpacing.small)
@@ -441,10 +485,12 @@ struct SnippetEditor: View {
             }
         }
         .padding(.horizontal, DesignSpacing.standard)
-        .padding(.vertical, DesignSpacing.extraSmall)
+        .padding(.vertical, DesignSpacing.small)
         .frame(minHeight: 40 + density.contentSpacing)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        // Controls layer: floats as Liquid Glass on macOS 26 (material on 14–15, opaque under Reduce Transparency).
+        .modifier(FloatingControlSurface())
+        .padding(.horizontal, DesignSpacing.large)
+        .padding(.bottom, DesignSpacing.medium)
     }
 
     private func saveStatusLabel(modified: String, showLastModified: Bool) -> some View {
@@ -463,10 +509,18 @@ struct SnippetEditor: View {
 
     private func editorButtons(canSave: Bool) -> some View {
         HStack(spacing: DesignSpacing.small) {
-            Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
-                .buttonStyle(.bordered)
-                .accessibilityLabel(editor.isNew ? "Discard new snippet" : "Delete snippet")
-                .help(editor.isNew ? "Discard this new snippet" : "Delete snippet")
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash")
+                    .font(DesignType.body)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .accessibilityLabel(editor.isNew ? "Discard new snippet" : "Delete snippet")
+            .help(editor.isNew ? "Discard this new snippet" : "Delete snippet")
+            Divider().frame(height: 16).accessibilityHidden(true)
             Button("Revert") {
                 if editor.canRevert { confirmRevert = true }
             }
@@ -477,13 +531,15 @@ struct SnippetEditor: View {
                 .prominentButton(enabled: canSave)
                 .help("Save (\(KeyboardShortcutIndicator(shortcut: .save).notation))")
         }
+        .symbolRenderingMode(.monochrome)
+        .symbolVariant(.none)
         .fixedSize()
     }
 
     /// The action bar's quiet state line; no pop-up confirms a routine save.
     static func saveStatus(isNew: Bool, isDirty: Bool) -> (text: String, symbol: String) {
         if isNew { return ("New snippet, not saved yet", "circle.dashed") }
-        return isDirty ? ("Unsaved changes", "circle.fill") : ("Saved", "checkmark.circle")
+        return isDirty ? ("Unsaved changes", "pencil.circle") : ("Saved", "checkmark.circle")
     }
 
     /// "2 min. ago" style; `now` is a parameter so it is testable.
@@ -529,7 +585,8 @@ struct SnippetEditor: View {
     private func withCursor(_ out: TemplateOutput) -> String {
         guard let back = out.cursorFromEnd else { return out.text }
         var chars = Array(out.text)
-        chars.insert("‸", at: chars.count - back)
+        let index = min(max(0, chars.count - back), chars.count)
+        chars.insert("‸", at: index)
         return String(chars)
     }
 
@@ -564,7 +621,7 @@ private struct EditorInspector: View {
 
     var body: some View {
         Form {
-            Section("Details") {
+            Section {
                 Picker("Folder", selection: $editor.draft.folderID) {
                     Text("Unfiled").tag(UUID?.none)
                     ForEach(library.folders) { Text($0.name).tag(UUID?.some($0.id)) }
@@ -573,6 +630,8 @@ private struct EditorInspector: View {
                                                        set: { editor.draft.description = $0.isEmpty ? nil : $0 }),
                           prompt: Text("Optional"), axis: .vertical)
                     .lineLimit(2...6)
+            } header: {
+                GroupLabel(title: "Details")
             }
             if editor.draft.isTemplate { fields }
         }
@@ -589,16 +648,20 @@ private struct EditorInspector: View {
             }
             ForEach(fields, id: \.name) { f in
                 LabeledContent {
-                    Text(f.kind.rawValue + (f.required ? ", required" : f.requiredIf != nil ? ", conditionally required" : "")
-                         + (f.visibleIf != nil ? ", conditional" : ""))
-                        .foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: DesignSpacing.extraSmall) { fieldTags(for: f) }
+                            .fixedSize()
+                        VStack(alignment: .trailing, spacing: DesignSpacing.extraSmall) { fieldTags(for: f) }
+                    }
                 } label: {
                     Text(f.label ?? f.name)
                     Text(f.name).font(.caption.monospaced())
                 }
             }
         } header: {
-            SectionHeading(title: "Form fields") {
+            HStack(alignment: .firstTextBaseline) {
+                GroupLabel(title: "Form fields", count: fields.isEmpty ? nil : fields.count)
+                Spacer(minLength: DesignSpacing.small)
                 if !fields.isEmpty {
                     Button(trial == nil ? "Try Form" : "Close Form") { trial = trial == nil ? editor.trialForm(in: library) : nil }
                         .buttonStyle(.bordered)
@@ -613,6 +676,17 @@ private struct EditorInspector: View {
         }
         // Bare sections in this Form (no nested Form/scroll view); trial sessions never take focus from the editor.
         if let trial { FormSections(session: trial, autofocus: false) }
+    }
+
+    private func fieldTags(for f: TemplateField) -> some View {
+        var parts = [f.kind.rawValue]
+        if f.required { parts.append("required") }
+        else if f.requiredIf != nil { parts.append("conditionally required") }
+        if f.visibleIf != nil { parts.append("conditional") }
+        return Text(parts.joined(separator: " · "))
+            .font(DesignType.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
 
@@ -675,9 +749,14 @@ struct TemplateTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         let view = scroll.documentView as! NSTextView
-        view.font = .monospacedSystemFont(ofSize: DesignType.editorSize, weight: .regular)
+        let editorFont = NSFont.monospacedSystemFont(ofSize: DesignType.editorSize, weight: .regular)
+        view.font = editorFont
+        view.textColor = .textColor
+        view.insertionPointColor = .controlAccentColor
         view.backgroundColor = DesignColor.editor
         view.textContainerInset = NSSize(width: DesignSpacing.medium, height: DesignSpacing.medium)
+        view.textContainer?.lineFragmentPadding = 0 // aligns caret and first glyph flush with the inset
+        view.typingAttributes = [.font: editorFont, .foregroundColor: NSColor.textColor]
         Self.configureVerbatim(view)
         view.setAccessibilityLabel(label) // a SwiftUI label on the representable doesn't reach the NSTextView
         view.delegate = context.coordinator
@@ -718,7 +797,10 @@ struct TemplateTextView: NSViewRepresentable {
     /// Replaces the whole text from outside (Revert, another snippet) and drops this view's undo history: the old
     /// edits' ranges refer to the previous text, so Cmd-Z would replay them onto the new one.
     static func replaceText(of view: NSTextView, with text: String) {
+        let editorFont = view.font ?? .monospacedSystemFont(ofSize: DesignType.editorSize, weight: .regular)
         view.string = text
+        view.typingAttributes = [.font: editorFont, .foregroundColor: NSColor.textColor]
+        view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         // NSTextView registers its typing undo on the text storage (checked in TextSubstitutionTests), not on itself.
         if let storage = view.textStorage { view.undoManager?.removeAllActions(withTarget: storage) }
     }
@@ -742,20 +824,35 @@ struct TemplateTextView: NSViewRepresentable {
             guard let view = notification.object as? NSTextView else { return }
             text.wrappedValue = view.string
             // Plain text keeps its attributes while typing; re-attributing the whole text per keystroke is wasted work.
-            if highlights { highlight(view) }
+            // Not while composing (dead keys, IME): resetting attributes drops the marked-text underline and caret.
+            // Committing the composition fires textDidChange again, which highlights then.
+            if highlights, !view.hasMarkedText() { highlight(view) }
         }
 
         func highlight(_ view: NSTextView) {
             guard let storage = view.textStorage else { return }
+            let editorFont = view.font ?? .monospacedSystemFont(ofSize: DesignType.editorSize, weight: .regular)
+            let plainAttributes: [NSAttributedString.Key: Any] = [.font: editorFont, .foregroundColor: NSColor.textColor]
             let full = NSRange(location: 0, length: storage.length)
+            let savedSelection = view.selectedRanges
             storage.beginEditing()
-            defer { storage.endEditing() }
             // Plain attributes first, so switching to Plain text also removes earlier colouring.
-            storage.setAttributes([.font: view.font as Any, .foregroundColor: NSColor.textColor], range: full)
-            guard highlights else { return }
-            for span in TemplateSyntax.spans(view.string) where NSMaxRange(NSRange(location: span.location, length: span.length)) <= storage.length {
-                let color = TemplateTokenStyle.color(for: span.kind)
-                storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: span.location, length: span.length))
+            storage.setAttributes(plainAttributes, range: full)
+            if highlights {
+                for span in TemplateSyntax.spans(view.string) where NSMaxRange(NSRange(location: span.location, length: span.length)) <= storage.length {
+                    let color = TemplateTokenStyle.color(for: span.kind)
+                    storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: span.location, length: span.length))
+                }
+            }
+            storage.endEditing()
+            // Keep typing attributes and selection stable so the caret height, baseline and position never drift.
+            view.typingAttributes = plainAttributes
+            let validSelection = savedSelection.compactMap { value -> NSValue? in
+                let range = value.rangeValue
+                return NSMaxRange(range) <= storage.length ? value : nil
+            }
+            if !validSelection.isEmpty, view.selectedRanges != validSelection {
+                view.selectedRanges = validSelection
             }
         }
     }
@@ -770,6 +867,20 @@ private struct FixedPartsHeightKey: PreferenceKey {
 private extension View {
     func measuringHeight() -> some View {
         background(GeometryReader { Color.clear.preference(key: FixedPartsHeightKey.self, value: $0.size.height) })
+    }
+
+    /// Quiet grey fill for secondary controls; outlined under Increase Contrast, where the fill alone vanishes.
+    func quietFill<S: InsettableShape>(_ shape: S, outlined: Bool) -> some View {
+        background(DesignColor.subtleFill, in: shape)
+            .overlay {
+                if outlined { shape.strokeBorder(DesignColor.separator).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+    }
+
+    /// Grey rounded chrome around a borderless toolbar control (Insert, line numbers, help, form fields).
+    func quietButtonChrome(outlined: Bool) -> some View {
+        padding(.horizontal, 8).padding(.vertical, 4)
+            .quietFill(RoundedRectangle(cornerRadius: DesignRadius.standard, style: .continuous), outlined: outlined)
     }
 }
 
@@ -1008,7 +1119,7 @@ struct TemplateHelp: View {
                         SectionHeading(group.title)
                         ForEach(group.rows, id: \.0) { row in
                             VStack(alignment: .leading, spacing: DesignSpacing.extraSmall / 2) {
-                                Text(row.0).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                                Text(row.0).font(DesignType.shortcutCompact).textSelection(.enabled)
                                 Text(row.1).font(DesignType.secondary).foregroundStyle(.secondary)
                             }
                         }

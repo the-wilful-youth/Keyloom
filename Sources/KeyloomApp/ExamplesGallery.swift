@@ -32,7 +32,7 @@ struct ExamplesGallery: View {
             if let example {
                 Form {
                     Section {
-                        SectionHeading(example.title, description: ExampleSummary.text(for: example))
+                        SectionHeading(example.title, description: "\(example.category) · \(example.shortcut) · \(ExampleSummary.text(for: example))")
                     }
                     Section("Template") {
                         Text(example.source).font(DesignType.template).textSelection(.enabled)
@@ -65,6 +65,8 @@ struct ExamplesGallery: View {
                 .formStyle(.grouped)
             } else {
                 EmptyState(title: "Choose an example", symbol: "square.grid.2x2") { EmptyView() }
+                    .symbolRenderingMode(.monochrome)
+                    .symbolVariant(.none)
             }
         }
         .frame(width: 800, height: 560)
