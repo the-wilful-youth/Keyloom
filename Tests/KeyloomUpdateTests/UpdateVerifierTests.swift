@@ -24,8 +24,8 @@ private func sign(_ data: Data, _ key: Curve25519.Signing.PrivateKey) throws -> 
     let v = UpdateVerifier(publicKey: key.publicKey)
     let m = try v.verifyManifest(data, signature: try sign(data, key))
     #expect(m.version == "1.2.0")
-    #expect(try v.isNewer(m, than: "1.1.9"))
-    #expect(try !v.isNewer(m, than: "1.2.0"))
+    #expect(try UpdatePolicy(currentVersion: "1.1.9", now: Date()).evaluate(m).0 == .offer)
+    #expect(try UpdatePolicy(currentVersion: "1.2.0", now: Date()).evaluate(m).0 == .notNewer)
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try artifact.write(to: file); defer { try? FileManager.default.removeItem(at: file) }
     try v.verifyArtifact(at: file, against: m)

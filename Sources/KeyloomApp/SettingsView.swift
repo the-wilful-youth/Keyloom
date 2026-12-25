@@ -675,7 +675,7 @@ struct AboutSettings: View {
         Form {
             Section {
                 HStack(spacing: 20) {
-                    Image(nsImage: BrandBlock.appIcon) // bundle artwork; applicationIconImage can be generic in unregistered builds
+                    Image(nsImage: Brand.appIcon) // bundle artwork; applicationIconImage can be generic in unregistered builds
                         .resizable().frame(width: 96, height: 96).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
                         Text("Keyloom").font(DesignType.windowHeading).accessibilityAddTraits(.isHeader)

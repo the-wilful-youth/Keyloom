@@ -134,11 +134,6 @@ public struct UpdateVerifier: Sendable {
         return m
     }
 
-    /// True when the signed manifest is strictly newer than the running version.
-    public func isNewer(_ manifest: UpdateManifest, than current: String) throws -> Bool {
-        try SemanticVersion(manifest.version) > SemanticVersion(current)
-    }
-
     /// Checks a downloaded artifact against the signed manifest (size first: cheap, and stops oversized downloads).
     /// Size and hash come from one open descriptor, so the bytes hashed are the bytes of the file the caller then
     /// shows the user (no stat-then-open race on the path).

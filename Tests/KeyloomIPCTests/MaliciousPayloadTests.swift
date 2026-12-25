@@ -166,7 +166,8 @@ private func decodeValues(_ data: Data) -> [String: TemplateFieldValue]? {
 
 @Test func unparseableConditionSourcesAreFalse() {
     for condition in ["{", "}", "{value:", "{nope}", String(repeating: "{not:", count: 40) + "1" + String(repeating: "}", count: 40),
-                      String(repeating: "x", count: TemplateLimits.sourceLength + 1), "{value:a|b|c}", "{value:a}"] {
+                      String(repeating: "x", count: TemplateLimits.sourceLength + 1), "{value:a|b|c}", "{value:a}",
+                      "{not}", "{eq:x}", "{if:1}", "{sub:1}", "{empty}", "{round}"] { // too few arguments: false, not a crash
         let fields = [TemplateField(name: "a", kind: .text, visibleIf: condition)]
         #expect(TemplateEngine.visibleFields(fields, values: [:]).isEmpty)
     }

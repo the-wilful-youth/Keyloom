@@ -23,6 +23,16 @@ Changes since 1.0.0 (build 25). Not yet built, signed, runtime-tested or publish
 - The background agent links the template engine, so the new functions expand only with the 1.1.0 agent; an older agent rejects such snippets as an unknown function while the editor already accepts them.
 
 ### Fixed
+- Snippets no longer expand inside Keyloom itself (its Shortcut and text fields, and its forms), whatever the exclusion list says.
+- Key events from other tools that type many characters at once no longer let the agent erase the wrong text; Globe (fn) + letter chords no longer count as typing.
+- Deleting the open snippet's folder no longer marks an untouched editor as edited or makes Save fail with "changed elsewhere".
+- Unsaved edits to a snippet deleted elsewhere (CLI, sync, restore) can be saved as a new snippet, and Duplicate keeps them.
+- Automatic backups are no longer deleted right after being written when the clock was set back. Backups without sensitive variables are now built in Keyloom's private folder, so the full copy never appears in the backup folder.
+- Stop Expansion Agent now wins over a restart that was still waiting.
+- Sync: a removed Mac can no longer inject records under the retired key for a Mac that has moved to the new key; folders are applied before their snippets, so a folder renamed before the first sync keeps its snippets; local-only variables no longer stall sending; an edit saved right after a sync is no longer left unsynced.
+- Templates: `}`, `{`, `|` or `\` followed by a combining mark or emoji modifier (e.g. Hindi vowel signs) is recognised; `{cursor}` lands correctly when pieces join into one character; a malformed field condition can no longer crash the app.
+- `keyloom add/edit --content` decodes escapes left to right: `\\` is a literal backslash (so `C:\\new` stores `C:\new`); `\n` and `\t` still mean newline and tab.
+- Espanso imports convert whole-day `offset` values to hours, so dates match Espanso across daylight-saving changes.
 - A shortcut with an accented character after its first character (`;café`) now expands when the accent is typed with a dead key (⌥E then E, or ´ then E on many layouts). The dead key used to clear what had been typed before it. Delete right after a dead key still starts over. Unit-tested with simulated key events; not yet checked with a real dead-key layout (V-17).
 
 ### Documentation
