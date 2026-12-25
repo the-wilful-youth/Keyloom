@@ -143,7 +143,7 @@ A match becomes a template only if **every** `{{name}}` maps exactly. Literal te
 | `echo` (`echo:`) | The literal text |
 | `random` (`choices:`, 1–100) | `{random:a\|b\|…}` |
 | `clipboard` | `{clipboard}`. If the clipboard has no text, Keyloom types nothing (the expansion fails). Espanso's behaviour in that case wasn't checked |
-| `date` with `format`, optional `offset` (seconds) and `tz` | `{date:ICU\|OFFSET\|TZ}`. The offset becomes the largest whole unit (`d`, `h`, `m`). Not a whole number of minutes: plain text |
+| `date` with `format`, optional `offset` (seconds) and `tz` | `{date:ICU\|OFFSET\|TZ}`. The offset becomes whole hours or minutes (`h`, `m`), never calendar days, so it stays exact across daylight-saving changes. Not a whole number of minutes: plain text |
 | `date` with `locale`, or a format directive outside the table below | Plain text plus a warning |
 | `shell`, `script`, `choice`, `form`, `match`, anything else, `{{form.field}}`, undefined names, params that refer to other variables | Plain text plus a warning. **Never executed** |
 

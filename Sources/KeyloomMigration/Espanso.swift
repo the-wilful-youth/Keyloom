@@ -214,7 +214,8 @@ enum Espanso {
             if let o = p["offset"]?.string {
                 guard let secs = Int(o) else { return .failure(ImportError("{{\(name)}}: offset “\(o)” isn't a number of seconds")) }
                 if secs != 0 {
-                    let unit = [(86_400, "d"), (3_600, "h"), (60, "m")].first { secs % $0.0 == 0 }
+                    // Espanso adds exact seconds, so never calendar days: +1d would be an hour off across a DST change.
+                    let unit = [(3_600, "h"), (60, "m")].first { secs % $0.0 == 0 }
                     guard let unit, abs(secs / unit.0) <= 999_999 else {
                         return .failure(ImportError("{{\(name)}}: offset \(secs) s isn't a whole number of minutes"))
                     }

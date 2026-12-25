@@ -149,10 +149,30 @@ private func plan(_ text: String, _ format: ImportFormat) throws -> ImportPlan {
     let s = try #require(p.snippets.first)
     #expect(p.warnings.isEmpty)
     #expect(s.isTemplate)
-    #expect(s.content == "{date:yyyy-MM-dd' at 'HH:mm|+1d|UTC} by Ann \\{x\\} | y: {random:a\\|b|c} {clipboard}")
+    #expect(s.content == "{date:yyyy-MM-dd' at 'HH:mm|+24h|UTC} by Ann \\{x\\} | y: {random:a\\|b|c} {clipboard}")
     let ctx = TemplateContext(now: Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US_POSIX"),
                               timeZone: TimeZone(identifier: "UTC")!, clipboard: { "C" }, randomIndex: { _ in 0 })
     #expect(try TemplateEngine.evaluate(TemplateCompiler.compile(s.content), context: ctx).text == "1970-01-02 at 00:00 by Ann {x} | y: a|b C")
+}
+
+@Test func espansoDayOffsetStaysExactAcrossDaylightSaving() throws {
+    let yaml = """
+    matches:
+      - trigger: ":t"
+        replace: "{{t}}"
+        vars:
+          - name: t
+            type: date
+            params:
+              format: "%H"
+              offset: 86400
+              tz: America/New_York
+    """
+    let s = try #require(try plan(yaml, .espanso).snippets.first)
+    #expect(s.content == "{date:HH|+24h|America/New_York}")
+    // 2026-03-07 12:00 EST + 86400 s is 13:00 EDT on the 8th (clocks went forward), as Espanso computes it.
+    let ctx = TemplateContext(now: Date(timeIntervalSince1970: 1_772_902_800), locale: Locale(identifier: "en_US_POSIX"))
+    #expect(try TemplateEngine.evaluate(TemplateCompiler.compile(s.content), context: ctx).text == "13")
 }
 
 @Test func espansoUnmappableVariablesArePreservedAndWarned() throws {
