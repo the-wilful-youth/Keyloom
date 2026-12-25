@@ -4,6 +4,9 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+- **Install and Relaunch** after Check for Updates: once the download is verified, Keyloom can replace itself and open again. The new app must be signed by the same certificate as the installed one (app and agent), the old app goes to the Trash (Put Back rolls back), and the agent restarts with the new version. Refused, with the manual steps, when Keyloom runs from a disk image or a translocated path, can't write to its folder, isn't release-signed, or a snippet has unsaved changes. Only installs started from a version that has this button benefit; earlier versions still update by hand. Unit-tested; not yet checked with a real release-signed update.
+
 ## [1.1.1] — Unreleased (build 27)
 
 Changes since 1.1.0 (build 26). Not yet built, signed, runtime-tested or published; everything below is covered by unit tests only unless stated. Upgrade path: from 1.1.0 or 1.0.0. Release notes: [docs/releases/1.1.1.md](docs/releases/1.1.1.md).

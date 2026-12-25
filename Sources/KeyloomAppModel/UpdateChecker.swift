@@ -2,7 +2,7 @@ import Foundation
 import KeyloomUpdate
 
 /// Manual, verified updates (docs/development/updates.md). Network access happens only inside `check()` and
-/// `download()`, both started by an explicit click. Nothing is installed: the verified ZIP is handed to the user.
+/// `download()`, both started by an explicit click. Installing is UpdateInstaller's job, again only on a click.
 @MainActor @Observable
 public final class UpdateChecker {
     public enum State: Equatable {

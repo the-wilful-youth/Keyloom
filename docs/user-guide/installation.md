@@ -34,7 +34,7 @@ The background agent, **Keyloom Agent**, needs **Input Monitoring** (to recognis
 
 ## Upgrade
 
-Keyloom never updates itself. Download the new release manually as in *Install*, or use **Check for Updates**: it finds the release on GitHub, verifies a manifest signed with Keyloom's update key, downloads the new version only if you confirm, verifies its size and checksum and shows it in Finder ([updates.md](../development/updates.md); this isn't Apple notarisation, so "Open Anyway" still applies). A beta build is offered later betas and the final release; a stable build only stable releases. Nothing older than what you run is offered. You do the replacement:
+Use **Check for Updates** and choose **Install and Relaunch** after the download is verified: Keyloom replaces itself, moves the old version to the Trash (Put Back rolls back) and opens again. This needs a version that has the button and a release-signed copy in a folder you can write to; otherwise download the new release manually as in *Install*, or let **Check for Updates** show the download: it finds the release on GitHub, verifies a manifest signed with Keyloom's update key, downloads the new version only if you confirm, verifies its size and checksum and shows it in Finder ([updates.md](../development/updates.md); this isn't Apple notarisation, so "Open Anyway" still applies). A beta build is offered later betas and the final release; a stable build only stable releases. Nothing older than what you run is offered. You do the replacement:
 
 1. Back up your snippets: Settings → Data & Backups → **Back Up Now…** (or Export Snippets…). Recommended before every upgrade during the beta.
 2. Quit Keyloom from the menu bar icon.

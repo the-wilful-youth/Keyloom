@@ -174,7 +174,7 @@ Settings are stored next to the database as `sync.json` (owner-only), shared by 
 
 ## Updates
 
-Keyloom never updates itself and never checks in the background. **Check for Updates…** (Keyloom menu, menu bar, or Settings → About) looks up releases on GitHub and verifies the newest eligible release's signed manifest. A beta build is offered later betas and the final release; a stable build only stable releases. If a newer version is available, **Download** fetches it, checks its size and checksum and shows it in Finder ("Download verified"); you replace the app yourself ([installation.md](installation.md#upgrade)). Permissions and data are kept across an in-place upgrade of a release-signed build.
+Keyloom never checks in the background and never installs without your click. **Check for Updates…** (Keyloom menu, menu bar, or Settings → About) looks up releases on GitHub and verifies the newest eligible release's signed manifest. A beta build is offered later betas and the final release; a stable build only stable releases. If a newer version is available, **Download** fetches it, checks its size and checksum and then offers **Install and Relaunch**: Keyloom replaces itself (the old version goes to the Trash) and opens again. If it can't (a disk image, a folder you can't write to, a build that isn't release-signed), it shows the download in Finder and you replace the app yourself ([installation.md](installation.md#upgrade)). Permissions and data are kept across an in-place upgrade of a release-signed build.
 
 ## Command line
 

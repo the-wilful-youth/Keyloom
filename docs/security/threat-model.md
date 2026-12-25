@@ -158,7 +158,7 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 | Threat | Mitigation | Residual |
 |---|---|---|
 | Tampered manifest | Ed25519 over the exact bytes, decoded only after verification. https URL required | — |
-| Tampered artifact | SHA-256 + size pinned in the signed manifest | TOCTOU between verification and install (D-UP-3) |
+| Tampered artifact | SHA-256 + size pinned in the signed manifest; an in-app install also requires the running app's designated requirement (same certificate) for app and agent | TOCTOU between verification and install (D-UP-3); in-app installs skip Gatekeeper's first-launch prompt (no quarantine), relying on the signer pin |
 | Downgrade to an older signed release | `UpdatePolicy.evaluate` refuses versions ≤ the running one | Freeze attack: an old valid manifest served forever hides updates (D-UP-1). Prerelease offered to stable users (D-UP-4) |
 | Release key compromise | Key kept offline (Packaging/update-public-key.txt instructions) | Rotation means a manual reinstall. No key-rotation chain |
 | Public key swapped | Key must be read from the signed app bundle, never from a user-writable path | Ad-hoc builds: anyone who can modify the bundle can swap it (and anything else) |

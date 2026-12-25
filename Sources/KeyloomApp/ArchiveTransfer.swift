@@ -285,7 +285,7 @@ enum ArchiveTransfer {
     }
 }
 
-/// "Check for Updates…": alerts around UpdateChecker. Never installs; reveals the verified download.
+/// "Check for Updates…": alerts around UpdateChecker. Installs only on an explicit click (UpdateInstaller), else reveals the download.
 @MainActor
 enum UpdateFlow {
     static func actionTitle(_ state: UpdateChecker.State) -> String {
@@ -317,8 +317,7 @@ enum UpdateFlow {
             guard alert.runModal() == .alertFirstButtonReturn else { updates.reset(); return }
             await updates.download()
             if case .downloaded(let file) = updates.state {
-                NSWorkspace.shared.activateFileViewerSelecting([file])
-                ArchiveTransfer.inform("Download verified.", detail: "It's selected in Finder. To update: quit Keyloom, move the current Keyloom.app to a backup folder, unzip the new one into its place and open it. macOS may ask you to allow the permissions again.")
+                offerInstall(file, version: v)
             } else if case .failed(let m) = updates.state {
                 ArchiveTransfer.inform("Couldn't download the update.", detail: m, style: .warning)
             }
@@ -328,6 +327,45 @@ enum UpdateFlow {
             break
         }
         updates.reset()
+    }
+
+    /// Install and Relaunch when the running copy can be replaced in place; otherwise (or on refusal) the manual path.
+    private static func offerInstall(_ file: URL, version: String) {
+        let installer = UpdateInstaller()
+        guard installer.whyNotInstallable == nil, file.pathExtension.lowercased() == "zip" else {
+            showInFinder(file, reason: installer.whyNotInstallable)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Download verified. Install Keyloom \(version) now?"
+        alert.informativeText = "Keyloom quits, replaces itself and opens again. The current version goes to the Trash, so you can put it back. Your snippets, settings and permissions are kept; the background agent restarts with the new version."
+        alert.addButton(withTitle: "Install and Relaunch")
+        alert.addButton(withTitle: "Show in Finder")
+        alert.addButton(withTitle: "Later")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: break
+        case .alertSecondButtonReturn: showInFinder(file, reason: nil); return
+        default: return
+        }
+        // Checked before anything changes on disk, so a cancelled quit can't leave a replaced app running.
+        if AppModel.shared.needsQuitConfirmation {
+            ArchiveTransfer.inform("Save or discard your changes first.", detail: "A snippet you're editing hasn't been saved. Save it, then choose Check for Updates… again.", style: .warning)
+            return
+        }
+        do {
+            let app = try installer.install(zip: file, expectedVersion: version)
+            try UpdateInstaller.relaunch(app)
+            NSApp.terminate(nil)
+        } catch {
+            showInFinder(file, reason: "\(error)")
+        }
+    }
+
+    private static func showInFinder(_ file: URL, reason: String?) {
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+        let manual = "It's selected in Finder. To update: quit Keyloom, move the current Keyloom.app to a backup folder, unzip the new one into its place and open it. macOS may ask you to allow the permissions again."
+        ArchiveTransfer.inform(reason == nil ? "Download verified." : "Keyloom couldn't install the update itself.",
+                               detail: reason.map { "\($0)\n\n\(manual)" } ?? manual, style: reason == nil ? .informational : .warning)
     }
 
     private static func offerReleasesPage(_ title: String, detail: String, style: NSAlert.Style = .informational) {
