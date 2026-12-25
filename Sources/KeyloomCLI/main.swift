@@ -80,6 +80,8 @@ COMMANDS
   help | version
 
   --content - reads the content from standard input (use for multiline text).
+  In --content TEXT, \\n is a newline, \\t a tab and \\\\ a backslash (C:\\\\new types C:\\new); any
+  other backslash is kept as typed.
   Database: ~/Library/Application Support/Keyloom/keyloom.sqlite3 (override with KEYLOOM_DB).
 
 EXIT CODES
@@ -134,8 +136,30 @@ func readContent(_ a: Args) throws -> String? {
         guard let s = String(data: data, encoding: .utf8) else { throw Failure(.invalid, "standard input is not UTF-8") }
         return s
     }
-    // Shells can't easily pass real newlines; accept the escapes \n and \t in --content.
-    return c.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
+    return decodeEscapes(c)
+}
+
+/// Shells can't easily pass real newlines: in --content, \n is a newline, \t a tab and \\ one backslash (read left
+/// to right); any other backslash is kept as typed.
+func decodeEscapes(_ s: String) -> String {
+    var out = "", escaped = false
+    for c in s {
+        if escaped {
+            switch c {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "\\": out.append("\\")
+            default: out.append("\\"); out.append(c)
+            }
+            escaped = false
+        } else if c == "\\" {
+            escaped = true
+        } else {
+            out.append(c)
+        }
+    }
+    if escaped { out.append("\\") }
+    return out
 }
 
 func trigger(_ a: Args) throws -> Trigger? {

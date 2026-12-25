@@ -76,12 +76,13 @@ public enum KeyEffect: Equatable, Sendable {
         }
     }
 
-    /// ⌘/⌃ chords are commands (cut, paste, undo, select all, ⌘⌫, ⌃H, emacs keys…). Option is text on many layouts,
-    /// except with Delete (word delete). Shift/fn + Delete are reset too: their effect varies by app and a reset is cheap.
+    /// ⌘/⌃ chords are commands (cut, paste, undo, select all, ⌘⌫, ⌃H, emacs keys…); Globe/fn chords open the emoji
+    /// viewer, dictation and other system actions (fn also marks arrows, F-keys, Home/End, which reset anyway).
+    /// Option is text on many layouts, except with Delete (word delete).
     public static func classify(code: Int, flags: UInt64, text: ArraySlice<UInt16>) -> KeyEffect {
-        if flags & (maskCommand | maskControl) != 0 { return .reset }
+        if flags & (maskCommand | maskControl | maskSecondaryFn) != 0 { return .reset }
         if code == keyDelete {
-            return flags & (maskAlternate | maskSecondaryFn) == 0 ? .backspace : .reset // ⇧⌫ deletes one character in macOS text views
+            return flags & maskAlternate == 0 ? .backspace : .reset // ⇧⌫ deletes one character in macOS text views
         }
         if isResetKey(code) { return .reset }
         // Empty = dead key (IME composition never gets here: the agent resets on every key while an input method is
@@ -175,8 +176,11 @@ public struct PendingKeys: Equatable, Sendable {
 }
 
 /// Per-application exclusions, consulted on every keystroke. The pid → bundle id lookup runs only when the target
-/// process changes and only while something is excluded, so with no exclusions a keystroke costs one `isEmpty`.
+/// process changes, so a keystroke usually costs one pid comparison.
 public struct AppExclusions: Sendable {
+    /// Always excluded: a shortcut typed into Keyloom's own editor or form would otherwise expand there (D-IPC-9).
+    public static let keyloomApp = "com.keyloom.app"
+    /// The user's list (Settings → Exclusions); `keyloomApp` is excluded on top of it.
     public var excludedBundleIDs: Set<String> = [] { didSet { lastPID = nil } }
     private var lastPID: Int64?
     private var lastExcluded = false
@@ -185,10 +189,9 @@ public struct AppExclusions: Sendable {
 
     /// shortcut: one-entry cache; a pid reused by a new process while it keeps focus keeps the old answer until focus moves.
     public mutating func isExcluded(pid: Int64, resolve: (Int64) -> String?) -> Bool {
-        if excludedBundleIDs.isEmpty { return false }
         if pid == lastPID { return lastExcluded }
         lastPID = pid
-        lastExcluded = resolve(pid).map(excludedBundleIDs.contains) ?? false
+        lastExcluded = resolve(pid).map { $0 == Self.keyloomApp || excludedBundleIDs.contains($0) } ?? false
         return lastExcluded
     }
 
@@ -197,6 +200,37 @@ public struct AppExclusions: Sendable {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard let i = parts.dropLast().lastIndex(where: { $0.hasSuffix(".app") }) else { return nil }
         return parts[...i].joined(separator: "/")
+    }
+}
+
+/// Which target processes' input invalidates a form result (bumps the agent's `formGeneration`): the open form's
+/// target, plus targets of submitted forms still evaluating or waiting for focus (pid → count). Without the counts, a
+/// second form opened during that wait replaced the open target, so typing back in the first app no longer invalidated
+/// its result, which could then erase the newly typed characters instead of the shortcut. Times: monotonic ns.
+public struct FormInputTargets: Sendable {
+    /// Target of the open form, 0 when none: the only per-event cost while no form is open is this comparison.
+    public private(set) var openTarget: Int64 = 0
+    private var openExpiresAt: UInt64 = 0
+    private var submitted: [Int64: Int] = [:]
+
+    public init() {}
+
+    public mutating func opened(target: Int64, expiresAt: UInt64) { openTarget = target; openExpiresAt = expiresAt }
+    /// The open form was cancelled, or finished with no other form waiting.
+    public mutating func closed() { openTarget = 0 }
+    public mutating func submitted(target: Int64) { submitted[target, default: 0] += 1 }
+    /// A submitted form finished; `formPending` = another form is still waiting.
+    public mutating func finished(target: Int64, formPending: Bool) {
+        if let n = submitted[target] { submitted[target] = n > 1 ? n - 1 : nil }
+        if !formPending { openTarget = 0 }
+    }
+
+    /// Whether a user keystroke or click aimed at `target` (0 = unknown) counts as input to a form's original app.
+    /// `now` is read only while a form is open.
+    public mutating func countsInput(target: Int64, now: () -> UInt64) -> Bool {
+        if openTarget != 0, now() >= openExpiresAt { openTarget = 0 } // expired unanswered: stop tracking its app
+        guard openTarget != 0 || !submitted.isEmpty else { return false }
+        return target == 0 || target == openTarget || submitted[target] != nil
     }
 }
 

@@ -82,13 +82,6 @@ struct DesignFoundationTests {
         #expect(KeyboardShortcutIndicator(shortcut: .newSnippet).notation == "⌘N")
     }
 
-    @Test func listHeadingCountsSnippetsOrSearchResults() {
-        #expect(MainWindow.listSummary(count: 1, searching: false) == "1 snippet")
-        #expect(MainWindow.listSummary(count: 12, searching: false) == "12 snippets")
-        #expect(MainWindow.listSummary(count: 1, searching: true) == "1 result")
-        #expect(MainWindow.listSummary(count: 0, searching: true) == "0 results")
-    }
-
     @Test func templateBracesStayDistinctWithTheGraphiteAccent() {
         let graphite = NSColor(srgbRed: 0.55, green: 0.55, blue: 0.56, alpha: 1)
         let pink = NSColor(srgbRed: 0.97, green: 0.31, blue: 0.62, alpha: 1)

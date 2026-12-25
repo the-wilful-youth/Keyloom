@@ -38,10 +38,12 @@ extension SnippetStore {
 
     /// Local changes journaled after `sequence`, one entry per record (its current state), in journal order.
     /// Pass the last returned sequence as the next `after`. Records no longer syncable (a variable whose sync was
-    /// turned off) are skipped.
+    /// turned off) are skipped, in SQL so they don't use up `limit` (a batch of only skipped rows would stall the push).
     public func localChanges(after sequence: Int64, limit: Int = 500) throws -> [(sequence: Int64, record: SyncRecord)] {
         let rows = try query("""
-            SELECT kind, record_id, MAX(seq) AS last FROM sync_log WHERE seq > ? GROUP BY kind, record_id ORDER BY last LIMIT ?
+            SELECT kind, record_id, MAX(seq) AS last FROM sync_log WHERE seq > ?
+              AND NOT (kind = 'variable' AND record_id IN (SELECT name FROM variables WHERE synced = 0 OR sensitive = 1))
+            GROUP BY kind, record_id ORDER BY last LIMIT ?
             """, [.int(sequence), .int(Int64(max(1, limit)))]) { (Self.text($0, 0), Self.text($0, 1), sqlite3_column_int64($0, 2)) }
         var out: [(sequence: Int64, record: SyncRecord)] = []
         for (kind, id, seq) in rows {
@@ -167,14 +169,18 @@ extension SnippetStore {
     // MARK: peers
 
     public func peers() throws -> [SyncPeer] {
-        try query("SELECT device_id, name, last_sequence, last_seen, removed FROM sync_peers ORDER BY name COLLATE NOCASE, device_id", []) {
+        try query("""
+            SELECT p.device_id, p.name, p.last_sequence, p.last_seen, p.removed, COALESCE(CAST(m.value AS INTEGER), 0) FROM sync_peers p
+            LEFT JOIN meta m ON m.key = 'sync_peer_epoch.' || p.device_id ORDER BY p.name COLLATE NOCASE, p.device_id
+            """, []) {
             SyncPeer(deviceID: Self.text($0, 0), name: Self.text($0, 1), lastSequence: sqlite3_column_int64($0, 2),
                      lastSeen: sqlite3_column_type($0, 3) == SQLITE_NULL ? nil : Self.date(sqlite3_column_int64($0, 3)),
-                     removed: sqlite3_column_int64($0, 4) != 0)
+                     removed: sqlite3_column_int64($0, 4) != 0, keyEpoch: UInt32(clamping: sqlite3_column_int64($0, 5)))
         }
     }
 
-    /// Inserts or updates a peer. `lastSequence` never moves backwards and a removed peer stays removed (replay protection).
+    /// Inserts or updates a peer. `lastSequence` and `keyEpoch` never move backwards and a removed peer stays removed
+    /// (replay protection). `keyEpoch` is kept in `meta` (`sync_peer_epoch.<device id>`) to avoid a schema migration.
     public func upsertPeer(_ peer: SyncPeer) throws {
         guard Self.isValidDeviceID(peer.deviceID) else { throw StoreError.invalid("invalid device id") }
         try transaction {
@@ -184,6 +190,12 @@ extension SnippetStore {
                   last_seen = excluded.last_seen, removed = max(removed, excluded.removed)
                 """, [.text(peer.deviceID), .text(String(peer.name.prefix(SnippetRules.maxNameLength))), .int(peer.lastSequence),
                       peer.lastSeen.map { .int(Self.ms($0)) } ?? .optText(nil), .int(peer.removed ? 1 : 0)])
+            if peer.keyEpoch > 0 {
+                try run("""
+                    INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    WHERE CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER)
+                    """, [.text("sync_peer_epoch." + peer.deviceID), .text(String(peer.keyEpoch))])
+            }
         }
     }
 

@@ -190,7 +190,11 @@ extension SnippetStore {
         if !replacingExisting, FileManager.default.fileExists(atPath: target.path) {
             throw StoreError.conflict("\(target.path) already exists")
         }
-        let temp = try OwnerOnlyFile.createTemp(near: target)
+        let strip = !includeSensitiveVariables && fileSchemaVersion >= 3 // older schemas have no sensitive flag
+        // A stripped copy is built in the database's private folder, so the target folder (maybe cloud-synced) never
+        // holds the unstripped copy or its journal.
+        let temp = try OwnerOnlyFile.createTemp(near: strip ? self.url : target)
+        var staged: URL? // the stripped copy next to the target, when the private folder is on another volume
         do {
             var dest: OpaquePointer?
             defer { sqlite3_close_v2(dest) }
@@ -205,7 +209,7 @@ extension SnippetStore {
             }
             // Self-contained file: no journal next to it.
             sqlite3_exec(dest, "PRAGMA journal_mode = DELETE", nil, nil, nil)
-            if !includeSensitiveVariables && fileSchemaVersion >= 3 { // older schemas have no sensitive flag
+            if strip {
                 // SA3-2: conflict copies carry the value and synced hashes digest it, whenever the variable became sensitive;
                 // removed explicitly rather than relying on the erase trigger (which keeps remote_hash).
                 let sensitiveNames = "SELECT name FROM variables WHERE sensitive = 1"
@@ -218,11 +222,20 @@ extension SnippetStore {
                     throw StoreError.sqlite(code: sqlite3_errcode(dest), message: String(cString: sqlite3_errmsg(dest)))
                 }
             }
-            let installed = replacingExisting ? rename(temp.path, target.path) : link(temp.path, target.path)
+            func install(_ file: URL) -> Int32 { replacingExisting ? rename(file.path, target.path) : link(file.path, target.path) }
+            var installed = install(temp)
+            if installed != 0 && errno == EXDEV {
+                let copy = try OwnerOnlyFile.createTemp(near: target)
+                staged = copy
+                try OwnerOnlyFile.write(try Data(contentsOf: temp), to: copy)
+                installed = install(copy)
+            }
             guard installed == 0 else { throw StoreError.conflict("cannot save \(target.path): errno \(errno)") }
             unlink(temp.path)
+            if let staged { unlink(staged.path) }
         } catch {
             unlink(temp.path)
+            if let staged { unlink(staged.path) }
             throw error
         }
     }

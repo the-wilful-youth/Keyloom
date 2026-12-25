@@ -401,3 +401,17 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
     }
     #expect(try store.find(";c")?.content == "unpushed")
 }
+
+/// Journal rows of variables no longer syncable must not use up the batch limit: a batch of only those rows came back
+/// empty and stalled every later push.
+@Test func localChangesSkipsUnsyncableVariablesWithoutUsingTheLimit() throws {
+    let store = try SnippetStore(url: freshURL())
+    for i in 0..<3 {
+        try store.setVariable("v\(i)", to: "x", synced: true, sensitive: false)
+        try store.setVariableFlags(name: "v\(i)", synced: false, sensitive: false)
+    }
+    try store.insert(Snippet(name: "t", shortcut: ";t", content: "body"))
+    let changes = try store.localChanges(after: 0, limit: 1)
+    #expect(changes.map(\.record.kind) == [.snippet])
+    #expect(try store.localChanges(after: try #require(changes.last).sequence, limit: 1).isEmpty)
+}

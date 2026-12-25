@@ -21,7 +21,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: DesignSpacing.standard) {
                 VStack(alignment: .leading, spacing: DesignSpacing.extraSmall) {
                     if step == 0 {
-                        Image(nsImage: BrandBlock.appIcon)
+                        Image(nsImage: Brand.appIcon)
                             .resizable()
                             .frame(width: 64, height: 64)
                             .shadow(color: .black.opacity(0.18), radius: 8, y: 4)

@@ -27,6 +27,8 @@ expect 0 "list"                       "$K" list
 expect 0 "show by shortcut"           "$K" show /sig
 "$K" show /ml | grep -q '^line 2$' && echo "ok   multiline content preserved" || { echo "FAIL multiline"; FAIL=1; }
 expect 3 "show missing"               "$K" show /nope
+expect 0 "add with escapes"           "$K" add --shortcut /esc --content 'C:\\new\\tools\q|a\tb'
+"$K" show /esc | grep -qxF 'C:\new\tools\q|a	b' && echo "ok   --content escapes decoded" || { echo "FAIL --content escapes"; FAIL=1; }
 expect 0 "edit"                       "$K" edit /sig --content 'Regards'
 expect 2 "edit without changes"       "$K" edit /sig
 expect 0 "disable"                    "$K" disable /sig

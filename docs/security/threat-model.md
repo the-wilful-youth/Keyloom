@@ -103,7 +103,7 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 | Erasing the wrong text (backspaces after the caret moved without a key/click: dictation, another process typing) | Buffer reset on caret keys and clicks | B, partial | Residual. Per-app strategies in Phase 8 |
 | IME composition: Latin keys that never reach the document trigger expansions and backspaces into the composition | Input-source guard (`TISCopyCurrentKeyboardInputSource`, refreshed on input-source change) | B (added during this review; S-17 *verify*) | Input methods that report themselves as plain keyboard layouts aren't covered |
 | Synthetic events from another process trigger expansions (a same-user process with PostEvent types `/addr` into a field it controls) | None. The self-marker only filters our own events | G (S-13, low) | Turns PostEvent-only malware into a reader of snippet/variable/clipboard output. That malware can usually read the DB directly anyway. It matters once "sensitive" variables or clipboard templates exist |
-| Expansion inside Keyloom's own form window (v2) changes `typingGeneration` and can expand recursively | Exclude Keyloom.app's pid from matching while a form is open, or define the behaviour | P (D-IPC-9) | — |
+| Expansion inside Keyloom's own windows (form or snippet editor) changes `typingGeneration` and can expand recursively | Keyloom.app (`com.keyloom.app`) is always excluded from matching, on top of the user's exclusions (`AppExclusions.keyloomApp`) | B (D-IPC-9) | — |
 
 ### 4.4 Templates (malicious or careless content)
 
@@ -159,7 +159,7 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 |---|---|---|
 | Tampered manifest | Ed25519 over the exact bytes, decoded only after verification. https URL required | — |
 | Tampered artifact | SHA-256 + size pinned in the signed manifest | TOCTOU between verification and install (D-UP-3) |
-| Downgrade to an older signed release | `isNewer` refuses versions ≤ the running one | Freeze attack: an old valid manifest served forever hides updates (D-UP-1). Prerelease offered to stable users (D-UP-4) |
+| Downgrade to an older signed release | `UpdatePolicy.evaluate` refuses versions ≤ the running one | Freeze attack: an old valid manifest served forever hides updates (D-UP-1). Prerelease offered to stable users (D-UP-4) |
 | Release key compromise | Key kept offline (Packaging/update-public-key.txt instructions) | Rotation means a manual reinstall. No key-rotation chain |
 | Public key swapped | Key must be read from the signed app bundle, never from a user-writable path | Ad-hoc builds: anyone who can modify the bundle can swap it (and anything else) |
 | Placeholder key | `.noPublicKey` → "open releases page" only | — |

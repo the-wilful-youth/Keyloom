@@ -118,6 +118,27 @@ private func compileError(_ source: String) -> String? {
     #expect(try run("{cursor}abc").cursorFromEnd == 3)
 }
 
+@Test func cursorCountsCharactersOfTheJoinedText() throws {
+    // 🇮 and 🇳 come from different pieces but join into one flag: the cursor is one character (the "!") from the end.
+    let flag = try run("{if:1|🇮}🇳{cursor}!")
+    #expect(flag.text == "🇮🇳!" && flag.cursorFromEnd == 1)
+    #expect(try run("ab{cursor}c{upper:d}").cursorFromEnd == 2)
+}
+
+@Test func syntaxFollowedByACombiningMarkOrModifierIsStillSyntax() throws {
+    let ctx = context { $0.fieldValues = ["f": .text("A"), "a": .text("A"), "x": .text("क")] }
+    #expect(try run("{field:f}🏽 done", ctx).text == "A🏽 done")
+    #expect(try run("{field:a}\u{301}x", ctx).text == "A\u{301}x")
+    #expect(try run("{field:x}ा", ctx).text == "का")
+    // Positions stay character offsets: "a\u{301}" is one character, so the stray brace is character 1.
+    #expect(throws: TemplateError("unmatched “}”; write \\} for a literal brace", at: 1)) { try TemplateCompiler.compile("a\u{301}}\u{301}") }
+    // Escapes too, and condition sources re-escape them so they parse back the same.
+    #expect(try run("\\}\u{301}").text == "}\u{301}")
+    let tpl = try TemplateCompiler.compile("{field:a|if={eq:{value:b}|\\}\u{301}}}{field:b}")
+    #expect(TemplateEngine.visibleFields(tpl, values: ["b": .text("}\u{301}")]).map(\.name) == ["a", "b"])
+    #expect(TemplateEngine.visibleFields(tpl, values: ["b": .text("}")]).map(\.name) == ["b"])
+}
+
 // MARK: clipboard
 
 @Test func clipboardIsReadOnlyWhenUsedAndAtMostOnce() throws {
@@ -209,6 +230,14 @@ private func compileError(_ source: String) -> String? {
     #expect(spans.first == TemplateSyntax.Span(location: 1, length: 1, kind: .brace))
     #expect(spans.contains(TemplateSyntax.Span(location: 2, length: 4, kind: .name)))
     #expect(spans.contains { $0.kind == .escape && $0.location == 11 })
+}
+
+@Test func highlightSpansSeeSyntaxFollowedByACombiningMark() {
+    // Same scalar-level reading as the parser: the closing brace is highlighted although "}🏽" is one character.
+    let spans = TemplateSyntax.spans("{field:f}🏽|\\}\u{301}")
+    #expect(spans == [TemplateSyntax.Span(location: 0, length: 1, kind: .brace), TemplateSyntax.Span(location: 1, length: 5, kind: .name),
+                      TemplateSyntax.Span(location: 6, length: 1, kind: .separator), TemplateSyntax.Span(location: 8, length: 1, kind: .brace),
+                      TemplateSyntax.Span(location: 12, length: 2, kind: .escape)])
 }
 
 // PERF-9: configured formatters are reused, keyed by everything that shapes the output, and dropped on locale changes.

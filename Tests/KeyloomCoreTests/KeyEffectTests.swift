@@ -211,3 +211,14 @@ private let deadE = (code: 0x0E, flags: opt)  // ⌥E on the US layout: no text;
     _ = e.key(code: delete, flags: 0, text: [])
     #expect(typeKeys(&e, "l")?.expansion == "Keyloom")
 }
+
+// MARK: Globe/fn chords
+
+@Test func simulatedGlobeLetterChordResets() {
+    // "a", then Globe+E (emoji viewer): not typing, so an immediate "ae" must not match and the buffer starts over.
+    var e = KeystrokeEngine(index: ShortcutIndex([ShortcutIndex.Entry(shortcut: "ae", expansion: "Æ")]))
+    #expect(typeKeys(&e, "a") == nil)
+    #expect(e.key(code: 0x0E, flags: fn, text: u("e")) == nil)
+    #expect(e.typedCount == 0)
+    #expect(KeyEffect.classify(code: delete, flags: fn, text: u("\u{7F}")) == .reset) // fn+Delete still resets
+}

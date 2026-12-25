@@ -45,7 +45,7 @@ private let launchedByLaunchd = ProcessInfo.processInfo.environment["KEYLOOM_LAU
 private var statusToken: Int32 = 0
 private var lastPostGranted = false
 private var tap: CFMachPort?
-private var uniChars = [UniChar](repeating: 0, count: 8) // reused; no per-keystroke allocation
+private var uniChars = [UniChar](repeating: 0, count: 64) // reused; no per-keystroke allocation
 /// Reuses one private-state CGEventSource for the process lifetime (see CGEventInsertion).
 private let insertion: InsertionStrategy = CGEventInsertion(source: CGEventSource(stateID: .privateState), marker: selfMarker)
 
@@ -84,6 +84,8 @@ private func handleKeyDown(_ event: CGEvent) {
 
     var length = 0
     event.keyboardGetUnicodeString(maxStringLength: uniChars.count, actualStringLength: &length, unicodeString: &uniChars)
+    // A full buffer may be truncated (some tools post long strings per event): unknown text reached the field.
+    if length >= uniChars.count { engine.reset(); return }
     // Chords, modified Delete, caret keys and control characters reset; a dead key waits for its text (KeyEffect.classify).
     let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
     if let hit = engine.key(code: code, flags: event.flags.rawValue, text: uniChars[0..<length]) {

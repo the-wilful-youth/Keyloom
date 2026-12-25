@@ -65,6 +65,7 @@ public final class AgentMonitor {
     /// The launchd calls behind start, stop and start at login; tests replace them so no real job is touched.
     @ObservationIgnored var serviceStart: @Sendable () -> AgentState = { AgentService.start() }
     @ObservationIgnored var serviceStop: @Sendable () -> Void = { _ = AgentService.stop() }
+    @ObservationIgnored var serviceRestart: @Sendable () -> Void = { _ = AgentService.restart() }
     @ObservationIgnored var serviceSetStartAtLogin: @Sendable (Bool) throws -> Void = { try AgentService.setStartAtLogin($0) }
 
     static let databaseMaintenanceMessage = "Finish the current data operation before changing the expansion agent."
@@ -519,12 +520,12 @@ public final class AgentMonitor {
 
     /// Restarts the agent off-main and waits (bounded, woken by status notifications) for its fresh published status.
     private func restartAndWait() async {
-        _ = await waitForRegistrationChanges() // after an in-flight reconcile, as launch() does (B5-2)
-        guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
         startRequests += 1 // a concurrent start-at-login verification must not stop the agent restarted here
-        noteAgentRequest(start: true)
-        let events = statusEvents
-        await Self.offMain { _ = AgentService.restart() }
+        noteAgentRequest(start: true) // before the wait, so a Stop clicked during it wins
+        _ = await waitForRegistrationChanges() // after an in-flight reconcile, as launch() does (B5-2)
+        guard lastAgentRequestWasStart, !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
+        let events = statusEvents, serviceRestart = serviceRestart
+        await Self.offMain { serviceRestart() }
         let deadline = ContinuousClock.now + .seconds(10)
         while !(statusEvents != events && isRunning), ContinuousClock.now < deadline {
             await nextStatusEvent(until: deadline)
@@ -641,6 +642,7 @@ public final class AgentMonitor {
         // After an in-flight reconcile (B5-2): it would otherwise stop this start, or fail on it mid re-registration.
         // A timed-out wait still starts: AgentService's own lock bounds the reconcile.
         _ = await waitForRegistrationChanges()
+        guard lastAgentRequestWasStart else { return .couldNotStart("a stop was requested") } // a Stop clicked during the wait wins
         guard !refusedUnderIsolation() else { return .couldNotStart("test isolation is active") }
         guard !refusedDuringDatabaseMaintenance() else { return .couldNotStart(Self.databaseMaintenanceMessage) }
         let serviceStart = serviceStart
@@ -675,10 +677,12 @@ public final class AgentMonitor {
 
     public func restart() {
         guard !refusedUnderIsolation(), !refusedDuringDatabaseMaintenance() else { return }
+        noteAgentRequest(start: true) // now, so a Stop clicked while this waits wins
+        let serviceRestart = serviceRestart
         Task {
             _ = await waitForRegistrationChanges() // after an in-flight reconcile, as launch() does (B5-2)
-            guard !refusedDuringDatabaseMaintenance() else { return }
-            await Self.offMain { _ = AgentService.restart() }
+            guard lastAgentRequestWasStart, !refusedDuringDatabaseMaintenance() else { return }
+            await Self.offMain { serviceRestart() }
         }
     }
 

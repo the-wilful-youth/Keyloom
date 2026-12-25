@@ -31,20 +31,15 @@ private var pendingForm = PendingForm<FormJob>()
 /// tap re-enable). Keystrokes typed into the form (Keyloom.app) or other apps don't count: macOS keeps a field's
 /// caret when its app loses and regains focus. `typingGeneration` can't be used, every form keystroke bumps it.
 var formGeneration: UInt64 = 0
-/// Target of the open form, 0 when none: the only per-event cost while no form is open is this comparison.
-private var formTargetPID: Int64 = 0
-/// Targets of submitted forms still evaluating or waiting for focus (pid → count). Without it, a second form opened
-/// during that wait replaced `formTargetPID`, so typing back in the first app no longer invalidated its result, which
-/// could then erase the newly typed characters instead of the shortcut.
-private var submittedTargets: [Int64: Int] = [:]
+private var formTargets = FormInputTargets()
 
 private func monotonicNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep
 
 /// Called from the tap for every user keystroke and click.
 func noteFormInput(_ event: CGEvent) {
-    guard formTargetPID != 0 || !submittedTargets.isEmpty else { return }
-    let target = event.getIntegerValueField(.eventTargetUnixProcessID)
-    if target == 0 || target == formTargetPID || submittedTargets[target] != nil { formGeneration &+= 1 }
+    if formTargets.countsInput(target: event.getIntegerValueField(.eventTargetUnixProcessID), now: monotonicNs) {
+        formGeneration &+= 1
+    }
 }
 
 /// A match of an interactive template: nothing is erased, the shortcut stays typed while the form is open. A new
@@ -52,13 +47,14 @@ func noteFormInput(_ event: CGEvent) {
 func openForm(_ template: CompiledTemplate, hit: ShortcutIndex.Match, keyTarget: Int64) {
     guard let fields = try? JSONEncoder().encode(template.fields) else { return }
     let now = Date()
+    let timeoutNs = UInt64(AgentIPC.formTimeout * 1e9), openedAt = monotonicNs()
     let request = FormRequest(id: UUID().uuidString, shortcut: hit.shortcut, title: hit.shortcut, templateSource: hit.expansion,
                               fields: fields, createdAt: now, expiresAt: now.addingTimeInterval(AgentIPC.formTimeout))
     guard (try? request.encoded()) != nil else { log.error("form request too large; not shown"); return }
     pendingForm.open(id: request.id, payload: FormJob(template: template, hit: hit, targetPID: keyTarget,
                                                       generation: formGeneration, request: request),
-                     now: monotonicNs(), timeoutNs: UInt64(AgentIPC.formTimeout * 1e9))
-    formTargetPID = keyTarget
+                     now: openedAt, timeoutNs: timeoutNs)
+    formTargets.opened(target: keyTarget, expiresAt: openedAt &+ timeoutNs)
     notify_post(AgentIPC.formNotification)
     // Always open: LaunchServices launches the app if needed and otherwise just activates it, which the form needs.
     if let app = AgentIPC.enclosingApp(ofAgent: Bundle.main.bundleURL) {
@@ -73,7 +69,7 @@ func pendingFormRequest() -> Data? {
 
 func cancelPendingForm(_ id: String) -> Bool {
     let cancelled = pendingForm.cancel(id, now: monotonicNs())
-    if cancelled { formTargetPID = 0 }
+    if cancelled { formTargets.closed() }
     return cancelled
 }
 
@@ -97,11 +93,10 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
         pendingForm.reopen(id)
         reply(FormOutcome.invalid.rawValue, "\(field.label ?? field.name): \(errors[field.name] ?? "")", nil); return
     }
-    submittedTargets[job.targetPID, default: 0] += 1
+    formTargets.submitted(target: job.targetPID)
     func finish(_ outcome: FormOutcome, _ message: String? = nil, _ text: String? = nil) {
-        if let n = submittedTargets[job.targetPID] { submittedTargets[job.targetPID] = n > 1 ? n - 1 : nil }
         pendingForm.finish(id)
-        if pendingForm.pending(now: monotonicNs()) == nil { formTargetPID = 0 }
+        formTargets.finished(target: job.targetPID, formPending: pendingForm.pending(now: monotonicNs()) != nil)
         reply(outcome.rawValue, message, text)
     }
     let sources = templateSources, variables = templateVariables

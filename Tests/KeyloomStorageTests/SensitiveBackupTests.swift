@@ -137,3 +137,23 @@ private func sensitivePin() throws -> SnippetStore {
     #expect(pin.sensitive)
     #expect(try store.conflicts().isEmpty)
 }
+
+/// The target folder may be cloud-synced: the unstripped copy and its journal must never be created there. A folder that
+/// forbids deleting entries makes any temp file or journal made there either stay behind or fail the backup.
+@Test func backupWithoutSensitiveNeverStagesTheFullCopyInTheTargetFolder() throws {
+    let store = try SnippetStore(url: tempDB())
+    try store.setVariable("token", to: localSecret, synced: false, sensitive: true)
+    let target = try backupURL()
+    let folder = target.deletingLastPathComponent()
+    func chmodACL(_ args: [String]) throws {
+        let p = try Process.run(URL(fileURLWithPath: "/bin/chmod"), arguments: args + [folder.path])
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0)
+    }
+    try chmodACL(["+a", "everyone deny delete_child"])
+    defer { try? chmodACL(["-N"]) }
+    try store.backup(to: target)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [target.lastPathComponent])
+    #expect(try !fileContains(target, localSecret))
+    #expect(scalarCount(target, "SELECT count(*) FROM variables WHERE sensitive = 1") == 0)
+}

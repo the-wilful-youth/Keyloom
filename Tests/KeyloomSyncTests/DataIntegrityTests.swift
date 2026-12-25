@@ -585,3 +585,14 @@ final class CrashingDatabase: SyncDatabase {
         #expect(try d.store.conflicts().map(\.kind) == [.folder])
     }
 }
+
+/// The journal sends each record at its last change, so a folder renamed after a snippet was filed in it comes after the
+/// snippet in the first bundle. The receiver applies folders first, or the snippet lands unfiled (and that echoes back).
+@Test func snippetFiledInAFolderRenamedBeforeTheFirstSyncKeepsItsFolder() throws {
+    let m = try macs(2)
+    let work = try m[0].store.createFolder("Work")
+    try m[0].store.insert(Snippet(name: "t", shortcut: ";t", content: "body", folder: "Work"))
+    try m[0].store.renameFolder(id: work.id, to: "Office")
+    try m[0].sync(); try m[1].sync()
+    #expect(try m[1].snippet(";t")?.folder == "Office")
+}

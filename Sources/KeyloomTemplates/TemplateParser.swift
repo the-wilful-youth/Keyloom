@@ -1,11 +1,22 @@
 import Foundation
 
-/// Recursive-descent parser over grapheme clusters (no regular expressions), with escapes and nesting.
+/// Recursive-descent parser (no regular expressions), with escapes and nesting. It reads Unicode scalars, so a brace,
+/// pipe or backslash followed by a combining mark or emoji modifier (one grapheme) is still syntax; error positions
+/// are character (grapheme) offsets, as `TemplateError.located(in:)` counts them.
 struct TemplateParser {
-    private let chars: [Character]
+    private let chars: [Unicode.Scalar]
+    /// Character offset of each scalar.
+    private let positions: [Int]
     private var i = 0
 
-    init(_ source: String) { chars = Array(source) }
+    init(_ source: String) {
+        var chars: [Unicode.Scalar] = [], positions: [Int] = []
+        for (n, c) in source.enumerated() {
+            for scalar in c.unicodeScalars { chars.append(scalar); positions.append(n) }
+        }
+        self.chars = chars
+        self.positions = positions
+    }
 
     static func parse(_ source: String) throws -> [TemplateNode] {
         guard source.utf16.count <= TemplateLimits.sourceUTF16, source.count <= TemplateLimits.sourceLength else {
@@ -15,7 +26,7 @@ struct TemplateParser {
         return try p.sequence(inArgument: false, depth: 0)
     }
 
-    private static let escapable: Set<Character> = ["{", "}", "|", "\\"]
+    private static let escapable: Set<Unicode.Scalar> = ["{", "}", "|", "\\"]
 
     private mutating func sequence(inArgument: Bool, depth: Int) throws -> [TemplateNode] {
         var nodes: [TemplateNode] = []
@@ -24,32 +35,32 @@ struct TemplateParser {
         while i < chars.count {
             let c = chars[i]
             if c == "\\", i + 1 < chars.count, Self.escapable.contains(chars[i + 1]) {
-                text.append(chars[i + 1]); i += 2; continue
+                text.unicodeScalars.append(chars[i + 1]); i += 2; continue
             }
             if c == "{" { flush(); nodes.append(.call(try call(depth: depth + 1))); continue }
             if c == "}" {
                 if inArgument { break }
-                throw TemplateError("unmatched “}”; write \\} for a literal brace", at: i)
+                throw TemplateError("unmatched “}”; write \\} for a literal brace", at: positions[i])
             }
             if c == "|" && inArgument { break }
-            text.append(c); i += 1
+            text.unicodeScalars.append(c); i += 1
         }
         flush()
         return nodes
     }
 
     private mutating func call(depth: Int) throws -> TemplateCall {
-        let start = i
+        let position = positions[i]
         guard depth <= TemplateLimits.nestingDepth else {
-            throw TemplateError("expressions are nested more than \(TemplateLimits.nestingDepth) levels deep", at: start)
+            throw TemplateError("expressions are nested more than \(TemplateLimits.nestingDepth) levels deep", at: position)
         }
         i += 1 // "{"
         var name = ""
-        while i < chars.count, let a = chars[i].asciiValue, (a >= 97 && a <= 122) || (!name.isEmpty && ((a >= 48 && a <= 57) || a == 95)) {
-            name.append(chars[i]); i += 1
+        while i < chars.count, chars[i].isASCII, case let a = chars[i].value, (a >= 97 && a <= 122) || (!name.isEmpty && ((a >= 48 && a <= 57) || a == 95)) {
+            name.unicodeScalars.append(chars[i]); i += 1
         }
         guard !name.isEmpty else {
-            throw TemplateError("expected a function name after “{”; write \\{ for a literal brace", at: start)
+            throw TemplateError("expected a function name after “{”; write \\{ for a literal brace", at: position)
         }
         var arguments: [[TemplateNode]] = []
         if i < chars.count, chars[i] == ":" {
@@ -60,12 +71,12 @@ struct TemplateParser {
                 break
             }
         }
-        guard i < chars.count else { throw TemplateError("“{\(name)” is never closed with “}”", at: start) }
+        guard i < chars.count else { throw TemplateError("“{\(name)” is never closed with “}”", at: position) }
         guard chars[i] == "}" else {
-            throw TemplateError("unexpected “\(chars[i])” after “{\(name)”; expected “:” or “}”", at: i)
+            throw TemplateError("unexpected “\(chars[i])” after “{\(name)”; expected “:” or “}”", at: positions[i])
         }
         i += 1
-        return TemplateCall(name: name, arguments: arguments, position: start)
+        return TemplateCall(name: name, arguments: arguments, position: position)
     }
 }
 
@@ -82,12 +93,12 @@ public enum TemplateSyntax {
         var spans: [Span] = []
         var depth = 0
         var offset = 0 // UTF-16
-        let chars = Array(source)
+        let chars = Array(source.unicodeScalars) // scalars, like the parser
         var i = 0
         while i < chars.count {
-            let c = chars[i], len = c.utf16.count
-            if c == "\\", i + 1 < chars.count, "{}|\\".contains(chars[i + 1]) {
-                let l = len + chars[i + 1].utf16.count
+            let c = chars[i], len = UTF16.width(c)
+            if c == "\\", i + 1 < chars.count, "{}|\\".unicodeScalars.contains(chars[i + 1]) {
+                let l = len + UTF16.width(chars[i + 1])
                 spans.append(Span(location: offset, length: l, kind: .escape))
                 offset += l; i += 2; continue
             }
@@ -96,8 +107,8 @@ public enum TemplateSyntax {
                 spans.append(Span(location: offset, length: len, kind: .brace))
                 offset += len; i += 1
                 let nameStart = offset
-                while i < chars.count, chars[i].isASCII, chars[i].isLetter || chars[i].isNumber || chars[i] == "_" {
-                    offset += chars[i].utf16.count; i += 1
+                while i < chars.count, chars[i].isASCII, chars[i].properties.isAlphabetic || chars[i].properties.numericType != nil || chars[i] == "_" {
+                    offset += 1; i += 1
                 }
                 if offset > nameStart { spans.append(Span(location: nameStart, length: offset - nameStart, kind: .name)) }
                 if i < chars.count, chars[i] == ":" { spans.append(Span(location: offset, length: 1, kind: .separator)); offset += 1; i += 1 }

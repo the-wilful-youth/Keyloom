@@ -70,27 +70,6 @@ public enum AgentIPC {
         return Bundle(url: app)?.bundleIdentifier == "com.keyloom.app" ? app : nil
     }
 
-    /// Whether the running process `pid` is the same code as the agent bundle on disk (CDHash comparison). After an
-    /// update replaces Keyloom.app, a still-running old agent differs, rejects the new app's requirement, and needs a
-    /// restart. nil if either signature can't be read. Used only to decide on a restart, never to authenticate.
-    public static func runningAgentMatches(pid: Int32, bundle: URL) -> Bool? {
-        var running: SecCode?
-        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &running) == errSecSuccess,
-              let running else { return nil }
-        var onDisk: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &onDisk) == errSecSuccess, let onDisk else { return nil }
-        var runningStatic: SecStaticCode?
-        guard SecCodeCopyStaticCode(running, [], &runningStatic) == errSecSuccess, let runningStatic else { return nil }
-        func cdhash(_ code: SecStaticCode) -> Data? {
-            var info: CFDictionary?
-            guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                  let dict = info as? [String: Any] else { return nil }
-            return dict[kSecCodeInfoUnique as String] as? Data
-        }
-        guard let a = cdhash(runningStatic), let b = cdhash(onDisk) else { return nil }
-        return a == b
-    }
-
     /// The embedded agent bundle of a Keyloom.app.
     public static func embeddedAgent(inApp app: URL) -> URL {
         app.appendingPathComponent("Contents/Library/LoginItems/KeyloomAgent.app")

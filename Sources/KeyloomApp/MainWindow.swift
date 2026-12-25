@@ -104,7 +104,7 @@ struct MainWindow: View {
             Button("Delete Folder", role: .destructive) {
                 if let f = folderToDelete {
                     attempt(touching: editor?.original.folderID == f.id ? editor?.draft.id : nil) { try library.deleteFolder(f.id) }
-                    if editor?.draft.folderID == f.id { editor?.draft.folderID = nil } // the picker can't show a deleted folder
+                    editor?.folderDeleted(f.id)
                 }
             }
         } message: {
@@ -237,11 +237,6 @@ struct MainWindow: View {
         }
         .padding(.vertical, 1)
         .tag(item)
-    }
-
-    /// The list's section heading: how many snippets the current filter or search shows.
-    static func listSummary(count: Int, searching: Bool) -> String {
-        searching ? "\(count) result\(count == 1 ? "" : "s")" : "\(count) snippet\(count == 1 ? "" : "s")"
     }
 
     private var snippetList: some View {
@@ -394,7 +389,8 @@ struct MainWindow: View {
         case .newSnippet(let folder):
             editor = .newSnippet(folderID: folder, trigger: model.settings.defaultTrigger)
         case .duplicate(let id):
-            editor = library.snippet(id).map(EditorModel.duplicate(of:))
+            // Deleted elsewhere: duplicate the open draft instead, so its content isn't lost.
+            editor = (library.snippet(id) ?? (editor?.draft.id == id ? editor?.draft : nil)).map(EditorModel.duplicate(of:))
         }
     }
 
@@ -655,21 +651,8 @@ struct AgentStatusPill: View {
     }
 }
 
-/// Toolbar brand: the production app icon, the name and the tagline. VoiceOver reads only "Keyloom".
-struct BrandBlock: View {
-    var body: some View {
-        HStack(spacing: DesignSpacing.small) {
-            Image(nsImage: Self.appIcon).resizable().frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Keyloom").font(DesignType.toolbarTitle)
-                Text("A few keys. Endless possibilities.").font(DesignType.caption).foregroundStyle(.secondary)
-            }
-        }
-        .fixedSize()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Keyloom")
-    }
-
+/// The production app icon (onboarding, About).
+enum Brand {
     /// Read from the bundle's AppIcon.icns, not `NSApp.applicationIconImage`: that asks LaunchServices, and
     /// Scripts/bundle-app.sh unregisters build copies (`lsregister -u`), so they got the generic icon. The
     /// fallback covers `swift run` (no bundle resources).
@@ -677,7 +660,7 @@ struct BrandBlock: View {
 }
 
 private extension View {
-    /// The brand block names the window; the window title stays for the Window menu. `.title` is macOS 15+.
+    /// Hides the toolbar's title; the window title stays for the Window menu. `.title` is macOS 15+.
     @ViewBuilder func removingToolbarTitle() -> some View {
         if #available(macOS 15, *) { toolbar(removing: .title) } else { self }
     }

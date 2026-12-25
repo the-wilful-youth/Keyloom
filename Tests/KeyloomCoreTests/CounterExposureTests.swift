@@ -143,3 +143,36 @@ private func runForm(_ db: FakeCounterDB, rejection: String?, duringWait: () -> 
     #expect(claim("c", now: 2) == "job")
     #expect(claim("c", now: 3) == nil) // duplicate submit while evaluating
 }
+
+@Test func formInputTargetsClearAnExpiredFormsTarget() {
+    var t = FormInputTargets()
+    func counts(_ pid: Int64, at now: UInt64) -> Bool { t.countsInput(target: pid, now: { now }) }
+    var clockReads = 0
+    _ = t.countsInput(target: 5, now: { clockReads += 1; return 0 })
+    #expect(clockReads == 0) // no form open: no clock read
+    t.opened(target: 5, expiresAt: 100)
+    #expect(counts(5, at: 99))
+    #expect(counts(0, at: 99)) // unknown target counts, to be safe
+    #expect(!counts(6, at: 99)) // another app: macOS keeps the field's caret
+    #expect(!counts(5, at: 100)) // expired unanswered
+    #expect(t.openTarget == 0)
+}
+
+@Test func formInputTargetsKeepSubmittedTargetsUntilTheirLastFinish() {
+    var t = FormInputTargets()
+    func counts(_ pid: Int64, at now: UInt64) -> Bool { t.countsInput(target: pid, now: { now }) }
+    t.opened(target: 5, expiresAt: 100)
+    t.submitted(target: 5)
+    t.submitted(target: 5) // a second form for the same app, submitted while the first still waits for focus
+    t.opened(target: 6, expiresAt: 200) // a second form replaces the open target
+    #expect(counts(5, at: 1)) // typing back in the first app still invalidates its result
+    t.finished(target: 5, formPending: true)
+    #expect(counts(5, at: 1))
+    #expect(t.openTarget == 6) // form for 6 still waiting
+    t.finished(target: 5, formPending: false)
+    #expect(!counts(5, at: 1))
+    #expect(t.openTarget == 0)
+    t.opened(target: 7, expiresAt: 300)
+    t.closed() // cancelled
+    #expect(!counts(7, at: 1))
+}
