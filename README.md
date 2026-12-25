@@ -8,21 +8,21 @@
 
 Native, local-first text expansion for macOS.
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-green?style=flat-square)](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/release-v1.1.0-green?style=flat-square)](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.1.0)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](docs/user-guide/installation.md)
 [![Build](https://github.com/the-wilful-youth/Keyloom/actions/workflows/build.yml/badge.svg)](https://github.com/the-wilful-youth/Keyloom/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square)](LICENSE)
 
-[Download](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0) · [Install](docs/user-guide/installation.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md)
+[Download](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.1.0) · [Install](docs/user-guide/installation.md) · [Documentation](docs/README.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
 Keyloom expands short abbreviations such as `;sig` into longer text, dynamic templates or fill-in forms, in any app. A small background agent recognises your shortcuts with a listen-only event tap and types the expansion. It has no network code, keeps at most the last 66 typed characters in memory, and never stores what you type. Free and open source, no account, no server, no third-party dependencies.
 
 > [!NOTE]
-> **1.0.0 (build 25)** is the current download. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.0.0.md), including what was verified and the known limitations, before installing, and back up your snippets.
+> **1.1.0 (build 26)** is the current download. Other macOS versions and Intel Macs are untested. Read the [release notes](docs/releases/1.1.0.md), including what was verified and the known limitations, before installing, and back up your snippets.
 >
-> **1.1.0 (build 26) is the next release**: not yet built, signed, runtime-tested or published. It adds automatic backups, a File menu, one-click iCloud Drive and Google Drive sync folders, new template functions and a Liquid Glass interface on macOS 26. [Draft notes](docs/releases/1.1.0.md).
+> **1.1.1 (build 27) is the next release**: not yet built, signed, runtime-tested or published. Bug fixes and a refreshed main window and editor. [Draft notes](docs/releases/1.1.1.md).
 
 ## Features
 
@@ -37,7 +37,7 @@ Encrypted folder sync is included but **not part of the supported 1.0 scope**: i
 
 ## Installation
 
-1. Download `Keyloom-1.0.0.dmg` or `.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.0.0), and check it: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
+1. Download `Keyloom-1.1.0.dmg` or `.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/the-wilful-youth/Keyloom/releases/tag/v1.1.0), and check it: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`.
 2. Drag `Keyloom.app` to `/Applications` and open it.
 3. Keyloom is **not notarised**: when macOS warns, click **Done** (not Move to Trash), then approve it in System Settings → Privacy & Security → **Open Anyway** (once per downloaded version). Never disable Gatekeeper.
 
