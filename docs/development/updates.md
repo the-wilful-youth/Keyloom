@@ -72,6 +72,15 @@ After a verified download the app offers **Install and Relaunch** (`UpdateInstal
 4. The new app is moved next to the old one under a hidden temporary name, the old app goes to the Trash, and the new one is renamed into place. If that rename fails, the old app is moved back.
 5. A detached `/bin/sh` waits for the app's pid to exit and runs `open` on the installed path (passed as an argument, never interpolated); the app then terminates. The first launch re-registers the agent and restarts an old one (`recoverFromVersionMismatch`), as after a manual upgrade.
 
+**Check on real builds (opt-in, no publishing):** with two release-signed builds, N as an app and N+1 as its `package-dist.sh` ZIP:
+
+```sh
+KEYLOOM_E2E_CURRENT_APP=/path/to/N/Keyloom.app KEYLOOM_E2E_NEW_ZIP=/path/to/Keyloom-<N+1>.zip \
+  Scripts/test.sh --filter UpdateInstallerE2ETests
+```
+
+It copies N into a temporary folder (the original is never touched), installs N+1 with the real signer pin and checks the result still verifies, then confirms a tampered copy and an ad-hoc re-signed copy are refused. Without both variables the suite is skipped. Relaunch and the agent restart are not covered.
+
 The downloaded file carries no quarantine attribute, so Gatekeeper doesn't show "Open Anyway" for an in-app install; the signer pin in step 3 replaces that first-launch approval, which the user already gave to the same certificate.
 
 ## Threat model
