@@ -9,7 +9,7 @@ enum WhatsNewWindow {
 
     static func show(_ entry: WhatsNew.Entry) {
         window?.close()
-        let view = WhatsNewView(entry: entry) { window?.close() }
+        let view = WhatsNewView(entry: entry) { Self.window?.close() }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "What's New"
         window.styleMask = [.titled, .closable]
