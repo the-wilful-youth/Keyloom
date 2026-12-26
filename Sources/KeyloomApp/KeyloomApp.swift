@@ -145,6 +145,10 @@ struct KeyloomCommands: Commands {
             Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
                 .disabled(model.updates.state != .idle)
         }
+        CommandGroup(replacing: .help) {
+            Button("What's New in Keyloom") { WhatsNewWindow.showForRunningVersion() }
+            Button("Keyloom Releases") { NSWorkspace.shared.open(UpdateChecker.releasesPage) }
+        }
         CommandGroup(after: .textEditing) {
             Button("Find Snippets") {
                 if let snippet { snippet.find() } else { model.pendingAction = .search; openWindow(id: WindowID.main) }
@@ -174,6 +178,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await forms.checkPending() }
         AppModel.shared.sync.activate() // watches the sync folder only while the app runs
         AppModel.shared.startAutoBackups()
+        let version = UpdateChecker.bundleVersion()
+        if let entry = WhatsNew.pending(current: version) {
+            if !launchedAsLoginItem { // a login-item launch stays quiet; shown the next time the app is opened
+                WhatsNewWindow.show(entry)
+                WhatsNew.markSeen(current: version)
+            }
+        } else {
+            WhatsNew.markSeen(current: version)
+        }
         if launchedAsLoginItem {
             DispatchQueue.main.async {
                 for window in NSApp.windows where window.identifier?.rawValue.hasPrefix(WindowID.main) == true { window.close() }

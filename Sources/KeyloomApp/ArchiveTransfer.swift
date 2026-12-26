@@ -219,8 +219,8 @@ enum ArchiveTransfer {
         second.messageText = "Delete everything now?"
         second.informativeText = "The expansion agent is stopped first. Shortcuts stop working until you add snippets again."
         second.alertStyle = .critical
-        let key = checkbox("Also remove the sync key from this Mac's keychain",
-                           help: "Without it, this Mac can't read the sync folder again until you join with the recovery code.")
+        let key = checkbox("Also remove sync from this Mac's keychain",
+                           help: "To sync again, set it up with your sync password.")
         key.state = .on
         let login = checkbox("Also remove Keyloom's login items (agent and app)",
                              help: "Nothing of Keyloom starts at login any more. You can turn it back on in Settings.")
@@ -317,7 +317,7 @@ enum UpdateFlow {
             guard alert.runModal() == .alertFirstButtonReturn else { updates.reset(); return }
             await updates.download()
             if case .downloaded(let file) = updates.state {
-                offerInstall(file, version: v)
+                offerInstall(file, version: v, notes: notes)
             } else if case .failed(let m) = updates.state {
                 ArchiveTransfer.inform("Couldn't download the update.", detail: m, style: .warning)
             }
@@ -330,7 +330,7 @@ enum UpdateFlow {
     }
 
     /// Install and Relaunch when the running copy can be replaced in place; otherwise (or on refusal) the manual path.
-    private static func offerInstall(_ file: URL, version: String) {
+    private static func offerInstall(_ file: URL, version: String, notes: String) {
         let installer = UpdateInstaller()
         guard installer.whyNotInstallable == nil, file.pathExtension.lowercased() == "zip" else {
             showInFinder(file, reason: installer.whyNotInstallable)
@@ -354,6 +354,7 @@ enum UpdateFlow {
         }
         do {
             let app = try installer.install(zip: file, expectedVersion: version)
+            WhatsNew.remember(version: version, notes: notes) // the new copy shows them once it opens
             try UpdateInstaller.relaunch(app)
             NSApp.terminate(nil)
         } catch {

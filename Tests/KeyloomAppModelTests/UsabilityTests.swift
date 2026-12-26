@@ -202,10 +202,10 @@ private func isolatedModel() throws -> AppModel {
 
 // MARK: sync settings error states
 
-@MainActor @Test func syncSetupAndResolveErrorsAreActionable() throws {
+@MainActor @Test func syncSetupAndResolveErrorsAreActionable() async throws {
     let c = SyncCoordinator(storeURL: try tempStore(), keys: InMemoryKeyStore(), makeWatcher: { _ in nil }, notifies: false)
     let notAFolder = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-missing-\(UUID().uuidString)")
-    do { _ = try c.setUp(folder: notAFolder, deviceName: "A"); Issue.record("missing folder accepted") } catch {
+    do { _ = try await c.connect(folder: notAFolder, password: "correct horse battery", deviceName: "A"); Issue.record("missing folder accepted") } catch {
         #expect(UserMessage.text(for: error).hasSuffix("isn't a folder.") && !c.isEnabled)
     }
     c.resolve(UUID(), .keepRemote)                                             // already resolved elsewhere

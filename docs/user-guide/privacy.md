@@ -1,6 +1,6 @@
 # Privacy
 
-Keyloom is local-first. It has **no telemetry, no analytics, no accounts and no server**. This page describes what the code does as built; it hasn't been independently audited, and some runtime checks (for example "the agent opens no sockets" with sync on) are still outstanding ([testing.md](../development/testing.md#outstanding)). Threat model: [threat-model.md](../security/threat-model.md).
+Keyloom is local-first. It has **no telemetry, no analytics and no server**, and needs no account; signing in to Google or Microsoft is optional and only for sync. This page describes what the code does as built; it hasn't been independently audited, and some runtime checks (for example "the agent opens no sockets" with sync on) are still outstanding ([testing.md](../development/testing.md#outstanding)). Threat model: [threat-model.md](../security/threat-model.md).
 
 ## What Keyloom observes
 
@@ -51,7 +51,7 @@ Snippets, folders and variables marked as synced, **never sensitive variables**.
 | Component | Network |
 |---|---|
 | KeyloomAgent | none (no networking code) |
-| Keyloom app | only when **you** click Check for Updates (GitHub release files). Sync writes to a local folder; any network transfer is done by your file-sync tool, not Keyloom |
+| Keyloom app | when **you** click Check for Updates (GitHub release files). Folder sync writes to a local folder; any transfer is done by your file-sync tool. **Sign-in sync** (only if you choose it): Google (`accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`) or Microsoft (`login.microsoftonline.com`, `graph.microsoft.com`), polling every 30 s while Keyloom is open, carrying encrypted sync files, the key file locked with your sync password (your provider can't open it) and sign-in tokens |
 | `keyloom` CLI | none |
 
 ## Logs

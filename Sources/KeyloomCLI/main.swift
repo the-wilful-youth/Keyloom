@@ -63,13 +63,12 @@ COMMANDS
                                     Sensitive variables are left out unless --include-sensitive
   restore FILE [--yes]              Replace the database with a backup (validated first; the current
                                     database is kept as .before-restore-<time>). Stop the agent first
-  sync status [--show-recovery-code] | setup FOLDER [--name N] [--show-recovery-code]
-     | join FOLDER --recovery-code CODE|- [--name N] | now | conflicts
-     | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID [--show-recovery-code]
-     | rotate-key [--show-recovery-code] | disable [--forget-key]
+  sync status | setup FOLDER [--name N] | join FOLDER [--name N] | now | conflicts
+     | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID
+     | change-password | unlock | disable [--forget-key]
                                     Experimental encrypted folder sync, not part of the supported 1.0 features
-                                    (docs/user-guide/sync.md). The recovery code is printed only
-                                    with --show-recovery-code; `--recovery-code -` reads it from stdin
+                                    (docs/user-guide/sync.md). The sync password is read from a prompt,
+                                    or one line on standard input; never from an argument
   status                            Database and agent status
   doctor [--repair]                 Check database health; --repair recovers a corrupt database
   reload [--wait [seconds]]         Ask the running agent to reload (and wait for it)

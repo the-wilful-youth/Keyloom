@@ -190,16 +190,20 @@ export KEYLOOM_DB="$TMP/sa/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/key
 expect 0 "sync status (not set up)"   "$K" sync status
 expect 1 "sync now before setup"      "$K" sync now
 expect 3 "sync setup missing folder"  "$K" sync setup "$TMP/nowhere"
-"$K" sync setup "$TMP/syncdir" --name "Mac A" | grep -q 'Recovery code:' && { echo "FAIL code printed without flag"; FAIL=1; } || echo "ok   setup hides the recovery code"
+PW='correct horse battery'; PW2='a brand new password'
+echo short | expect 4 "setup rejects a short password" "$K" sync setup "$TMP/syncdir"
+echo "$PW" | expect 0 "sync setup (password on stdin)" "$K" sync setup "$TMP/syncdir" --name "Mac A"
+[ -f "$TMP/syncdir/keyloom-sync/v1/sync-key" ] && echo "ok   key file in the sync folder" || { echo "FAIL no key file"; FAIL=1; }
+grep -qF "$PW" "$TMP/syncdir/keyloom-sync/v1/sync-key" "$TMP/keys-a.json" && { echo "FAIL password stored"; FAIL=1; } || echo "ok   password never stored"
 expect 4 "sync setup twice"           "$K" sync setup "$TMP/syncdir"
-CODE=$("$K" sync status --show-recovery-code | sed -n 's/^Recovery code: //p')
-[ -n "$CODE" ] && echo "ok   status --show-recovery-code" || { echo "FAIL no recovery code"; FAIL=1; }
+"$K" sync status | grep -q '^password: *set$' && echo "ok   status shows the password is set" || { echo "FAIL status password"; FAIL=1; }
 [ "$(stat -f %Lp "$TMP/sa/sync.json")" = 600 ] && echo "ok   sync.json is 0600" || { echo "FAIL sync.json mode"; FAIL=1; }
 expect 0 "add on A"                   "$K" add --shortcut /sync1 --content 'from A'
 expect 0 "sync now on A"              "$K" sync now
 export KEYLOOM_DB="$TMP/sb/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-b.json"
-expect 4 "join with bad code"         "$K" sync join "$TMP/syncdir" --recovery-code AAAA-BBBB
-echo "$CODE" | expect 0 "join with code on stdin" "$K" sync join "$TMP/syncdir" --recovery-code - --name "Mac B"
+expect 3 "join a folder without a group" "$K" sync join "$TMP"
+echo 'not the password' | expect 4 "join with wrong password" "$K" sync join "$TMP/syncdir"
+echo "$PW" | expect 0 "join with password on stdin" "$K" sync join "$TMP/syncdir" --name "Mac B"
 expect 0 "sync now on B"              "$K" sync now
 "$K" show /sync1 | grep -q '^from A$' && echo "ok   snippet synced A → B" || { echo "FAIL sync A→B"; FAIL=1; }
 expect 0 "edit on B"                  "$K" edit /sync1 --content 'from B'
@@ -214,8 +218,14 @@ expect 2 "resolve bad resolution"     "$K" sync resolve abcd1234 keep-neither
 expect 3 "remove unknown device"      "$K" sync remove-device nope
 B_ID=$("$K" sync devices | grep 'Mac B' | awk '{print $1}')
 [ -n "$B_ID" ] && echo "ok   peer id found" || { echo "FAIL peer id"; FAIL=1; }
-"$K" sync remove-device "$B_ID" | grep -q 'New recovery code:' && { echo "FAIL code printed"; FAIL=1; } || echo "ok   remove-device hides the code"
-"$K" sync rotate-key --show-recovery-code | grep -q 'New recovery code:' && echo "ok   rotate-key shows code with flag" || { echo "FAIL rotate-key"; FAIL=1; }
+"$K" sync remove-device "$B_ID" | grep -q 'change-password' && echo "ok   remove-device points to change-password" || { echo "FAIL remove-device"; FAIL=1; }
+printf '%s\n' "$PW2" | expect 0 "change-password"   "$K" sync change-password
+export KEYLOOM_DB="$TMP/sb/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-b.json"
+expect 4 "B asks for the new password" "$K" sync now
+echo "$PW" | expect 4 "unlock with the old password" "$K" sync unlock
+echo "$PW2" | expect 0 "unlock with the new password" "$K" sync unlock
+expect 0 "sync now on B after unlock" "$K" sync now
+export KEYLOOM_DB="$TMP/sa/keyloom.sqlite3" KEYLOOM_SYNC_KEYSTORE="file:$TMP/keys-a.json"
 expect 0 "sync disable --forget-key"  "$K" sync disable --forget-key
 [ -e "$TMP/keys-a.json" ] && { echo "FAIL key not forgotten"; FAIL=1; } || echo "ok   key forgotten"
 expect 1 "sync now after disable"     "$K" sync now

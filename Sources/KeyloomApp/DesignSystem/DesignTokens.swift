@@ -58,7 +58,7 @@ enum DesignColor {
     static let error = Color(nsColor: .systemRed)
     static let disabled = Color(nsColor: .disabledControlTextColor)
     static let hover = Color(nsColor: .quaternaryLabelColor)
-    /// Inset fill: preview output, info rows, recovery-code box, code blocks.
+    /// Inset fill: preview output, info rows, code blocks.
     static let inset = HierarchicalShapeStyle.quaternary
     /// Neutral fill for quiet controls and selected rows in custom lists.
     static let subtleFill = Color.primary.opacity(0.06)

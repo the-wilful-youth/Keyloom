@@ -50,7 +50,8 @@ Status: written 2026-12-05 during the security phase, when IPC v2 forms, sync, m
 | Counters | DB `counters` | Low (integrity matters: invoice numbers) | Same-user; the agent writes them |
 | Clipboard | System pasteboard; read by the agent only during an evaluation that reaches `{clipboard}`; by the app for live preview | High (passwords copied from managers) | Every process that can read the pasteboard |
 | Expanded text | Posted as synthetic key events; returned over XPC for `contextLost` | Same as its inputs | The focused app, and any process with Input Monitoring or an event tap |
-| Sync secret / recovery code | Keychain (`SyncKeyStore`), shown once as a recovery code | Highest: decrypts all synced data and forges bundles | Keychain ACL; anyone who saw the recovery code |
+| Sync secret | Keychain (`SyncKeyStore`); in the sync location only inside the password-locked `sync-key` file | Highest: decrypts all synced data and forges bundles | Keychain ACL; anyone with the key file and the sync password |
+| Sync password | Never stored; each device keeps the PBKDF2-derived key next to its keyring | Opens the key file | Whoever the user tells; offline guessing against a copied key file |
 | Backups, exports, `.before-restore-*`, `.corrupt-*` | User-chosen paths, support dir | Same as the DB, plus deleted content in corrupt copies | Same-user; other users if the path or its permissions allow |
 | Update channel | Release signing key (maintainer, offline), public key in the app bundle | Integrity of every future install | Maintainer |
 | Code-signing identity | Ad-hoc: none. Apple Development: maintainer keychain. Project self-signed: maintainer or CI secret | TCC grants and XPC trust are bound to it | Holder of the private key |
@@ -150,7 +151,7 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 | Malicious payload from a paired device or a forged bundle (oversized, invalid templates, `{clipboard}` traps) | Same validation as imports | D-SY-7 |
 | Sensitive variables leave the device | `variables.synced` defaults to 0 | v3 triggers log `synced = 1` rows **regardless of `sensitive`** (S-18) |
 | Lost/stolen device keeps decrypting new data | Key epochs + rotation | Old data stays readable by that device. Say so in the UI (D-SY-3) |
-| Recovery code leak | Shown once. Keychain storage | Anyone with the code holds full read/forge power. No server to revoke it |
+| Weak or leaked sync password | PBKDF2-SHA256, 600 000 rounds, random salt; at least 10 characters; the key file's round count is bounded on read | A copied key file can be attacked offline; a short or reused password falls. Changing the password replaces the key for new data only |
 | Sync folder is shared with other users (Dropbox shared folder) | — | Treat every file as hostile: no symlinks, regular files only, size and count caps (D-SY-9) |
 
 ### 4.8 Update channel 
@@ -163,6 +164,10 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 | Release key compromise | Key kept offline (Packaging/update-public-key.txt instructions) | Rotation means a manual reinstall. No key-rotation chain |
 | Public key swapped | Key must be read from the signed app bundle, never from a user-writable path | Ad-hoc builds: anyone who can modify the bundle can swap it (and anything else) |
 | Placeholder key | `.noPublicKey` → "open releases page" only | — |
+| Sign-in sync: stolen refresh token | Keychain item (`com.keyloom.cloud`, this-device accessibility), access tokens in memory only, scopes limited to the app folder (`drive.appdata`, `Files.ReadWrite.AppFolder`); the key file in that folder is locked with the sync password, so a token lets an attacker delete or replay files and try passwords offline, not read the snippets | Token valid until revoked in the account; sign-out deletes it locally only |
+| Sign-in sync: provider or account takeover | The app folder is readable only by Keyloom's OAuth client. End-to-end against the provider: the key file is locked with the sync password, which never leaves the devices (since 2026-12-26; briefly the key was stored unlocked) | Offline password guessing against the key file; deleting or rolling back files |
+| Sign-in sync: OAuth redirect interception | PKCE (S256), random `state`, loopback listener bound to 127.0.0.1 only, one redirect accepted | Another local process could race the port; PKCE makes a stolen code useless |
+| Sign-in sync: provider or server-supplied links | HTTPS only; Graph `nextLink`/`deltaLink` followed only on `graph.microsoft.com`; Drive upload `Location` only on `googleapis.com` (it carries the token); OneDrive upload URLs get no token | OneDrive upload-session host not pinned beyond HTTPS |
 
 ### 4.9 Logging
 
@@ -182,7 +187,7 @@ Status: **B** = built (in source today), **P** = planned at review time (built s
 
 ## 5. Security invariants (must stay true; check in every review)
 
-1. The agent links no networking code and never opens a socket. Sync and update run in the app.
+1. The agent links no networking code and never opens a socket. Sync and update run in the app; sign-in sync (KeyloomCloud) is linked only by the app, never by the agent or the CLI.
 2. Keystrokes and the typed buffer never leave agent RAM: no log, file or IPC.
 3. Every IPC method is authenticated by code signature. Darwin notifications carry no data that is trusted.
 4. Templates have no I/O beyond the clock, the clipboard (on demand), variables, other snippets and counters.

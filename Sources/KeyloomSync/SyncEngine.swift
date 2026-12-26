@@ -78,14 +78,35 @@ public final class SyncEngine {
         return result
     }
 
-    /// New key epoch (e.g. after losing a Mac). Returns the recovery code to enter on every remaining device.
+    /// New key epoch, published in the key file when there is one. Returns its recovery code (internal; tests).
     @discardableResult
     public func rotateKey() throws -> String {
         lock.lock(); defer { lock.unlock() }
         guard let keyring = try keys.load() else { throw SyncError.noKeys }
         let rotated = keyring.rotated()
         try keys.save(rotated)
+        // A failed upload isn't an error here: the next run's reconcileKeyFile publishes it.
+        if let storage = transport as? SyncKeyFileStorage, let key = rotated.password {
+            try? storage.writeKeyFile(SyncPassword.seal(code: rotated.recoveryCode, with: key))
+        }
         return rotated.recoveryCode
+    }
+
+    /// Before each run: picks up a key another device replaced (same password), or restores a missing key file.
+    /// A key file this device can't open means the password changed elsewhere.
+    func reconcileKeyFile() throws {
+        guard let storage = transport as? SyncKeyFileStorage else { return }
+        guard let local = try keys.load() else { throw SyncError.noKeys }
+        let stored = try storage.readKeyFile()
+        guard let key = local.password else {
+            if stored != nil { throw SyncError.passwordRequired } // the group got a password after this device joined
+            return // a group from before sync passwords
+        }
+        guard let stored else { return try storage.writeKeyFile(SyncPassword.seal(code: local.recoveryCode, with: key)) }
+        guard let code = try SyncPassword.open(stored, key: key) else { throw SyncError.passwordRequired }
+        let merged = try local.adopting(recoveryCode: code) // never downgrades
+        if merged != local { try keys.save(merged) }
+        if merged.recoveryCode != code { try storage.writeKeyFile(SyncPassword.seal(code: merged.recoveryCode, with: key)) }
     }
 
     /// Device removal = mark the peer removed (its folder is ignored from now on) + rotate, so it can't read new bundles.
@@ -104,6 +125,7 @@ public final class SyncEngine {
     // MARK: Run
 
     private func run(_ result: inout SyncRunResult) throws {
+        try reconcileKeyFile()
         guard var keyring = try keys.load() else { throw SyncError.noKeys }
         let me = store.syncDeviceID
         guard isValidSyncDeviceID(me) else { throw SyncError.invalidDeviceID(me) }

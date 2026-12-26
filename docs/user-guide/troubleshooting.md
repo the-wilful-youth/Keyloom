@@ -108,9 +108,9 @@ Sync is not part of the supported 1.0 scope and hasn't been tested with real syn
 - **Nothing arrives:** sync runs only while the Keyloom app is open. Click Sync Now. Check that both Macs use the same folder and that your file-sync tool has finished copying.
 - **iCloud Drive:** files may be "evicted" (shown with a cloud icon). Keyloom retries on the next change; opening the folder in Finder can trigger the download.
 - **Network shares** may not report changes; use Sync Now.
-- **"The sync key isn't on this Mac"** (Settings → Sync): turn sync off and join again with the recovery code (Show Recovery Code… on another Mac).
+- **"Sync isn't set up on this Mac anymore"** (Settings → Sync): turn sync off and set it up again with your sync password.
 - **Command line:** `keyloom sync status` shows the folder, last sync and issues; `keyloom sync now` runs once without the app.
-- **"Unknown key":** another Mac rotated the key (a device was removed). Enter the new recovery code.
+- **"Password needed"** or **"The sync password was changed on another device":** enter the new password in Settings → Sync (CLI: `keyloom sync unlock`). Forgot it? Choose Change Sync Password… on a Mac that still syncs.
 - **Conflicts:** resolve them in the app (keep mine, keep theirs, keep both). Nothing is overwritten silently.
 - **Keychain prompt** after updating Keyloom: macOS asks when the app's signing identity changed (always with ad-hoc builds); allow it for Keyloom.
 

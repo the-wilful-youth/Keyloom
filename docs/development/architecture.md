@@ -53,7 +53,7 @@ As built (`Package.swift`). Zero third-party dependencies.
 | `KeyloomTemplates` | Template language: parser, compiler/validation, evaluator with injected context and limits, form fields, conditionals, Decimal calculations, `each`, bundled workflow examples ([templates.md](../user-guide/templates.md), [workflows.md](../user-guide/workflows.md)). | Core | yes |
 | `KeyloomStorage` | SQLite (system `libsqlite3`), schema migrations (v3), snippets, folders, variables, counters, exclusions, backup/restore, selective export, sync journal and conflict rules, `OwnerOnlyFile`. | Core, Templates | yes |
 | `KeyloomIPC` | `NSXPCConnection` protocols (v1 commands, v2 interactive forms) and code-signing helpers. Foundation + Security. | — | yes |
-| `KeyloomSync` | Encrypted folder sync: `SyncEngine`, `FolderTransport` (vnode watchers), AES-GCM bundles, HKDF key epochs, recovery code, `SyncKeyStore` (Keychain) ([sync.md](../user-guide/sync.md)). | Core, Storage | **no** |
+| `KeyloomSync` | Encrypted folder sync: `SyncEngine`, `FolderTransport` (vnode watchers), AES-GCM bundles, HKDF key epochs, sync password key file, `SyncKeyStore` (Keychain) ([sync.md](../user-guide/sync.md)). | Core, Storage | **no** |
 | `KeyloomMigration` | Import adapters: Keyloom JSON, CSV/TSV, Espanso YAML subset, macOS Text Replacements plist; Text Blaze refuses ([migration.md](../user-guide/migration.md)). Parsing only, nothing executed. | Core, Templates | **no** |
 | `KeyloomUpdate` | Signed update manifests: Ed25519 verification, artifact hash/size checks, SemVer comparison. No networking. | — | **no** |
 | `KeyloomService` | `SMAppService` and launchd control for the app and CLI. | ServiceManagement | **no** |
@@ -239,7 +239,7 @@ Implemented in Phase 6; not runtime validated. Full specification: [sync.md](../
 
 - **Transport:** a folder the user chooses, moved between Macs by any file-sync tool (iCloud Drive, Syncthing, Dropbox, a network share). Each device writes only its own subfolder (`keyloom-sync/v1/devices/<id>/`), with temp file + `rename(2)`. No server, no account, no network code in Keyloom, no paid Apple service.
 - **Change detection:** vnode `DispatchSource` watchers in the app, plus sync at launch and Sync Now. No polling.
-- **Encryption:** AES-GCM-256 bundles and manifests with an authenticated header; keys from HKDF over a random 256-bit secret, per purpose and epoch; the secret travels as a 64-character recovery code typed on each Mac; the keyring lives in the Keychain (not synchronised). Rotation on device removal.
+- **Encryption:** AES-GCM-256 bundles and manifests with an authenticated header; keys from HKDF over a random 256-bit secret, per purpose and epoch; the secret travels in a `sync-key` file next to the synced files, locked with the user's sync password (PBKDF2-SHA256); the keyring lives in the Keychain (not synchronised). Rotation on device removal.
 - **Ordering and integrity:** per-device sequence numbers, replay, gap, rollback and misplaced-file detection; bounded work per run.
 - **Conflicts:** `baseRevision` rules in storage (ADR-13); conflicts are kept for the user (keep mine / keep theirs / keep both).
 - **What is synced:** snippets, folders, variables marked synced (never sensitive ones). Counters are device-local and never synced.

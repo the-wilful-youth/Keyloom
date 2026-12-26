@@ -1,4 +1,5 @@
 import Foundation
+import KeyloomCloud
 import KeyloomCore
 import KeyloomStorage
 @preconcurrency import KeyloomSync // key stores are thread-safe (lock / Keychain) but not marked Sendable
@@ -92,14 +93,21 @@ public final class SyncCoordinator {
     public private(set) var deviceName = ""
     public private(set) var deviceID = ""
     public private(set) var hasKey = false
+    /// False for a group set up before sync passwords: Settings offers to set one.
+    public private(set) var hasPassword = false
+    /// The password was changed on another device; runs fail until it is entered here.
+    public private(set) var needsPassword = false
     /// Problems with an action (setup, join, resolve…); run errors are in `settings.lastError`.
     public var error: String?
     public private(set) var runCount = 0
 
     public typealias RunnerFactory = @Sendable (_ settings: SyncSettings, _ storeURL: URL, _ keys: SyncKeyStore) throws -> SyncRunner
     public typealias WatcherFactory = (URL) -> FolderTransport?
+    /// Sign-in sync: a transport that polls the provider (nil: don't watch).
+    public typealias CloudWatcherFactory = (SyncSettings) -> SyncTransport?
 
     public nonisolated static let maxRunsPerTrigger = 20
+    public nonisolated static let minimumPasswordLength = SyncPassword.minimumLength
     public static let writeDebounce: TimeInterval = 3
     public static let watcherDebounce: TimeInterval = 1
 
@@ -107,11 +115,14 @@ public final class SyncCoordinator {
     @ObservationIgnored private let keys: SyncKeyStore
     @ObservationIgnored private let makeRunner: RunnerFactory
     @ObservationIgnored private let makeWatcher: WatcherFactory
+    @ObservationIgnored private let makeCloudWatcher: CloudWatcherFactory
+    /// Forgets a provider sign-in on this Mac; injected so tests never touch the Keychain.
+    @ObservationIgnored private let signOut: (CloudProvider.Kind) -> Void
     @ObservationIgnored private let notifies: Bool
     @ObservationIgnored private let queue = DispatchQueue(label: "com.keyloom.sync", qos: .utility)
     @ObservationIgnored private var pending = false
-    @ObservationIgnored private var watcher: FolderTransport?
-    /// The folder `watcher` watches (nil when none).
+    @ObservationIgnored private var watcher: SyncTransport?
+    /// The location (`SyncSettings.location`: folder path or provider account) `watcher` watches (nil when none).
     @ObservationIgnored private(set) var watchedFolder: String?
     @ObservationIgnored private var debounce: DispatchWorkItem?
     @ObservationIgnored private var changeToken: Int32 = 0
@@ -121,6 +132,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var sequenceAtIgnore: Int64 = 0
     /// Clock used for the echo quiet window; overridden in tests so slow CI runners can't expire the 1 s window.
     @ObservationIgnored var now: () -> Date = Date.init
+    /// PBKDF2 rounds for a new password; tests lower it.
+    @ObservationIgnored var passwordIterations = SyncPassword.defaultIterations
     @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var maintainingDatabase = false
     /// What sync looked like when maintenance began; the database found afterwards must match it before sync resumes.
@@ -128,8 +141,11 @@ public final class SyncCoordinator {
 
     public init(storeURL: URL = SnippetStore.defaultURL(), keys: SyncKeyStore = SyncCoordinator.defaultKeys(isTestIsolated: TestIsolation.isActive),
                 makeRunner: @escaping RunnerFactory = SyncCoordinator.engine,
-                makeWatcher: @escaping WatcherFactory = { FolderTransport(url: $0) }, notifies: Bool = true) {
-        self.storeURL = storeURL; self.keys = keys; self.makeRunner = makeRunner; self.makeWatcher = makeWatcher; self.notifies = notifies
+                makeWatcher: @escaping WatcherFactory = { FolderTransport(url: $0) },
+                makeCloudWatcher: @escaping CloudWatcherFactory = { try? CloudSync.transport(for: $0) },
+                signOut: @escaping (CloudProvider.Kind) -> Void = { try? CloudSync.signOut($0) }, notifies: Bool = true) {
+        self.storeURL = storeURL; self.keys = keys; self.makeRunner = makeRunner; self.makeWatcher = makeWatcher
+        self.makeCloudWatcher = makeCloudWatcher; self.signOut = signOut; self.notifies = notifies
     }
 
     /// A test-isolated process keeps its sync key in memory: the real Keychain item is never read, written or deleted.
@@ -140,8 +156,9 @@ public final class SyncCoordinator {
     public nonisolated static let engine: RunnerFactory = { settings, storeURL, keys in
         let store = try SnippetStore(url: storeURL)
         // The engine keeps the store; it is released (and closed) with the runner after the run.
-        return SyncEngine(store: store, transport: FolderTransport(url: URL(fileURLWithPath: settings.folder)), keys: keys,
-                          deviceName: try store.syncDeviceName() ?? "Mac")
+        let transport = settings.provider == nil ? FolderTransport(url: URL(fileURLWithPath: settings.folder))
+            : try CloudSync.transport(for: settings)
+        return SyncEngine(store: store, transport: transport, keys: keys, deviceName: try store.syncDeviceName() ?? "Mac")
     }
 
     public var isEnabled: Bool { settings?.enabled == true }
@@ -159,7 +176,9 @@ public final class SyncCoordinator {
     public func refresh() {
         guard !maintainingDatabase else { return }
         do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error) }
-        hasKey = ((try? keys.load()) ?? nil) != nil
+        let keyring = (try? keys.load()) ?? nil
+        hasKey = keyring != nil
+        hasPassword = keyring?.hasPassword == true
         guard let store = try? SnippetStore(url: storeURL) else { return }
         defer { store.close() }
         deviceID = store.syncDeviceID
@@ -171,7 +190,9 @@ public final class SyncCoordinator {
     }
 
     private func startWatching() {
-        guard watcher == nil, let folder = settings?.folder, let w = makeWatcher(URL(fileURLWithPath: folder)) else { return }
+        guard watcher == nil, let s = settings else { return }
+        let folder = s.location
+        guard let w: SyncTransport = s.provider == nil ? makeWatcher(URL(fileURLWithPath: s.folder)) : makeCloudWatcher(s) else { return }
         do {
             try w.startWatching { [weak self] in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.schedule(after: Self.watcherDebounce) } }
@@ -229,7 +250,7 @@ public final class SyncCoordinator {
         if isRunning { pending = true; return }
         // The CLI may have disabled sync or moved it to another folder since we last looked (I-4): never run on stale settings.
         do { settings = try SyncSettings.load(storeURL: storeURL) } catch { self.error = UserMessage.text(for: error); return }
-        if let watchedFolder, settings?.enabled != true || settings?.folder != watchedFolder { stopWatching() }
+        if let watchedFolder, settings?.enabled != true || settings?.location != watchedFolder { stopWatching() }
         guard let settings, settings.enabled else { return }
         startWatching() // no-op while already watching this folder
         isRunning = true
@@ -238,6 +259,7 @@ public final class SyncCoordinator {
         queue.async {
             var total = SyncSummary()
             var failure: String?
+            var locked = false
             do {
                 let runner = try makeRunner(settings, storeURL, keys)
                 var runs = 0
@@ -249,16 +271,18 @@ public final class SyncCoordinator {
                 } while total.hasMore && runs < Self.maxRunsPerTrigger
             } catch {
                 failure = String(describing: error)
+                locked = (error as? SyncError) == .passwordRequired
             }
             let result = total
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(result, failure: failure) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.finish(result, failure: failure, locked: locked) } }
         }
     }
 
     public private(set) var lastSummary: SyncSummary?
 
-    private func finish(_ r: SyncSummary, failure: String?) {
+    private func finish(_ r: SyncSummary, failure: String?, locked: Bool) {
         lastSummary = failure == nil ? r : nil
+        needsPassword = locked
         runCount += 1
         if var s = try? SyncSettings.load(storeURL: storeURL) ?? settings {
             s.lastAttempt = Date()
@@ -306,7 +330,7 @@ public final class SyncCoordinator {
     /// New requests are refused until `endDatabaseMaintenance`.
     func beginDatabaseMaintenance() async {
         if !maintainingDatabase { refresh() }
-        baseline = SyncIdentity(enabled: isEnabled, folder: settings?.folder, keyDigest: nil)
+        baseline = SyncIdentity(enabled: isEnabled, folder: settings?.location, keyDigest: nil)
         maintainingDatabase = true
         pending = false
         stopWatching() // also cancels the debounce and the change-notification registration
@@ -326,7 +350,6 @@ public final class SyncCoordinator {
     /// 3. resume only if the configuration still matches the one recorded at the start.
     ///
     /// On a mismatch, sync stays paused with a message until the user chooses Sync Now or changes the setup.
-    /// Encryption and the recovery-code design are unchanged.
     func endDatabaseMaintenance() {
         maintainingDatabase = false
         pending = false
@@ -338,7 +361,7 @@ public final class SyncCoordinator {
         guard FileManager.default.fileExists(atPath: storeURL.path) else { return } // Delete All: nothing to reload or resume
         refresh()
         guard let current = settings, current.enabled else { return } // off or unreadable: nothing resumes
-        let now = SyncIdentity(enabled: true, folder: current.folder, keyDigest: currentKeyDigest())
+        let now = SyncIdentity(enabled: true, folder: current.location, keyDigest: currentKeyDigest())
         guard now == before, !deviceID.isEmpty else {
             error = Self.configurationChangedMessage
             return
@@ -349,33 +372,83 @@ public final class SyncCoordinator {
 
     // MARK: setup and management
 
-    /// Starts a new sync group. Returns the recovery code, to show once.
-    public func setUp(folder: URL, deviceName: String) throws -> String {
-        let keyring = SyncKeyring.generate()
-        try configure(folder: folder, deviceName: deviceName, keyring: keyring)
-        return keyring.recoveryCode
-    }
-
-    /// Joins an existing group with a recovery code from another Mac.
-    public func join(folder: URL, recoveryCode: String, deviceName: String) throws {
-        let code = recoveryCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keyring = try keys.load().map { try $0.adopting(recoveryCode: code) } ?? SyncKeyring(recoveryCode: code)
-        try configure(folder: folder, deviceName: deviceName, keyring: keyring)
-    }
-
-    private func configure(folder: URL, deviceName: String, keyring: SyncKeyring) throws {
-        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before setting up sync.") }
-        guard !isEnabled else { throw ValidationError("sync is already on; disable it first") }
+    /// Folder sync: joins the group whose key file is in the folder, with its sync password, or starts a new group
+    /// there with this password. Returns true when it joined.
+    public func connect(folder: URL, password: String, deviceName: String) async throws -> Bool {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
             throw ValidationError("\(folder.path) isn't a folder")
         }
+        let s = SyncSettings(folder: folder.standardizedFileURL.path, enabled: true)
+        guard let storage = makeWatcher(URL(fileURLWithPath: s.folder)) else { throw ValidationError("Keyloom can't use \(s.folder)") }
+        return try await connect(s, storage: storage, password: password, deviceName: deviceName)
+    }
+
+    /// Sign-in sync (CloudSync.signIn first): the same, in the account's private app folder.
+    public func connect(provider: String, account: String, password: String, deviceName: String) async throws -> Bool {
+        let s = SyncSettings(folder: "", provider: provider, account: account, enabled: true)
+        guard let storage = makeCloudWatcher(s) as? any SyncKeyFileStorage & SyncTransport else {
+            throw ValidationError("Keyloom can't reach \(CloudSync.displayName(s) ?? provider)")
+        }
+        return try await connect(s, storage: storage, password: password, deviceName: deviceName)
+    }
+
+    private func connect(_ s: SyncSettings, storage: any SyncKeyFileStorage & SyncTransport, password: String, deviceName: String) async throws -> Bool {
+        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before setting up sync.") }
+        guard !isEnabled else { throw ValidationError("sync is already on; disable it first") }
+        let (keys, box, iterations) = (self.keys, Unchecked(storage), passwordIterations)
+        let (keyring, joined) = try await onQueue {
+            try SyncPassword.connect(box.value, existing: try keys.load(), password: password, iterations: iterations)
+        }
+        try configure(s, deviceName: deviceName, keyring: keyring)
+        return joined
+    }
+
+    /// After the password was changed on another device: entered once, then sync resumes.
+    public func unlock(password: String) async throws {
+        let (keys, box) = (self.keys, Unchecked(try keyFileStorage()))
+        try await onQueue { try keys.save(SyncPassword.unlock(box.value, existing: try keys.load(), password: password)) }
+        needsPassword = false
+        error = nil
+        refresh()
+        requestSync()
+    }
+
+    /// A new sync password, or the first one for a group from before passwords. It also replaces the group's key, so
+    /// removed devices can't read new changes; the other devices ask for the new password once.
+    public func changePassword(_ password: String) async throws {
+        let (keys, box, iterations) = (self.keys, Unchecked(try keyFileStorage()), passwordIterations)
+        try await onQueue {
+            guard let keyring = try keys.load() else { throw SyncError.noKeys }
+            try keys.save(SyncPassword.change(box.value, keyring: keyring, to: password, iterations: iterations))
+        }
+        error = nil
+        refresh()
+        requestSync()
+    }
+
+    private func keyFileStorage() throws -> SyncKeyFileStorage {
+        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before changing sync.") }
+        guard let settings, settings.enabled else { throw ValidationError("sync isn't set up") }
+        let transport: SyncTransport? = settings.provider == nil ? makeWatcher(URL(fileURLWithPath: settings.folder)) : makeCloudWatcher(settings)
+        guard let storage = transport as? SyncKeyFileStorage else { throw ValidationError("Keyloom can't reach the sync location") }
+        return storage
+    }
+
+    /// Password work (PBKDF2, network) runs on the sync queue, after any active run.
+    private func onQueue<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        let queue = self.queue
+        return try await withCheckedThrowingContinuation { c in queue.async { c.resume(with: Result { try body() }) } }
+    }
+
+    private func configure(_ s: SyncSettings, deviceName: String, keyring: SyncKeyring) throws {
+        guard !maintainingDatabase else { throw ValidationError("Finish the current data operation before setting up sync.") }
+        guard !isEnabled else { throw ValidationError("sync is already on; disable it first") }
         try keys.save(keyring)
         let store = try SnippetStore(url: storeURL)
         defer { store.close() }
         let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         try store.setSyncDeviceName(name.isEmpty ? "Mac" : name)
-        let s = SyncSettings(folder: folder.standardizedFileURL.path, enabled: true)
         try s.save(storeURL: storeURL)
         settings = s
         error = nil
@@ -392,7 +465,10 @@ public final class SyncCoordinator {
             s.enabled = false
             try s.save(storeURL: storeURL)
             if maintainingDatabase { settings = s }
+            // Sign out on this Mac: a refresh token shouldn't outlive the sync that needed it.
+            if let kind = s.provider.flatMap(CloudProvider.Kind.init(rawValue:)) { signOut(kind) }
         }
+        needsPassword = false
         if forgetKey {
             try keys.delete()
             if maintainingDatabase { hasKey = false }
@@ -400,12 +476,10 @@ public final class SyncCoordinator {
         refresh() // During Delete All, keep the state above without reopening the database.
     }
 
-    public func rotateKey() async throws -> String { try await onSyncQueue { try $0.rotateKey() } }
-
-    /// Marks the device removed and rotates the key. Returns the new recovery code.
-    public func removeDevice(_ deviceID: String) async throws -> String {
+    /// Stops reading the device's changes. Settings then asks for a new password, which locks it out of new ones.
+    public func removeDevice(_ deviceID: String) async throws {
         guard deviceID != self.deviceID else { throw ValidationError("can't remove this Mac; disable sync instead") }
-        return try await onSyncQueue { try $0.removeDevice(deviceID) }
+        _ = try await onSyncQueue { try $0.removeDevice(deviceID) }
     }
 
     /// Key operations wait for any active run (same queue), so they never block the UI.
@@ -450,7 +524,10 @@ public final class SyncCoordinator {
             return UserMessage.text(for: error)
         }
     }
+}
 
-    /// The current recovery code (for "Show Recovery Code"); nil without a key.
-    public func recoveryCode() -> String? { ((try? keys.load()) ?? nil)?.recoveryCode }
+/// Hands a non-Sendable value to the sync queue, which is the only place that uses it.
+private struct Unchecked<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }

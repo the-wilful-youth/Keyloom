@@ -27,3 +27,6 @@ update-private-key*
 *.dmg
 *.sparsebundle
 *.sparseimage
+
+# OAuth client IDs and secrets (docs/development/cloud-sync.md): merged into the app's Info.plist by Scripts/bundle-app.sh
+Configuration/*.local.plist

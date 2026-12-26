@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import KeyloomStorage
 
-// Keys, recovery codes and the authenticated envelope used for bundles and manifests. Format: docs/user-guide/sync.md.
+// Keys, recovery codes and the authenticated envelope used for bundles and manifests. Format: docs/development/sync-format.md.
 
 public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
     case noKeys
@@ -29,14 +29,20 @@ public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
     case transport(String)
     case database(String)
     case keyStore(Int32)
+    /// The key file was locked with a new password on another device.
+    case passwordRequired
+    case wrongPassword
+    case passwordTooShort(Int)
+    /// The location holds devices from before sync passwords and no key file.
+    case passwordNotSet
 
     public var description: String {
         switch self {
-        case .noKeys: "No sync key on this Mac. Pair it with a recovery code first."
+        case .noKeys: "Sync isn't set up on this device. Turn sync off, then set it up again with your sync password."
         case .badMagic: "Not a Keyloom sync file."
         case .unsupportedVersion(let v): "Unsupported sync format version \(v)."
         case .wrongKind: "Unexpected sync file type."
-        case .unknownKey(let id): "Encrypted with unknown key \(id). Enter the current recovery code."
+        case .unknownKey(let id): "Encrypted with a newer key (\(id)). Enter your sync password in Settings → Sync."
         case .authenticationFailed: "Authentication failed: wrong key or the file was modified."
         case .oversize: "Sync file exceeds the size or record limit."
         case .malformed(let why): "Malformed sync file: \(why)."
@@ -47,10 +53,14 @@ public enum SyncError: Error, Equatable, Sendable, CustomStringConvertible {
         case .gap(let d, let l, let p): "Waiting for bundles \(l + 1)…\(p) from \(d)."
         case .manifestRollback(let d, let m, let l): "Manifest of \(d) went back to \(m) (applied \(l))."
         case .retiredKey(let d, let k, let e): "Bundle in \(d)'s folder uses retired key \(k) (it already uses \(e)): likely a removed Mac."
-        case .keyIDCollision(let id): "Recovery code reuses key \(id) with a different secret: it belongs to another sync group."
+        case .keyIDCollision(let id): "This device's key \(id) belongs to another sync group. Turn sync off, then set it up again with your sync password."
         case .transport(let why): "Sync folder error: \(why)."
         case .database(let why): "Database error: \(why)."
         case .keyStore(let status): "Keychain error \(status)."
+        case .passwordRequired: "The sync password was changed on another device. Enter the new one in Settings → Sync."
+        case .wrongPassword: "That isn't the sync password for this location. If sync is set up on another device, enter the password you chose there."
+        case .passwordTooShort(let n): "Use at least \(n) characters for the sync password."
+        case .passwordNotSet: "This location is used by a Mac that has no sync password yet. On that Mac, choose Settings → Sync → Set Sync Password, then try again."
         }
     }
 }
@@ -82,6 +92,10 @@ public struct SyncKeyring: Codable, Equatable, Sendable, CustomStringConvertible
 
     public private(set) var currentKeyID: UInt32
     private(set) var epochs: [Epoch]
+    /// Opens the key file (SyncPassword). nil for a group set up before sync passwords.
+    var password: SyncPasswordKey?
+
+    public var hasPassword: Bool { password != nil }
 
     public var keyIDs: [UInt32] { epochs.map(\.id).sorted() }
     /// Never prints secrets.
@@ -110,17 +124,17 @@ public struct SyncKeyring: Codable, Equatable, Sendable, CustomStringConvertible
         self.init(currentKeyID: id, epochs: [Epoch(id: id, secret: secret)])
     }
 
-    private init(currentKeyID: UInt32, epochs: [Epoch]) {
-        self.currentKeyID = currentKeyID; self.epochs = epochs
+    private init(currentKeyID: UInt32, epochs: [Epoch], password: SyncPasswordKey? = nil) {
+        self.currentKeyID = currentKeyID; self.epochs = epochs; self.password = password
     }
 
-    /// The code another Mac needs to join (current epoch only; older epochs travel in encrypted manifests).
+    /// The current epoch as text: sealed in the key file, never shown (older epochs travel in encrypted manifests).
     public var recoveryCode: String { SyncRecoveryCode.encode(keyID: currentKeyID, secret: secret(currentKeyID)!) }
 
     /// New random epoch; older ones stay for reading existing bundles.
     public func rotated() -> SyncKeyring {
         let id = (epochs.map(\.id).max() ?? 0) + 1
-        return SyncKeyring(currentKeyID: id, epochs: epochs + [Epoch(id: id, secret: Self.randomSecret())])
+        return SyncKeyring(currentKeyID: id, epochs: epochs + [Epoch(id: id, secret: Self.randomSecret())], password: password)
     }
 
     /// After another device rotated: adds the code's epoch, keeping older ones read-only. Never downgrades.
@@ -130,7 +144,7 @@ public struct SyncKeyring: Codable, Equatable, Sendable, CustomStringConvertible
             guard existing == secret else { throw SyncError.keyIDCollision(id) }
             return self
         }
-        return SyncKeyring(currentKeyID: max(id, currentKeyID), epochs: epochs + [Epoch(id: id, secret: secret)])
+        return SyncKeyring(currentKeyID: max(id, currentKeyID), epochs: epochs + [Epoch(id: id, secret: secret)], password: password)
     }
 
     var retiredEpochs: [Epoch] { epochs.filter { $0.id != currentKeyID }.sorted { $0.id < $1.id } }

@@ -18,6 +18,8 @@ struct SettingsPage<Content: View>: View {
                     .padding(.horizontal, DesignSpacing.formInset)
                     .padding(.top, density.contentSpacing + 8)
                     .padding(.bottom, 4)
+                    // Opaque: otherwise rows scroll visibly through the title.
+                    .background { WindowMaterial(material: .headerView, blending: .withinWindow) }
             }
             .background { WindowMaterial(material: .underWindowBackground) }
     }

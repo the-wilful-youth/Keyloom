@@ -1,5 +1,6 @@
 import AppKit
 import KeyloomAppModel
+import KeyloomCloud
 import KeyloomStorage
 import SwiftUI
 
@@ -7,13 +8,12 @@ import SwiftUI
 struct SyncSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var sheet: Sheet?
-    @State private var code: String?            // a recovery code shown once (setup, rotation, removal)
-    @State private var setupCode: String?       // wait for the setup sheet to finish dismissing before showing this
     @State private var deviceToRemove: SyncPeer?
+    @State private var unlockPassword = ""
     @State private var confirmDisable = false
     @State private var busy = false
 
-    enum Sheet: String, Identifiable { case setUp, join, conflicts; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case setUp, join, conflicts, password; var id: String { rawValue } }
 
     var body: some View {
         let sync = model.sync
@@ -22,13 +22,20 @@ struct SyncSettingsView: View {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
                     SettingsRow(title: "Status") {
-                        Self.statusChip(running: sync.isRunning, failed: sync.error != nil || s.lastError != nil, hasKey: sync.hasKey)
+                        Self.statusChip(running: sync.isRunning, failed: sync.error != nil || s.lastError != nil, hasKey: sync.hasKey,
+                                        needsPassword: sync.needsPassword)
                     }
-                    SettingsRow(title: "Storage location", description: "A folder your Macs share. Only encrypted files are written there.") {
-                        Button(s.folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.folder)]) }
-                            .buttonStyle(.link)
-                            .help("Show in Finder")
-                            .accessibilityLabel("Show sync folder in Finder: \(s.folder)")
+                    if let account = CloudSync.displayName(s) {
+                        SettingsRow(title: "Account", description: "Keyloom's own app folder in this account. Only encrypted files are written there; Keyloom can't see your other files.") {
+                            Text(account).foregroundStyle(DesignColor.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    } else {
+                        SettingsRow(title: "Storage location", description: "A folder your Macs share. Only encrypted files are written there.") {
+                            Button(s.folder) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: s.folder)]) }
+                                .buttonStyle(.link)
+                                .help("Show in Finder")
+                                .accessibilityLabel("Show sync folder in Finder: \(s.folder)")
+                        }
                     }
                     SettingsRow(title: "This Mac") { Text(sync.deviceName).foregroundStyle(DesignColor.secondary) }
                     SettingsRow(title: "Last sync") {
@@ -38,7 +45,7 @@ struct SyncSettingsView: View {
                             Button("Sync Now") { sync.requestSync() }.disabled(sync.isRunning)
                         }
                     }
-                    if let e = s.lastError { InlineFeedback(e, tone: .warning) }
+                    if let e = s.lastError, !sync.needsPassword { InlineFeedback(e, tone: .warning) }
                     SettingsRow(title: "Conflicts", description: sync.conflicts.isEmpty ? nil : "Choose which version to keep.") {
                         HStack(spacing: DesignSpacing.small) {
                             TintedChip(title: sync.conflicts.isEmpty ? "None" : "\(sync.conflicts.count)",
@@ -56,29 +63,43 @@ struct SyncSettingsView: View {
                             if peer.removed { TintedChip(title: "Removed", symbol: "xmark.circle") } else {
                                 Button("Remove…", role: .destructive) { deviceToRemove = peer }.buttonStyle(.borderless)
                                     .accessibilityLabel("Remove \(peer.name)…")
-                                    .disabled(busy)
+                                    .help(sync.hasPassword ? "" : "Set a sync password first.")
+                                    .disabled(busy || !sync.hasPassword)
                             }
                         }
                     }
                 } header: { Text("Connected Macs") } footer: {
-                    Text("Removing a Mac stops reading its changes and replaces the key, so it can't read new ones. Enter the new recovery code on your other Macs.")
+                    Text("Removing a Mac ignores its changes. You then choose a new sync password, so it can't read new ones.")
                         .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
                 }
                 Section {
                     if !sync.hasKey {
-                        InlineFeedback("The sync key isn't on this Mac. Turn off sync, then join again with the recovery code.", tone: .warning)
+                        InlineFeedback("Sync isn't set up on this Mac anymore. Turn off sync, then set it up again with your sync password.", tone: .warning)
+                    } else if sync.needsPassword {
+                        InlineFeedback("The sync password was changed on another device. Enter the new one to keep syncing.", tone: .warning)
+                        HStack {
+                            SecureField("Sync password", text: $unlockPassword).onSubmit(unlock)
+                            Button("Continue", action: unlock).disabled(unlockPassword.isEmpty || busy)
+                        }
+                    } else if !sync.hasPassword {
+                        InlineFeedback("Set a sync password so your other devices can join with it.", tone: .warning)
                     }
-                    Button("Show Recovery Code…") { code = sync.recoveryCode() }.disabled(!sync.hasKey)
-                    Button("Replace Sync Key…") { keyOperation { try await sync.rotateKey() } }.disabled(busy)
+                    Button(sync.hasPassword ? "Change Sync Password…" : "Set Sync Password…") { sheet = .password }
+                        .disabled(busy || !sync.hasKey)
                     Button("Turn Off Sync…", role: .destructive) { confirmDisable = true }.disabled(busy)
-                } header: { Text("Sync key") }
+                } header: { Text("Sync password") } footer: {
+                    Text("A new device needs only your \(s.provider == nil ? "sync folder" : "account") and this password. Neither Keyloom nor your storage provider can read your snippets without it. Forgot it? Choose Change Sync Password on any Mac that still syncs.")
+                        .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+                }
             } else {
                 Section {
                     if let e = sync.error { InlineFeedback(e, tone: .error) }
                     SettingsRow(title: "Status") {
                         TintedChip(title: "Off")
                     }
-                    Text("Keep your snippets in step across your Macs through a folder in iCloud Drive (your Apple ID), Google Drive or Dropbox. Keyloom never signs in: the drive's own app moves the files. Everything written there is end-to-end encrypted; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers.")
+                    Text(CloudSync.providers.isEmpty
+                         ? "Keep your snippets in step across your Macs through a folder in iCloud Drive (your Apple ID), Google Drive or Dropbox. Keyloom never signs in: the drive's own app moves the files. Everything is encrypted with your sync password; the folder's provider sees only encrypted files. Experimental: not part of the supported 1.0 features and not yet tested with real sync providers."
+                         : "Sign in with the same account on each Mac, enter your sync password, and your snippets follow you. A shared folder works too. Everything is encrypted with your sync password. Experimental: not part of the supported 1.0 features.")
                     HStack {
                         Button("Set Up Sync…") { sheet = .setUp }.prominentButton()
                         Button("Join from Another Mac…") { sheet = .join }.buttonStyle(.bordered)
@@ -94,38 +115,32 @@ struct SyncSettingsView: View {
         }
         .disabled(model.isReplacingLocalData)
         .task { sync.refresh() }
-        .sheet(item: $sheet, onDismiss: {
-            if let setupCode {
-                code = setupCode
-                self.setupCode = nil
-            }
-        }) { which in
+        .sheet(item: $sheet) { which in
             switch which {
-            case .setUp: SyncJoinSheet(join: false) { setupCode = $0 }
-            case .join: SyncJoinSheet(join: true) { _ in }
+            case .setUp: SyncJoinSheet(join: false)
+            case .join: SyncJoinSheet(join: true)
             case .conflicts: ConflictSheet()
+            case .password: SyncPasswordSheet()
             }
-        }
-        .sheet(isPresented: Binding(get: { code != nil }, set: { if !$0 { code = nil } })) {
-            RecoveryCodeSheet(code: code ?? "")
         }
         .confirmationDialog("Remove \(deviceToRemove?.name ?? "")?", isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } })) {
-            Button("Remove and Replace Key", role: .destructive) {
-                if let id = deviceToRemove?.deviceID { keyOperation { try await sync.removeDevice(id) } }
+            Button("Remove and Change Password…", role: .destructive) {
+                if let id = deviceToRemove?.deviceID { remove(id) }
             }
         } message: {
-            Text("Its changes are ignored from now on, and a new recovery code is created. Enter it on every Mac you keep.")
+            Text("Its changes are ignored from now on. Next, choose a new sync password so it can't read new changes; your other devices ask for it once.")
         }
         .confirmationDialog("Turn off sync?", isPresented: $confirmDisable) {
-            Button("Turn Off, Keep Key") { turnOff(forgetKey: false) }
-            Button("Turn Off and Forget Key", role: .destructive) { turnOff(forgetKey: true) }
+            // A group from before sync passwords keeps its key: without a password there'd be no way back in.
+            Button("Turn Off Sync", role: .destructive) { turnOff(forgetKey: sync.hasPassword) }
         } message: {
-            Text("Your snippets stay on this Mac. Keeping the key lets you turn sync back on without the recovery code.")
+            Text("Your snippets stay on this Mac. To turn sync back on, set it up again with your sync password.")
         }
     }
 
-    /// Error first, then a missing key, then a running pass; otherwise connected.
-    static func statusChip(running: Bool, failed: Bool, hasKey: Bool) -> TintedChip {
+    /// Password needed first, then an error, a missing key, a running pass; otherwise connected.
+    static func statusChip(running: Bool, failed: Bool, hasKey: Bool, needsPassword: Bool) -> TintedChip {
+        if needsPassword { return TintedChip(title: "Password needed", symbol: "lock", tint: .systemOrange) }
         if failed { return TintedChip(title: "Error", symbol: "exclamationmark.triangle", tint: .systemRed) }
         if !hasKey { return TintedChip(title: "Key missing", symbol: "key", tint: .systemOrange) }
         if running { return TintedChip(title: "Syncing", symbol: "arrow.triangle.2.circlepath", tint: .systemBlue) }
@@ -136,26 +151,109 @@ struct SyncSettingsView: View {
         do { try model.sync.disable(forgetKey: forgetKey) } catch { model.sync.error = UserMessage.text(for: error) }
     }
 
-    private func keyOperation(_ op: @escaping () async throws -> String) {
+    private func remove(_ id: String) {
         busy = true
         Task {
-            do { code = try await op() } catch { model.sync.error = UserMessage.text(for: error) }
+            do {
+                try await model.sync.removeDevice(id)
+                sheet = .password
+            } catch { model.sync.error = UserMessage.text(for: error) }
+            busy = false
+        }
+    }
+
+    private func unlock() {
+        guard !unlockPassword.isEmpty else { return }
+        busy = true
+        Task {
+            do {
+                try await model.sync.unlock(password: unlockPassword)
+                unlockPassword = ""
+            } catch { model.sync.error = UserMessage.text(for: error) }
             busy = false
         }
     }
 }
 
-/// Set up (new group) or join (recovery code). The folder comes from NSOpenPanel.
+/// Sets or changes the sync password. Changing it also replaces the group's key.
+private struct SyncPasswordSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var confirm = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHeader(title: model.sync.hasPassword ? "Change Sync Password" : "Set Sync Password")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], 20)
+            Form {
+                Section {
+                    SecureField("New password", text: $password)
+                    SecureField("Confirm password", text: $confirm)
+                } footer: {
+                    Text(PasswordRules.hint + " Your other devices ask for it once. Devices you removed can't read new changes.")
+                        .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+                }
+                if let error { InlineFeedback(error, tone: .error) }
+            }
+            .formStyle(.grouped)
+        }
+        .frame(width: 440)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") { save() }.keyboardShortcut(.defaultAction)
+                    .prominentButton(enabled: !saving && PasswordRules.isValidNew(password, confirm: confirm))
+            }
+        }
+    }
+
+    private func save() {
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await model.sync.changePassword(password)
+                dismiss()
+            } catch {
+                self.error = UserMessage.text(for: error)
+            }
+        }
+    }
+}
+
+/// What a new sync password must be, shared by setup and change.
+enum PasswordRules {
+    static var hint: String {
+        "Use at least \(SyncCoordinator.minimumPasswordLength) characters, and not one you use elsewhere. Keyloom can't recover it."
+    }
+
+    static func isValidNew(_ password: String, confirm: String) -> Bool {
+        password.count >= SyncCoordinator.minimumPasswordLength && password == confirm
+    }
+}
+
+/// Set up (new group, choose a password) or join (enter it). The folder comes from NSOpenPanel. Either way the
+/// coordinator joins when the location already has a key file, so picking the "wrong" button still works.
 private struct SyncJoinSheet: View {
     let join: Bool
-    let onCode: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var folder: URL?
+    /// A completed sign-in replaces the folder: (provider, account email).
+    @State private var signedIn: (kind: CloudProvider.Kind, account: String)?
+    @State private var signingIn: CloudProvider.Kind?
+    @State private var signInTask: Task<Void, Never>?
+    @State private var connecting = false
     @State private var name = Host.current().localizedName ?? "Mac"
-    @State private var recovery = ""
+    @State private var password = ""
+    @State private var confirm = ""
     @State private var error: String?
     private let cloud = CloudFolders.available()
+    private let providers = CloudSync.providers
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -168,14 +266,51 @@ private struct SyncJoinSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             ToolbarItem(placement: .confirmationAction) {
-                Button(join ? "Join" : "Set Up") { submit() }.keyboardShortcut(.defaultAction)
-                    .prominentButton(enabled: folder != nil && !(join && recovery.isEmpty))
+                Button(signedIn != nil ? "Continue" : join ? "Join" : "Set Up") { submit() }.keyboardShortcut(.defaultAction)
+                    .prominentButton(enabled: !connecting && (signedIn != nil || folder != nil)
+                                     && (join ? !password.isEmpty : PasswordRules.isValidNew(password, confirm: confirm)))
             }
         }
     }
 
     private var form: some View {
         Form {
+            if !providers.isEmpty {
+                Section {
+                    if let signedIn {
+                        LabeledContent("Account") {
+                            HStack {
+                                Text(signedIn.account).foregroundStyle(DesignColor.secondary).lineLimit(1).truncationMode(.middle)
+                                Button("Use a Folder Instead") { self.signedIn = nil }
+                            }
+                        }
+                    } else {
+                        ForEach(providers, id: \.kind) { p in
+                            Button {
+                                signIn(p)
+                            } label: {
+                                HStack {
+                                    Label("Continue with \(p.kind == .oneDrive ? "Microsoft" : "Google")",
+                                          systemImage: p.kind == .oneDrive ? "person.crop.square" : "person.crop.circle")
+                                    Spacer()
+                                    if signingIn == p.kind { ProgressView().controlSize(.small).accessibilityLabel("Waiting for sign-in") }
+                                }
+                            }
+                            .disabled(signingIn != nil)
+                            .help("Opens \(p.displayName) sign-in in your browser. Keyloom gets access to its own app folder only.")
+                        }
+                        if signingIn != nil {
+                            Button("Cancel Sign-In") { signInTask?.cancel() }
+                        }
+                    }
+                } header: {
+                    Text("Sign in")
+                } footer: {
+                    Text("Use the same account on every device. Keyloom writes only encrypted files to its own private app folder there, and can't see your other files.")
+                        .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+                }
+            }
+            if signedIn == nil {
             LabeledContent("Folder") {
                 HStack {
                     Text(folder?.path ?? "None").foregroundStyle(DesignColor.secondary).lineLimit(1).truncationMode(.middle)
@@ -184,18 +319,32 @@ private struct SyncJoinSheet: View {
             }
             if !cloud.isEmpty {
                 LabeledContent("Or use") {
-                    HStack {
+                    // Stacked: a row of buttons truncated every Google account to the same "Google…".
+                    VStack(alignment: .trailing, spacing: DesignSpacing.small) {
                         ForEach(cloud, id: \.self) { location in
-                            Button(location.name) { folder = location.url.appendingPathComponent(CloudFolders.syncFolderName) }
-                                .help("Uses the “\(CloudFolders.syncFolderName)” folder in \(location.name). Choose the same on every Mac.")
+                            let target = location.url.appendingPathComponent(CloudFolders.syncFolderName)
+                            Button {
+                                folder = target
+                            } label: {
+                                Label(location.name, systemImage: folder == target ? "checkmark.circle.fill"
+                                      : location.name.hasPrefix("iCloud") ? "icloud" : "externaldrive.connected.to.line.below")
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            .help("Uses the “\(CloudFolders.syncFolderName)” folder in \(location.name). Choose the same on every Mac.")
+                            .accessibilityAddTraits(folder == target ? .isSelected : [])
                         }
                     }
                 }
             }
+            }
             TextField("This Mac's name", text: $name)
-            if join {
-                SecureField("Recovery code", text: $recovery)
-                Text("Find it on the other Mac in Settings → Sync → Show Recovery Code.").font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
+            Section {
+                SecureField(join ? "Sync password" : "Choose a sync password", text: $password)
+                if !join { SecureField("Confirm password", text: $confirm) }
+            } footer: {
+                Text(join ? "The password you chose when you set up sync on your other device."
+                     : PasswordRules.hint + " You'll enter it once on each other device.")
+                    .font(DesignType.secondary).foregroundStyle(DesignColor.secondary)
             }
             if let error { InlineFeedback(error, tone: .error) }
         }
@@ -211,72 +360,42 @@ private struct SyncJoinSheet: View {
         if panel.runModal() == .OK { folder = panel.url }
     }
 
+    private func signIn(_ p: CloudProvider) {
+        error = nil
+        signingIn = p.kind
+        signInTask = Task {
+            defer { signingIn = nil }
+            do {
+                let creds = try await CloudSync.signIn(p) { url in DispatchQueue.main.async { NSWorkspace.shared.open(url) } }
+                signedIn = (p.kind, creds.account)
+                folder = nil
+            } catch is CancellationError {
+            } catch {
+                self.error = UserMessage.text(for: error)
+            }
+        }
+    }
+
     private func submit() {
-        guard let folder else { return }
-        do {
-            // A preset's "Keyloom Sync" folder may not exist yet on the first Mac.
-            if !join, folder.lastPathComponent == CloudFolders.syncFolderName {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            }
-            if join { try model.sync.join(folder: folder, recoveryCode: recovery, deviceName: name) }
-            else { onCode(try model.sync.setUp(folder: folder, deviceName: name)) }
-            dismiss()
-        } catch {
-            self.error = UserMessage.text(for: error)
-        }
-    }
-}
-
-/// Masked text and spoken label for a recovery code, so it isn't shown or read aloud until revealed.
-enum RecoveryCodeDisplay {
-    /// Letters and digits become bullets; separators stay, so the grouping is still visible.
-    static func masked(_ code: String) -> String {
-        String(code.map { $0.isLetter || $0.isNumber ? "•" : $0 })
-    }
-
-    static func text(_ code: String, revealed: Bool) -> String { revealed ? code : masked(code) }
-
-    static func accessibilityLabel(_ code: String, revealed: Bool) -> String {
-        revealed ? "Recovery code \(code)" : "Recovery code, hidden"
-    }
-}
-
-/// Shows a recovery code, masked until the user chooses Show Code, with Copy and guidance.
-/// The code isn't kept by the view after it closes.
-private struct RecoveryCodeSheet: View {
-    let code: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var revealed = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.medium) {
-            Label("Recovery Code", systemImage: "key")
-                .font(DesignType.sectionHeading)
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: DesignSpacing.small) {
-                Text(RecoveryCodeDisplay.text(code, revealed: revealed))
-                    .font(.title3.monospaced())
-                    .textSelection(.enabled) // while hidden, only bullets can be selected
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel(RecoveryCodeDisplay.accessibilityLabel(code, revealed: revealed))
-                Button(revealed ? "Hide" : "Show Code") { revealed.toggle() }
-            }
-            .padding(DesignSpacing.medium)
-            .containerSurface(DesignColor.inset)
-            Text("Enter this code on each Mac you want to sync. Store it safely, like a password (for example in a password manager): anyone with it and access to the folder can read and change your synced snippets.")
-                .font(DesignType.body)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                CopyFeedbackButton(text: code)
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).prominentButton()
+        error = nil
+        connecting = true
+        Task {
+            defer { connecting = false }
+            do {
+                if let signedIn {
+                    _ = try await model.sync.connect(provider: signedIn.kind.rawValue, account: signedIn.account, password: password, deviceName: name)
+                } else if let folder {
+                    // A preset's "Keyloom Sync" folder may not exist yet on the first Mac.
+                    if folder.lastPathComponent == CloudFolders.syncFolderName {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    }
+                    _ = try await model.sync.connect(folder: folder, password: password, deviceName: name)
+                }
+                dismiss()
+            } catch {
+                self.error = UserMessage.text(for: error)
             }
         }
-        .padding(DesignSpacing.large)
-        .frame(width: 460)
-        .onExitCommand { dismiss() } // Esc closes it too
     }
 }
 
