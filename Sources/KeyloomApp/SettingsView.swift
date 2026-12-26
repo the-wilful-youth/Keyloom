@@ -249,7 +249,7 @@ private struct ExpansionSettings: View {
             }
             Section("Feedback") {
                 SettingsRow(title: "Play sound after expansion",
-                            description: "Plays a subtle system sound (Tink) whenever a snippet finishes expanding.") {
+                            description: "Plays macOS's short acknowledgment sound whenever a snippet finishes expanding.") {
                     Toggle("Play sound after expansion", isOn: $settings.playExpansionSound)
                         .labelsHidden()
                 }

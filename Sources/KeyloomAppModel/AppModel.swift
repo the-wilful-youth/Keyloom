@@ -266,7 +266,7 @@ public final class AppSettings {
     private var densityStorage: InterfaceDensity
     public var onboardingCompleted: Bool { didSet { defaults.set(onboardingCompleted, forKey: "onboardingCompleted") } }
     public var defaultTrigger: Trigger { didSet { defaults.set(defaultTrigger.rawValue, forKey: "defaultTrigger") } }
-    /// Subtle system sound (`Tink.aiff`) played by the background agent when an expansion finishes.
+    /// Sound played by the background agent when an expansion finishes (macOS's acknowledgment sound; AgentIPC.expansionSounds).
     public var playExpansionSound: Bool {
         get { expansionSoundStorage }
         set {

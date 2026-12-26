@@ -311,7 +311,13 @@ private var terminalCheckBundle: String?
 
 @MainActor private func playExpansionSound() {
     if expansionSoundID == 0 {
-        let url = URL(fileURLWithPath: "/System/Library/Sounds/Tink.aiff") as CFURL
+        // Once, lazily: the first available of macOS's acknowledgment sound, Keyloom's own chime, Tink.
+        let candidates = AgentIPC.expansionSounds(inApp: AgentIPC.enclosingApp(ofAgent: Bundle.main.bundleURL))
+        guard let found = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
+            return
+        }
+        let url = found as CFURL
         var id: SystemSoundID = 0
         if AudioServicesCreateSystemSoundID(url, &id) == kAudioServicesNoError {
             expansionSoundID = id
