@@ -27,7 +27,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 - **Free and open source:** Apache 2.0, no account, no server, no telemetry.
 
 > [!NOTE]
-> **Keyloom 1.2.0** is the current release ([release notes](docs/releases/1.2.0.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 before setting a sync password.
+> **Keyloom 1.2.1** is the current release ([release notes](docs/releases/1.2.1.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 or later before setting a sync password.
 
 ## Contents
 
