@@ -285,20 +285,29 @@ enum ArchiveTransfer {
     }
 }
 
-/// "Check for Updates…": alerts around UpdateChecker. Installs only on an explicit click (UpdateInstaller), else reveals the download.
+/// "Check for Updates…" and the daily background check: alerts around UpdateChecker. One click on Install and Relaunch
+/// downloads (if needed), verifies and installs (UpdateInstaller); a copy that can't replace itself gets the download in Finder.
 @MainActor
 enum UpdateFlow {
     static func actionTitle(_ state: UpdateChecker.State) -> String {
         switch state {
         case .checking: return "Checking for Updates…"
         case .downloading: return "Downloading Update…"
+        case .downloaded: return "Install Update…"
         default: return "Check for Updates…"
         }
     }
 
+    /// Enabled while idle, and when a background download is waiting to be installed.
+    static func actionEnabled(_ state: UpdateChecker.State) -> Bool {
+        if case .downloaded = state { return true }
+        return state == .idle
+    }
+
     static func run(_ updates: UpdateChecker) async {
-        guard updates.state == .idle else { return }
         NSApp.activate()
+        if case .downloaded = updates.state { return offerReady(updates) }
+        guard updates.state == .idle else { return }
         await updates.check()
         switch updates.state {
         case .unverifiable:
@@ -307,20 +316,8 @@ enum UpdateFlow {
             ArchiveTransfer.inform("Keyloom is up to date.", detail: "You have the latest version, \(v).")
         case .unsupported(let v, let min):
             ArchiveTransfer.inform("This update needs a newer macOS.", detail: "Keyloom \(v) needs macOS \(min) or later.", style: .warning)
-        case .available(let v, let notes):
-            let alert = NSAlert()
-            alert.messageText = "Keyloom \(v) is available."
-            alert.informativeText = String(notes.prefix(2000))
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "Download")
-            alert.addButton(withTitle: "Later")
-            guard alert.runModal() == .alertFirstButtonReturn else { updates.reset(); return }
-            await updates.download()
-            if case .downloaded(let file) = updates.state {
-                offerInstall(file, version: v, notes: notes)
-            } else if case .failed(let m) = updates.state {
-                ArchiveTransfer.inform("Couldn't download the update.", detail: m, style: .warning)
-            }
+        case .available:
+            return offerReady(updates)
         case .failed(let m):
             offerReleasesPage("Couldn't check for updates.", detail: m, style: .warning)
         default:
@@ -329,36 +326,51 @@ enum UpdateFlow {
         updates.reset()
     }
 
-    /// Install and Relaunch when the running copy can be replaced in place; otherwise (or on refusal) the manual path.
-    private static func offerInstall(_ file: URL, version: String, notes: String) {
+    /// Daily from AppDelegate. Silent unless a verified update was downloaded; the prompt waits until Keyloom is active,
+    /// so it never pops up over another app while the user types.
+    static func runAutomatically(_ updates: UpdateChecker) async {
+        guard await updates.checkIfDue() else { return }
+        if NSApp.isActive { return offerReady(updates) }
+        for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) { break }
+        if case .downloaded = updates.state { offerReady(updates) } // not already handled from the menu
+    }
+
+    /// One prompt for a found (`.available`) or already downloaded update: Install and Relaunch, or Later.
+    private static func offerReady(_ updates: UpdateChecker) {
+        guard let offered = updates.offered else { return updates.reset() }
+        let (version, notes) = offered
         let installer = UpdateInstaller()
-        guard installer.whyNotInstallable == nil, file.pathExtension.lowercased() == "zip" else {
-            showInFinder(file, reason: installer.whyNotInstallable)
-            return
-        }
+        let canInstall = installer.whyNotInstallable == nil
         let alert = NSAlert()
-        alert.messageText = "Download verified. Install Keyloom \(version) now?"
-        alert.informativeText = "Keyloom quits, replaces itself and opens again. The current version goes to the Trash, so you can put it back. Your snippets, settings and permissions are kept; the background agent restarts with the new version."
-        alert.addButton(withTitle: "Install and Relaunch")
-        alert.addButton(withTitle: "Show in Finder")
+        alert.messageText = "Keyloom \(version) is available."
+        alert.informativeText = String(notes.prefix(2000)) + (canInstall
+            ? "\n\nKeyloom quits, replaces itself and opens again. The current version goes to the Trash, so you can put it back. Your snippets, settings and permissions are kept."
+            : "")
+        alert.addButton(withTitle: canInstall ? "Install and Relaunch" : "Download")
         alert.addButton(withTitle: "Later")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: break
-        case .alertSecondButtonReturn: showInFinder(file, reason: nil); return
-        default: return
-        }
-        // Checked before anything changes on disk, so a cancelled quit can't leave a replaced app running.
-        if AppModel.shared.needsQuitConfirmation {
-            ArchiveTransfer.inform("Save or discard your changes first.", detail: "A snippet you're editing hasn't been saved. Save it, then choose Check for Updates… again.", style: .warning)
-            return
-        }
-        do {
-            let app = try installer.install(zip: file, expectedVersion: version)
-            WhatsNew.remember(version: version, notes: notes) // the new copy shows them once it opens
-            try UpdateInstaller.relaunch(app)
-            NSApp.terminate(nil)
-        } catch {
-            showInFinder(file, reason: "\(error)")
+        guard alert.runModal() == .alertFirstButtonReturn else { return updates.reset() }
+        Task {
+            if case .available = updates.state { await updates.download() }
+            defer { updates.reset() }
+            guard case .downloaded(let file) = updates.state else {
+                if case .failed(let m) = updates.state { ArchiveTransfer.inform("Couldn't download the update.", detail: m, style: .warning) }
+                return
+            }
+            guard canInstall, file.pathExtension.lowercased() == "zip" else {
+                return showInFinder(file, reason: canInstall ? "Only ZIP updates can be installed from inside Keyloom." : installer.whyNotInstallable)
+            }
+            // Checked before anything changes on disk, so a cancelled quit can't leave a replaced app running.
+            if AppModel.shared.needsQuitConfirmation {
+                return ArchiveTransfer.inform("Save or discard your changes first.", detail: "A snippet you're editing hasn't been saved. Save it, then choose Check for Updates… again.", style: .warning)
+            }
+            do {
+                let app = try installer.install(zip: file, expectedVersion: version)
+                WhatsNew.remember(version: version, notes: notes) // the new copy shows them once it opens
+                try UpdateInstaller.relaunch(app)
+                NSApp.terminate(nil)
+            } catch {
+                showInFinder(file, reason: "\(error)")
+            }
         }
     }
 

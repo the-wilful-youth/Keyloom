@@ -4,9 +4,12 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
-## [1.2.0] — Unreleased (build 28)
+### Changed
+- **Updates are checked automatically** once a day while Keyloom is open (Settings → About → **Check for updates automatically**, on by default; turn it off to check only when you ask). A found update is downloaded and verified in the background, then Keyloom asks once, when it's in front: **Install and Relaunch** or **Later** (the menu item reads **Install Update…** meanwhile). Check for Updates… now needs one click (**Install and Relaunch**) instead of two (Download, then Install and Relaunch). Nothing is installed without your click. The update *to* this version still goes through the installed version's flow: 1.2.0 offers Install and Relaunch, 1.1.1 and earlier need the app replaced by hand once. Unit-tested; not yet seen in the running app.
 
-Changes since 1.1.1 (build 27). Release notes: [docs/releases/1.2.0.md](docs/releases/1.2.0.md).
+## [1.2.0] — 2026-12-26 (build 28)
+
+Changes since 1.1.1 (build 27). Published from `13e31ad` (tag `v1.2.0`). Release notes: [docs/releases/1.2.0.md](docs/releases/1.2.0.md).
 
 > **Upgrade warning for sync users:** update every synced Mac to **1.2.0** before setting or changing a sync password. Replacing the key stops Macs still on **1.1.1** or earlier from decrypting new changes until they update.
 

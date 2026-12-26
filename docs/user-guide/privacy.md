@@ -51,7 +51,7 @@ Snippets, folders and variables marked as synced, **never sensitive variables**.
 | Component | Network |
 |---|---|
 | KeyloomAgent | none (no networking code) |
-| Keyloom app | when **you** click Check for Updates (GitHub release files). Folder sync writes to a local folder; any transfer is done by your file-sync tool. **Sign-in sync** (only if you choose it): Google (`accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`) or Microsoft (`login.microsoftonline.com`, `graph.microsoft.com`), polling every 30 s while Keyloom is open, carrying encrypted sync files, the key file locked with your sync password (your provider can't open it) and sign-in tokens |
+| Keyloom app | update checks (`api.github.com` and GitHub release files): when you click Check for Updates, and once a day while Keyloom is open unless **Check for updates automatically** is off (Settings → About). No identifier is sent beyond what any web request carries. Folder sync writes to a local folder; any transfer is done by your file-sync tool. **Sign-in sync** (only if you choose it): Google (`accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`) or Microsoft (`login.microsoftonline.com`, `graph.microsoft.com`), polling every 30 s while Keyloom is open, carrying encrypted sync files, the key file locked with your sync password (your provider can't open it) and sign-in tokens |
 | `keyloom` CLI | none |
 
 ## Logs

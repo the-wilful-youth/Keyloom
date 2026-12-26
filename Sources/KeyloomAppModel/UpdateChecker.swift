@@ -1,8 +1,8 @@
 import Foundation
 import KeyloomUpdate
 
-/// Manual, verified updates (docs/development/updates.md). Network access happens only inside `check()` and
-/// `download()`, both started by an explicit click. Installing is UpdateInstaller's job, again only on a click.
+/// Verified updates (docs/development/updates.md). Network access happens only inside `check()` and `download()`:
+/// on a click, or once a day from `checkIfDue()` unless turned off. Installing is UpdateInstaller's job, only on a click.
 @MainActor @Observable
 public final class UpdateChecker {
     public enum State: Equatable {
@@ -63,6 +63,11 @@ public final class UpdateChecker {
     public static let lastAcceptedKey = "updateLastAcceptedManifest"
     /// Bool, default false (true on a prerelease build): also offer prereleases (`1.2.0-beta.1`). No UI yet; `defaults write com.keyloom.app …`.
     public static let includePrereleasesKey = "updateIncludePrereleases"
+    /// Bool, default true: check once a day in the background (Settings → About).
+    public static let automaticChecksKey = "updateAutomaticChecks"
+    /// Date of the last check that reached the network, manual or automatic.
+    static let lastCheckKey = "updateLastCheck"
+    static let checkInterval: TimeInterval = 24 * 3600
 
     public init(publicKeyFile: String? = UpdateChecker.bundledPublicKey(),
                 currentVersion: String = UpdateChecker.bundleVersion(),
@@ -107,6 +112,7 @@ public final class UpdateChecker {
         guard state != .checking, state != .downloading else { return }
         guard let verifier else { state = .unverifiable; return } // no network at all without a key
         state = .checking
+        defaults.set(now(), forKey: Self.lastCheckKey)
         do {
             guard let found = try await newestEligibleRelease() else { state = .upToDate(currentVersion); return }
             let (release, tagVersion) = found
@@ -138,6 +144,23 @@ public final class UpdateChecker {
             state = .failed(Self.describe(error))
         }
     }
+
+    /// The daily background check: when automatic checks are on, nothing is in progress and the last check is a day
+    /// old, checks and downloads a found update quietly. Returns true when a verified update is ready to install;
+    /// otherwise the state is back to idle (failures stay silent, the next day tries again).
+    public func checkIfDue() async -> Bool {
+        guard defaults.object(forKey: Self.automaticChecksKey) as? Bool ?? true, state == .idle else { return false }
+        if let last = defaults.object(forKey: Self.lastCheckKey) as? Date, now().timeIntervalSince(last) < Self.checkInterval,
+           last <= now() { return false } // a clock set back doesn't block checks forever
+        await check()
+        if case .available = state { await download() }
+        if case .downloaded = state { return true }
+        reset()
+        return false
+    }
+
+    /// Version and release notes of the update found by the last `check()` (nil after `reset()`).
+    public var offered: (version: String, notes: String)? { manifest.map { ($0.version, $0.releaseNotes) } }
 
     /// The highest eligible release newer than the running version (nil: up to date). Drafts are always ignored;
     /// stable builds see only stable releases, beta builds (or the opt-in) also GitHub pre-releases. All pages are read

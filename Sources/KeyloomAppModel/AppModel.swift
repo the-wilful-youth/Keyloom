@@ -24,7 +24,7 @@ public final class AppModel {
 
     /// Interactive forms requested by the agent (IPC v2).
     public let forms: FormCoordinator
-    /// "Check for Updates…" (menu and Settings → About share one state). Network only on click.
+    /// "Check for Updates…" (menu and Settings → About share one state). Network on click, or once a day when automatic checks are on.
     public let updates = UpdateChecker()
 
     /// Optional end-to-end encrypted folder sync, run by the app only while it is running.

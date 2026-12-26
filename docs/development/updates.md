@@ -31,9 +31,13 @@ The agent has no network code and isn't involved. Keyloom installs only when the
 
 Prereleases: a build whose own version is a prerelease (`KeyloomVersion`, e.g. `1.0.0-beta.1`) includes prereleases automatically; stable builds opt in with `defaults write com.keyloom.app updateIncludePrereleases -bool true` (an explicit setting always wins). Downloads are streamed with hard caps (manifest 1 MiB; artifact stops at the first byte past the signed size, 256 MiB max) and the temporary file is deleted on any failure or cancellation.
 
+### Automatic checks
+
+`UpdateChecker.checkIfDue()` runs from an hourly timer in the app (first tick a minute after launch). It goes through only when `updateAutomaticChecks` (Settings → **Check for updates automatically**, default on) isn't `false`, nothing is in progress, and `updateLastCheck` (set by every check that reaches the network, manual or automatic) is at least 24 hours old or in the future (a clock set back). A found update is downloaded and verified like a manual one; then `UpdateFlow` asks once (**Install and Relaunch** / **Later**), right away if Keyloom is active, otherwise the next time it becomes active, so it never interrupts typing in another app. Meanwhile the menu item reads **Install Update…**. Up to date, failures and **Later** leave no trace until the next day. GitHub's unauthenticated limit (about 60 requests per hour per address) is far above one check a day.
+
 ### Channels and release discovery
 
-GitHub Releases is the only host. `releases/latest` never resolves to a GitHub pre-release, so `UpdateChecker` asks the API instead: `GET https://api.github.com/repos/the-wilful-youth/Keyloom/releases?per_page=30&page=N` (unauthenticated, `UpdateChecker.releasesAPI`). It runs only inside **Check for Updates**: no polling, no timers, no background checks.
+GitHub Releases is the only host. `releases/latest` never resolves to a GitHub pre-release, so `UpdateChecker` asks the API instead: `GET https://api.github.com/repos/the-wilful-youth/Keyloom/releases?per_page=30&page=N` (unauthenticated, `UpdateChecker.releasesAPI`). It runs inside **Check for Updates** and in the daily background check (*Automatic checks*), nowhere else.
 
 - **Pages:** newest-created first, 30 per page, at most 5 pages (150 releases). Reading stops at a page with fewer than 30 entries. Every page is read, because the API sorts by creation date, not version (a stable release can sit behind newer-created betas). Each response is streamed with the 1 MiB cap.
 - **Eligibility:** drafts are always ignored. A **stable build** (running `KeyloomVersion` has no prerelease suffix and `updateIncludePrereleases` isn't `true`) considers only releases that are not marked pre-release *and* whose tag isn't a SemVer prerelease. A **beta build** (running version is a prerelease, or the explicit opt-in) considers pre-releases and stable releases. An explicit `updateIncludePrereleases = false` turns prereleases off even on a beta build.
@@ -64,7 +68,7 @@ Everything after discovery (signature, expiry, replay floor, minimum macOS, stre
 
 ## In-app install
 
-After a verified download the app offers **Install and Relaunch** (`UpdateInstaller`):
+One prompt offers **Install and Relaunch** for a found update (a manual check) or one the daily check already downloaded; that click downloads if needed, verifies and installs (`UpdateInstaller`). A copy that can't replace itself (step 1's location checks) gets **Download** instead, which reveals the file in Finder:
 
 1. Refused up front, falling back to Show in Finder with the manual steps, when the running copy is not an `.app`, runs from `/Volumes/…` or an `AppTranslocation` path, its folder isn't writable by the user, the artifact isn't a ZIP, or a snippet has unsaved changes (checked before anything changes on disk, so a cancelled quit can't leave a replaced app running).
 2. `ditto -x -k` unpacks the 0400 ZIP inside the same private directory. The archive must hold exactly one `Keyloom.app` (not a symlink) whose `CFBundleIdentifier` equals the running app's and whose `KeyloomVersion` equals the signed manifest's version.

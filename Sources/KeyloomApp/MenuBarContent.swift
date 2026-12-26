@@ -37,7 +37,7 @@ struct MenuBarContent: View {
         Button("Settings…") { NSApp.activate(); openSettings() }
             .keyboardShortcut(",")
         Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
-            .disabled(model.updates.state != .idle)
+            .disabled(!UpdateFlow.actionEnabled(model.updates.state))
         Divider()
         Button("Quit Keyloom") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
