@@ -4,7 +4,7 @@
 // Two short rising tones a major third apart (F♯6, then A♯6 60 ms later): a soft tap, then a sweet ring. Each is a pure
 // fundamental with faint, faster-fading harmonics (no inharmonic partials: no metallic edge), an 8 ms attack and an
 // exponential decay; about 0.38 s, peak -10 dBFS. 16-bit mono PCM WAV, which AudioServices plays.
-// The agent plays it after each expansion when Settings → Feedback → "Play sound after expansion" is on.
+// The agent plays it after each expansion when Settings → Expansion → "Play sound after expansion" is on.
 import Foundation
 
 let out = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "Resources/ExpansionChime.wav")

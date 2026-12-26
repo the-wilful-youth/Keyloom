@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Keyloom 1.1.0 is the current release ([release notes](../releases/1.1.0.md)). 1.1.1 is in preparation and not yet runtime-tested ([draft notes](../releases/1.1.1.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
+Keyloom 1.3.0 (build 30) is the current release ([release notes](../releases/1.3.0.md)). Some answers below describe expected behaviour that hasn't been exercised at runtime yet. Permission details: [permissions.md](permissions.md). If something here turns out wrong, please report it.
 
 ## Quick checks
 
@@ -91,7 +91,7 @@ Some apps (terminals, Electron apps, web editors) handle synthetic keystrokes, m
 
 ## Import refused
 
-Imports are all or nothing. The message names the record and line. Fix the file, or use `--skip-invalid` to import the rest. Shortcut conflicts with existing snippets also reject the import. Text Blaze isn't supported yet; export to CSV if you can. Details: [migration.md](migration.md).
+Imports are all or nothing. The message names the record and line. Fix the file, or use `--skip-invalid` to import the rest. Shortcut conflicts with existing snippets also reject the import. Text Blaze JSON exports are supported as plain text; their dynamic commands come in as literal text. Details: [migration.md](migration.md).
 
 ## Restore refused
 

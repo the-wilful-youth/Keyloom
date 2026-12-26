@@ -7,7 +7,7 @@ Scripts/test.sh          # unit tests (Swift Testing); adds the Testing framewor
 Scripts/test-cli.sh      # CLI end to end against a throwaway database (never your real one)
 ```
 
-Current count on the 1.0.0-beta.1 tree: **391 unit tests** and **210 CLI checks**, all passing.
+Current count on the 1.3.0 tree (2026-12-27): **727 unit tests** and **220 CLI checks**, all passing.
 
 - Unit tests use Swift Testing (`import Testing`), not XCTest, because XCTest isn't available with the Command Line Tools alone. They cover pure logic plus temporary SQLite files and need no permissions.
 - Use a separate scratch path when you only compile or test, so the build never replaces a permission-holding bundle:
@@ -47,6 +47,8 @@ Runtime checks that can't run in CI are tracked one per row in [VALIDATION_BACKL
 - Check onboarding with guidance expanded and compare stopped, paused and working agent labels in the menu. Verify Sync Set Up dismisses before the masked code sheet appears. Check export options followed by the save panel, and verify Agent Stop and data confirmation defaults using disposable fixtures.
 
 Live launchd shutdown and database reopening need a disposable setup with a test agent.
+
+**1.3.0, build 30 (published 2026-12-27 from `c8eb922`).** Swift 6.4 with the Swift 6 language mode (complete data-race checking), the optional sound after expansion (`AgentIPC.expansionSounds`: macOS's acknowledgment sound, then Keyloom's own chime, then Tink) and the startup-only test-isolation latch (TE-04). Automated on the release source: a clean build with 0 warnings, `Scripts/test.sh` 727 tests and `Scripts/test-cli.sh` 220 checks, all passing; the chime file is checked for format, length and level (`ExpansionChimeTests`). **Not recorded:** runtime checks on the release-signed build (install or upgrade from 1.2.1, expansion, hearing the sound) and the agent session for the Swift 6 changes ([V-35](../VALIDATION_BACKLOG.md)).
 
 **What's New after an update (unreleased, 2026-12-25).** `WhatsNew` (in KeyloomAppModel) compares the running version with the last launched one, and Install and Relaunch saves the verified manifest's notes for the new version. `WhatsNewWindow` shows them once at launch (not when launched at login), and Help → What's New in Keyloom shows them again or opens the release page. `WhatsNewTests` (5: fresh install, in-app update shown once with notes kept, first update from a build without the key, manual update and downgrade, tag URL); `swift build` passed; the app stayed closed. Pending, with two release-signed builds: after Install and Relaunch the window shows the notes once; a manual update shows the link-only window; markdown in real notes renders acceptably; the Help item. Known limit: 1.1.1 and earlier record no launched version and save no notes, so the first update from them shows nothing; it looks like a fresh install. Every update after that shows the window.
 

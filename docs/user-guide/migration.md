@@ -12,9 +12,9 @@ The importer reads files and nothing else. Imported content is never executed or
 | `csv`, `tsv` | Spreadsheets, hand-written lists | Supported |
 | `espanso` | Espanso match files (`match/*.yml`) | Supported for the documented basics, see below |
 | `macos` | macOS Text Replacements dragged out of System Settings | Supported. **Verified** against a real XML export (macOS 27.3); binary plists untested with a real export |
-| `textblaze` | Text Blaze | **Not supported**: the export format isn't documented. The importer refuses with a message |
+| `textblaze` | Text Blaze JSON export (version 7) | Supported since 1.2.1 for plain text, see below. **Verified** against a real version 7 export |
 
-`auto` (the default) detects the format from the extension (`.json`, `.csv`, `.tsv`/`.tab`, `.yml`/`.yaml`, `.plist`), then from the content (binary or XML plist, `{`, `matches:`). If neither works, it fails and asks for `--format`.
+`auto` (the default) detects the format from the extension (`.json`, `.csv`, `.tsv`/`.tab`, `.yml`/`.yaml`, `.plist`), then from the content (binary or XML plist, `{`, `matches:`). A JSON file with a top-level `folders` array and no `"format": "keyloom"` is read as a Text Blaze export. If neither works, it fails and asks for `--format`.
 
 ## Limits (all formats)
 
@@ -192,20 +192,29 @@ Limitations:
 - Duplicate shortcuts within the file are reported as `conflict:` warnings and neither entry is altered or merged. The store's all-or-nothing check then refuses the whole import, **even with `--skip-invalid`** (that flag only skips invalid records, not conflicts). Remove one entry, or rename it, and import again.
 - Entries without both strings, or with non-string values, are skipped with a warning. A root that isn't an array, or a file that isn't a property list, is an error and nothing is imported.
 
-## Text Blaze: not supported (blocker)
+## Text Blaze
 
-What could be confirmed from public sources (December 2026):
-- Text Blaze's dashboard exports snippets as JSON. Forum answers say the JSON export holds the text without rich formatting. Sources: <https://community.blaze.today/t/how-to-export-back-up-text-snippets-including-all-formatting-bold-italic-colors-graphics/8995>, <https://community.blaze.today/t/collecting-all-snippets-in-text-form/47056>.
-- CSV is a Text Blaze **import** format, not an export: <https://community.blaze.today/t/how-to-import-export-backup-text/42>.
-- No public documentation or sample of the JSON schema was found: field names, folder structure, or how dynamic commands (`{formtext}`, `{if}`, calculations) are encoded. The official docs (<https://blaze.today/docs/>) don't describe the export.
+Export your snippets as JSON from the Text Blaze dashboard, then import the file (`keyloom import FILE` or **Import Snippets…**; the format is detected automatically). The adapter (`Sources/KeyloomMigration/TextBlaze.swift`) was built against a real version 7 export, `{ "version": 7, "folders": [{ "name", "snippets": [{ "name", "shortcut", "type", "text", "html" }] }] }`. Checked in the running 1.2.1 preview app: a real export imported 17 snippets in 1 folder, with 4 HTML-stripped warnings.
 
-Text Blaze stays unsupported until a genuine, sanitized export exists. So `--format textblaze` refuses with a message asking for a sample export, and suggests CSV as a workaround. Compatibility isn't claimed. To unblock: provide a real export (with private text removed). The adapter and fixtures will be built against it, and Text Blaze dynamic commands will map to the Phase 5 grammar (`field`, `if`, …) only where the mapping compiles and means the same.
+| Text Blaze | Keyloom |
+|---|---|
+| Folder `name` | Folder of the same name (empty names: no folder) |
+| Snippet `shortcut` | Shortcut, with an **immediate** trigger |
+| Snippet `name` | Name; an empty name falls back to the shortcut |
+| Snippet `text` | Content, as **plain text**, unchanged |
+| `type: html` / `html` | The formatting is dropped and the plain `text` is kept; a warning names the shortcut |
+| Missing `shortcut` or `text` | Skipped with a warning (the import fails unless `--skip-invalid`) |
+
+Limitations:
+- Text Blaze dynamic commands (`{formtext}`, `{if}`, `{time}`, calculations, …) are not converted. They are imported as literal text, so check those snippets and rewrite them with Keyloom's [template language](templates.md) where needed.
+- Only the plain `text` of each snippet is read: rich formatting, images and HTML are never rendered or imported.
+- Other Text Blaze export versions are untested.
 
 ## Not supported
 
 - Rich text or images from any source.
 - Espanso regex triggers, the long form syntax (`type: form` variables), shell and script extensions, and `imports`.
-- Text Blaze (see above).
+- Text Blaze dynamic commands and rich formatting (see above).
 - TextExpander, aText and PhraseExpress have no adapter. Use CSV.
 
 ## Keyloom archives (v2): variables and counters

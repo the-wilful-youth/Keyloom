@@ -27,7 +27,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 - **Free and open source:** Apache 2.0, no account, no server, no telemetry.
 
 > [!NOTE]
-> **Keyloom 1.2.1** is the current release ([release notes](docs/releases/1.2.1.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 or later before setting a sync password.
+> **Keyloom 1.3.0** is the current release ([release notes](docs/releases/1.3.0.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 or later before setting a sync password.
 
 ## Contents
 
@@ -37,10 +37,10 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 
 | | |
 |---|---|
-| **Snippets** | Immediate or delimiter-triggered expansion (after a space or punctuation), folders, search, enable/disable, pause, per-app exclusions |
+| **Snippets** | Immediate or delimiter-triggered expansion (after a space or punctuation), folders, search, enable/disable, pause, per-app exclusions, optional sound after each expansion |
 | **Templates** | Dates and times with offsets, shifts and time zones; variables; persistent counters; clipboard; cursor placement; nested snippets; conditionals; Decimal maths and number formatting; loops. No code evaluation, shell or file access ([template language](docs/user-guide/templates.md)) |
 | **Forms** | Text, multiline, number, select, radio, checkbox, multi-select, date and time fields, with conditional visibility and validation ([workflows](docs/user-guide/workflows.md)) |
-| **Import and export** | Keyloom JSON, CSV/TSV, Espanso and macOS Text Replacements ([migration](docs/user-guide/migration.md)) |
+| **Import and export** | Keyloom JSON, CSV/TSV, Espanso, macOS Text Replacements and Text Blaze JSON ([migration](docs/user-guide/migration.md)) |
 | **Backups** | Verified backups and restore, plus optional daily or weekly automatic backups to a folder you choose |
 | **Command line** | The bundled `keyloom` CLI manages snippets, templates, import/export, backups and the background agent |
 | **Interface** | Three-column library, inspector, System/Light/Dark appearance, three densities, Liquid Glass on macOS 26 |
@@ -165,7 +165,7 @@ Sign local builds with the local identity: ad-hoc builds lose their permissions 
 | `KeyloomStorage` | SQLite storage on the system library, migrations, backups |
 | `KeyloomSync` | Encrypted sync engine and folder transport (CryptoKit) |
 | `KeyloomCloud` | OAuth 2.0 + PKCE sign-in, Google Drive and OneDrive transports (app only) |
-| `KeyloomMigration` | Importers for CSV/TSV, Espanso and macOS Text Replacements |
+| `KeyloomMigration` | Importers for CSV/TSV, Espanso, macOS Text Replacements and Text Blaze |
 | `KeyloomUpdate` | Signed update manifests and version policy |
 | `KeyloomIPC` | App ↔ agent XPC protocol and code-signature checks |
 | `KeyloomService` | Login item and launchd control |
