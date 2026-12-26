@@ -4,6 +4,12 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.2.0] — Unreleased (build 28)
+
+Changes since 1.1.1 (build 27). Release notes: [docs/releases/1.2.0.md](docs/releases/1.2.0.md).
+
+> **Upgrade warning for sync users:** update every synced Mac to **1.2.0** before setting or changing a sync password. Replacing the key stops Macs still on **1.1.1** or earlier from decrypting new changes until they update.
+
 ### Changed
 - **A sync password replaces the recovery code**, for folder and sign-in sync alike. You choose it when you set up sync; another device needs only the same folder or account and the password, once. It locks the group's key in a `sync-key` file next to the synced files (PBKDF2-SHA256, 600 000 rounds), so neither Keyloom nor the storage provider can read your snippets. **Change Sync Password…** replaces both the password and the key (also the way back from a forgotten password), and removing a Mac asks for a new password so it can't read new changes. Groups set up earlier keep working and can set a password in Settings → Sync. CLI: `setup` and `join` read the password from a prompt or standard input; `rotate-key` and the recovery-code options are replaced by `change-password` and `unlock`.
 
