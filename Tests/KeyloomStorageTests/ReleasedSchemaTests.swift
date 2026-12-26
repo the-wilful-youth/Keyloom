@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 import Testing
 @testable import KeyloomCore
@@ -314,11 +315,11 @@ func salvageRecoversSnippetsFromADamagedReleasedDatabase(version: Int) throws {
         let d = try freshDir()
         let url = d.appendingPathComponent("keyloom.sqlite3")
         releasedDatabase(version: 2, at: url)
-        let errors = NSLock()
-        var failures: [String] = []
+        let errors = OSAllocatedUnfairLock(initialState: [String]())
         DispatchQueue.concurrentPerform(iterations: 2) { _ in
-            do { try SnippetStore(url: url).close() } catch { errors.withLock { failures.append("\(error)") } }
+            do { try SnippetStore(url: url).close() } catch { errors.withLock { $0.append("\(error)") } }
         }
+        let failures = errors.withLock { $0 }
         // Regression: both opens used to race on the `.before-v3-<second>` name and the loser failed with EEXIST.
         #expect(failures.isEmpty, "\(failures)")
         #expect(scalar(url, "PRAGMA user_version") == 3)

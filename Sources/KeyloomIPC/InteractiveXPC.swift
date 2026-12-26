@@ -18,13 +18,13 @@ import Foundation
 /// requirement (KeyloomIPC/AgentXPC.swift).
 @objc public protocol AgentXPCv2: AgentXPC {
     /// Version handshake; the app refuses to use a different major protocol version.
-    func protocolVersion(reply: @escaping (_ version: Int) -> Void)
+    func protocolVersion(reply: @escaping @Sendable (_ version: Int) -> Void)
     /// The waiting form request as JSON (`FormRequest`), or nil.
-    func pendingForm(reply: @escaping (_ request: Data?) -> Void)
+    func pendingForm(reply: @escaping @Sendable (_ request: Data?) -> Void)
     /// Field values as JSON (`[String: TemplateFieldValue]` from KeyloomTemplates). Reply: `FormOutcome.rawValue`, an
     /// error message (for `.invalid`/`.failed`), and the expanded text only for `.contextLost`.
-    func submitForm(_ requestID: String, values: Data, reply: @escaping (_ outcome: Int, _ message: String?, _ text: String?) -> Void)
-    func cancelForm(_ requestID: String, reply: @escaping (_ cancelled: Bool) -> Void)
+    func submitForm(_ requestID: String, values: Data, reply: @escaping @Sendable (_ outcome: Int, _ message: String?, _ text: String?) -> Void)
+    func cancelForm(_ requestID: String, reply: @escaping @Sendable (_ cancelled: Bool) -> Void)
 }
 
 public extension AgentIPC {

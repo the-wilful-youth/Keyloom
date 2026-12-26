@@ -2,7 +2,7 @@
 import Testing
 @testable import KeyloomApp
 
-@Suite
+@Suite @MainActor
 struct FormsExamplesTests {
     @Test func headerFallsBackToShortcut() {
         #expect(FormView.headerTitle(title: "Invoice line", shortcut: ";line") == "Invoice line")

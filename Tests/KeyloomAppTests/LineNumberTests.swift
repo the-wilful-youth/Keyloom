@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import KeyloomApp
 
-@Suite struct LineNumberTests {
+@Suite @MainActor struct LineNumberTests {
     @Test func emptyTextHasOneLine() {
         let index = LineIndex("")
         #expect(index.starts == [0])

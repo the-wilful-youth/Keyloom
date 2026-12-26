@@ -53,7 +53,7 @@ private let insertion: InsertionStrategy = CGEventInsertion(source: CGEventSourc
 /// a click is often the only event that shows it; any transition drops what was typed and invalidates pending results.
 private var secureInputActive = false
 
-private func noteSecureInput() {
+@MainActor private func noteSecureInput() {
     let on = IsSecureEventInputEnabled()
     guard on != secureInputActive else { return }
     secureInputActive = on
@@ -66,7 +66,7 @@ private func noteSecureInput() {
 // Synthetic keys from other processes (A-04/K-22) are deliberately treated like typing: they do change the field, so
 // ignoring them would leave a stale buffer, and resetting on them would stop remote-desktop and assistive keyboards
 // (and the bench harness). Only our own marked insertion events are skipped.
-private func handleKeyDown(_ event: CGEvent) {
+@MainActor private func handleKeyDown(_ event: CGEvent) {
     // Our own posted event: any user key the tap delivered before it was typed during the synchronous insertion loop, so
     // it sits between posted chunks in the field, not after the expansion. Reset, or a later match would erase the wrong characters.
     if event.getIntegerValueField(.eventSourceUserData) == selfMarker { engine.reset(); return }
@@ -113,21 +113,27 @@ private func handleKeyDown(_ event: CGEvent) {
 /// can reach the screen is durable first, so a reused number (duplicate) is impossible, even if the agent is killed;
 /// the cost is a gap when the second check fails, the commit fails, or the app ignores the posted events.
 /// Templates without counters skip the commit hop.
-private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
+/// The open counter transaction, handed between templateQueue and main (see above). Never used by both at once, so it
+/// may cross queues although SnippetStore isn't Sendable.
+private struct CounterHandoff: @unchecked Sendable { let store: SnippetStore }
+
+@MainActor private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
     guard let template = templates[hit.shortcut] else { return }
     if template.isInteractive { openForm(template, hit: hit, keyTarget: keyTarget); return }
     // Per template match only: one window-list read. The focus check is armed only when the key's target process owns
     // the front window; otherwise (floating panels, helpers) it is unknown and typingGeneration alone guards focus.
-    var matched = currentContext(for: hit.shortcut)
-    matched.frontPID = InsertionContext.focusPID(keyTarget: keyTarget, frontOwner: matched.frontPID)
+    var context = currentContext(for: hit.shortcut)
+    context.frontPID = InsertionContext.focusPID(keyTarget: keyTarget, frontOwner: context.frontPID)
+    let matched = context
     let keys = pendingKeys()
     let sources = templateSources, variables = templateVariables
     templateQueue.async {
-        let (result, store) = evaluateTemplate(template, shortcut: hit.shortcut, sources: sources, variables: variables)
-        let discard = { if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } } }
+        let (result, evaluated) = evaluateTemplate(template, shortcut: hit.shortcut, sources: sources, variables: variables)
+        let store = evaluated.map(CounterHandoff.init)
+        let discard = { if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store.store)) } } }
         DispatchQueue.main.async { afterPendingKeys(keys, {
             if let reason = rejection(of: matched, shortcut: hit.shortcut) {
-                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } } // nothing exposed: no gap
+                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store.store)) } } // nothing exposed: no gap
                 log.info("template expansion dropped before commit: \(reason.rawValue, privacy: .public)")
                 return
             }
@@ -141,16 +147,16 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
             }
             // Refused before the counter commit too, so a blocked expansion leaves no counter gap.
             if blockedInTerminal(out.text + hit.trailing, target: keyTarget) {
-                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store)) } }
+                if let store { templateQueue.async { CounterExposure.discard(counterTransaction(store.store)) } }
                 return
             }
-            let type = {
+            let type: @MainActor @Sendable () -> Void = {
                 let left = out.cursorFromEnd.map { $0 + hit.trailing.count } ?? 0
                 expand(deleting: hit.deleteCount, insert: out.text + hit.trailing, cursorLeft: left, target: keyTarget)
             }
             guard let store else { type(); return }
             templateQueue.async {
-                let committed = CounterExposure.commit(counterTransaction(store))
+                let committed = CounterExposure.commit(counterTransaction(store.store))
                 DispatchQueue.main.async {
                     guard committed else { log.error("counter commit failed; template expansion dropped"); return }
                     afterPendingKeys(keys) {
@@ -169,14 +175,14 @@ private func expandTemplate(_ hit: ShortcutIndex.Match, keyTarget: Int64) {
 /// keyDowns the tap has delivered (main thread).
 private var tapKeyDowns: UInt64 = 0
 
-private func pendingKeys() -> PendingKeys {
+@MainActor private func pendingKeys() -> PendingKeys {
     PendingKeys(hidKeyDowns: CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown), tapKeyDowns: tapKeyDowns)
 }
 
 /// Runs `body` once the tap has seen every key the HID layer counted since `keys` was taken (PendingKeys): a key typed
 /// right after the match is then handled first, and the caller's rejection check sees it. Bounded (about 20 ms); gives
 /// up and calls nothing if the tap doesn't catch up. Main thread.
-private func afterPendingKeys(_ keys: PendingKeys, waits: Int = 0, _ body: @escaping () -> Void, gaveUp: @escaping () -> Void = {}) {
+@MainActor private func afterPendingKeys(_ keys: PendingKeys, waits: Int = 0, _ body: @escaping () -> Void, gaveUp: @escaping () -> Void = {}) {
     switch keys.verdict(hidNow: CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown), tapNow: tapKeyDowns, waits: waits) {
     case .caughtUp: body()
     case .wait:
@@ -190,13 +196,13 @@ private func afterPendingKeys(_ keys: PendingKeys, waits: Int = 0, _ body: @esca
 }
 
 /// Main thread. Snapshot used both at match time and right before posting.
-private func currentContext(for shortcut: String) -> InsertionContext {
+@MainActor private func currentContext(for shortcut: String) -> InsertionContext {
     InsertionContext(typingGeneration: typingGeneration, frontPID: frontWindowOwnerPID(), body: engine.index.body(for: shortcut))
 }
 
 /// Main thread. Secure Input is re-checked here, immediately before posting. Shutdown needs no check: the signal
 /// source runs on the main queue and exits synchronously, so no verification or posting can run after it.
-private func rejection(of matched: InsertionContext, shortcut: String) -> InsertionContext.Rejection? {
+@MainActor private func rejection(of matched: InsertionContext, shortcut: String) -> InsertionContext.Rejection? {
     matched.rejection(now: currentContext(for: shortcut), paused: paused, secureInput: IsSecureEventInputEnabled())
 }
 
@@ -260,7 +266,7 @@ private var terminalCheckBundle: String?
 
 /// TerminalSafety, checked before anything is erased: text with a line break or another control character is refused in a terminal, with a beep and the
 /// published flag (the menu bar explains it). `target` is the key's target process; 0 falls back to the front window.
-func blockedInTerminal(_ text: String, target: Int64) -> Bool {
+@MainActor func blockedInTerminal(_ text: String, target: Int64) -> Bool {
     // Single-line text (almost every expansion) costs one scan and no process lookup.
     guard TerminalSafety.hasCommandCharacter(text) else { return false }
     let pid = target > 0 ? target : Int64(frontWindowOwnerPID() ?? 0)
@@ -279,7 +285,7 @@ func blockedInTerminal(_ text: String, target: Int64) -> Bool {
 /// `cursorLeft` presses ← that many times afterwards (grapheme clusters after the template's {cursor}).
 /// Returns whether the text was typed.
 @discardableResult
-func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0, target: Int64) -> Bool {
+@MainActor func expand(deleting count: Int, insert text: String, cursorLeft: Int = 0, target: Int64) -> Bool {
     if blockedInTerminal(text, target: target) { return false }
     // Checked per match (rare), not per keystroke: a later grant takes effect without a relaunch.
     let postGranted = CGPreflightPostEventAccess()
@@ -323,7 +329,7 @@ private var tapBackoff = TapReenableBackoff()
 
 /// Input Monitoring revoked: stop matching for good (a re-grant needs a relaunch) and say so in the status. Otherwise
 /// re-enable, with backoff if the system keeps disabling the tap (K-29). Main thread.
-private func tapDisabled() {
+@MainActor private func tapDisabled() {
     guard let tap else { return }
     if !CGPreflightListenEventAccess() {
         CGEvent.tapEnable(tap: tap, enable: false)
@@ -335,7 +341,7 @@ private func tapDisabled() {
         exit(77)
     }
     let delay = tapBackoff.delay(now: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
-    let enable = {
+    let enable: @MainActor @Sendable () -> Void = {
         engine.reset() // nothing seen while disabled may stay in the buffer
         CGEvent.tapEnable(tap: tap, enable: true)
         log.notice("event tap re-enabled after system disabled it")
@@ -347,7 +353,7 @@ private func tapDisabled() {
 // TCC attributes both to the *responsible* process: this bundle when launched via LaunchServices/launchd,
 // otherwise the terminal/IDE that started it.
 // shortcut: add an AXIsProcessTrusted() check in Phase 3 when AX insertion (AXUIElement) is introduced.
-private func createTap() -> CFMachPort? {
+@MainActor private func createTap() -> CFMachPort? {
     let mask: CGEventMask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         .reduce(0) { $0 | (1 << $1.rawValue) }
     // Listen-only: the callback can never delay or swallow the user's typing. Needs Input Monitoring only.
@@ -372,7 +378,8 @@ private struct Snapshot {
 /// reference (transitively, bounded) and variables, closes the store: no connection is held between reloads.
 /// `quick_check` runs on the first successful open only (PERF-5): a reload is a hot path for large libraries, and a file
 /// corrupted later still fails its queries, which keeps the last good index.
-private var integrityChecked = false
+// Confined to reloadQueue (plus the first load on main before that queue starts), not the main actor.
+nonisolated(unsafe) private var integrityChecked = false
 
 private func loadIndex(_ mode: SnippetStore.OpenMode = .readWrite) throws -> Snapshot {
     let store = try SnippetStore(mode: mode, checkIntegrity: !integrityChecked)
@@ -410,17 +417,17 @@ private var stateToken: Int32 = 0
 private var changeToken: Int32 = 0
 
 /// Database file stamp at the last load attempt. Read and written on `reloadQueue` only (and once before it starts).
-private var lastStamp: SnippetStore.FileStamp?
+nonisolated(unsafe) private var lastStamp: SnippetStore.FileStamp?
 
 /// Publishes `(generation << 32) | count` for `keyloom status` / `reload --wait`: one handled reload request.
-private func publish() {
+@MainActor private func publish() {
     generation &+= 1
     notify_set_state(stateToken, UInt64(generation) << 32 | UInt64(UInt32(clamping: engine.index.count)))
     notify_post(ChangeNotification.agentReloaded)
 }
 
 /// Swaps in a new index. The typed characters stay (see KeystrokeEngine), so a reload never drops a half-typed shortcut.
-private func install(_ snapshot: Snapshot, loadMs: Double) {
+@MainActor private func install(_ snapshot: Snapshot, loadMs: Double) {
     let new = snapshot.index
     engine.install(new)
     templates = snapshot.templates
@@ -434,7 +441,7 @@ private func install(_ snapshot: Snapshot, loadMs: Double) {
 }
 
 /// Coalesced: at most one reload running and one pending, however many notifications arrive.
-private func requestReload() {
+@MainActor private func requestReload() {
     if reloading { reloadPending = true; return }
     reloading = true
     reloadQueue.async {
@@ -465,14 +472,14 @@ private func requestReload() {
 // MARK: status broadcast and app commands
 
 /// Publishes the agent's state for the app (`AgentStatus`, Darwin notify state + post). Called on changes only.
-private func publishStatus(_ status: AgentStatus? = nil) {
+@MainActor private func publishStatus(_ status: AgentStatus? = nil) {
     let s = status ?? AgentStatus(pid: getpid(), running: true, paused: paused, postEventDenied: !lastPostGranted,
                                   secureInputActive: secureInputActive, multilineBlocked: multilineBlocked)
     notify_set_state(statusToken, s.state)
     notify_post(AgentStatus.notificationName)
 }
 
-private func setPaused(_ value: Bool) {
+@MainActor private func setPaused(_ value: Bool) {
     guard value != paused else { return }
     paused = value
     if value {
@@ -507,27 +514,27 @@ private final class AppCommandService: NSObject, NSXPCListenerDelegate, AgentXPC
         return true
     }
 
-    func status(reply: @escaping (Int, Int, Bool, Bool, Bool, String) -> Void) {
+    func status(reply: @escaping @Sendable (Int, Int, Bool, Bool, Bool, String) -> Void) {
         DispatchQueue.main.async {
             reply(engine.index.count, Int(generation), CGPreflightListenEventAccess(), CGPreflightPostEventAccess(), paused, agentVersion)
         }
     }
 
-    func setPaused(_ value: Bool, reply: @escaping (Bool) -> Void) {
+    func setPaused(_ value: Bool, reply: @escaping @Sendable (Bool) -> Void) {
         DispatchQueue.main.async { KeyloomAgent.setPaused(value); reply(paused) }
     }
 
-    func protocolVersion(reply: @escaping (Int) -> Void) { reply(AgentIPC.protocolVersion) }
+    func protocolVersion(reply: @escaping @Sendable (Int) -> Void) { reply(AgentIPC.protocolVersion) }
 
-    func pendingForm(reply: @escaping (Data?) -> Void) {
+    func pendingForm(reply: @escaping @Sendable (Data?) -> Void) {
         DispatchQueue.main.async { reply(pendingFormRequest()) }
     }
 
-    func cancelForm(_ requestID: String, reply: @escaping (Bool) -> Void) {
+    func cancelForm(_ requestID: String, reply: @escaping @Sendable (Bool) -> Void) {
         DispatchQueue.main.async { reply(cancelPendingForm(requestID)) }
     }
 
-    func submitForm(_ requestID: String, values: Data, reply: @escaping (Int, String?, String?) -> Void) {
+    func submitForm(_ requestID: String, values: Data, reply: @escaping @Sendable (Int, String?, String?) -> Void) {
         // Bounded before anything is decoded; the request itself is checked on the main thread.
         guard values.count <= AgentIPC.maxPayloadBytes else {
             reply(FormOutcome.invalid.rawValue, "the form values are too large", nil); return
@@ -535,7 +542,7 @@ private final class AppCommandService: NSObject, NSXPCListenerDelegate, AgentXPC
         DispatchQueue.main.async { submitPendingForm(requestID, values: values, reply: reply) }
     }
 
-    func requestPostEventAccess(reply: @escaping (Bool) -> Void) {
+    func requestPostEventAccess(reply: @escaping @Sendable (Bool) -> Void) {
         DispatchQueue.main.async {
             let granted = CGRequestPostEventAccess() // explicit user action in onboarding; registers/prompts once
             lastPostGranted = CGPreflightPostEventAccess()

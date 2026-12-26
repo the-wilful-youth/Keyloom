@@ -2,13 +2,13 @@ import Foundation
 import Security
 
 /// Where this device keeps its sync keyring. Tests use `InMemoryKeyStore`; the app uses `KeychainKeyStore`.
-public protocol SyncKeyStore: AnyObject {
+public protocol SyncKeyStore: AnyObject, Sendable {
     func load() throws -> SyncKeyring?
     func save(_ keyring: SyncKeyring) throws
     func delete() throws
 }
 
-public final class InMemoryKeyStore: SyncKeyStore {
+public final class InMemoryKeyStore: SyncKeyStore, @unchecked Sendable { // state guarded by `lock`
     private let lock = NSLock()
     private var keyring: SyncKeyring?
 

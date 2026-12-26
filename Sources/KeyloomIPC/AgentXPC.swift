@@ -7,13 +7,13 @@ import Security
 @objc public protocol AgentXPC {
     /// Live state: snippets in the current index, reload generation, permission preflights (as seen by the agent, which
     /// is the TCC holder), and whether expansion is paused.
-    func status(reply: @escaping (_ snippetCount: Int, _ generation: Int, _ listen: Bool, _ post: Bool, _ paused: Bool,
+    func status(reply: @escaping @Sendable (_ snippetCount: Int, _ generation: Int, _ listen: Bool, _ post: Bool, _ paused: Bool,
                                   _ agentVersion: String) -> Void)
     /// Pauses or resumes matching. Persisted by the agent, so it survives restarts.
-    func setPaused(_ paused: Bool, reply: @escaping (_ paused: Bool) -> Void)
+    func setPaused(_ paused: Bool, reply: @escaping @Sendable (_ paused: Bool) -> Void)
     /// Asks macOS for PostEvent access on the agent's behalf. Sent only from an explicit onboarding button; the agent
     /// never requests it on its own.
-    func requestPostEventAccess(reply: @escaping (_ granted: Bool) -> Void)
+    func requestPostEventAccess(reply: @escaping @Sendable (_ granted: Bool) -> Void)
 }
 
 public enum AgentIPC {

@@ -15,9 +15,9 @@ public struct UpdateInstaller {
     }
 
     /// Checks that `newApp` may replace `currentApp`. Throws to refuse.
-    public typealias SignatureCheck = (_ newApp: URL, _ currentApp: URL) throws -> Void
+    public typealias SignatureCheck = @Sendable (_ newApp: URL, _ currentApp: URL) throws -> Void
     /// Moves the old app out of the way; returns where it went (the Trash by default).
-    public typealias Discard = (URL) throws -> URL
+    public typealias Discard = @Sendable (URL) throws -> URL
 
     let currentApp: URL
     let bundleIdentifier: String

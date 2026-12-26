@@ -200,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The first tick waits a minute so launch and login stay quiet.
     @MainActor
     private func startAutomaticUpdateChecks() {
-        let tick = { Task { @MainActor in await UpdateFlow.runAutomatically(AppModel.shared.updates) } }
+        let tick: @Sendable () -> Task<Void, Never> = { Task { @MainActor in await UpdateFlow.runAutomatically(AppModel.shared.updates) } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { _ = tick() }
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in _ = tick() }
     }

@@ -25,7 +25,7 @@ Other self-tests: `Scripts/release-selftest.sh` and `Scripts/update-signing-self
 
 ## Continuous integration
 
-`.github/workflows/build.yml` runs on every pull request and every push to `main`, on GitHub's `macos-15` runner:
+`.github/workflows/build.yml` runs on every pull request and every push to `main`, on GitHub's `xcode-27` runner:
 
 1. `swift build --build-tests` (every target, including tests and the bench harness)
 2. `swift build -c release`
@@ -33,7 +33,7 @@ Other self-tests: `Scripts/release-selftest.sh` and `Scripts/update-signing-self
 
 CI needs no keyboard permissions, signing certificates, Apple Developer membership or GUI session. The workflow token is read-only. Checkout is a plain `git fetch`, because the repository uses SHA-256 object IDs, which `actions/checkout` doesn't support.
 
-**Toolchain gap.** The runner's Swift (6.1.2 at the time of writing) is older than the toolchain most contributors use locally. Code that compiles locally can fail there; in particular, avoid long chained `+` expressions (string or array concatenation across many operands), which the older type checker may reject as too complex. Split them into separate statements or use interpolation.
+**Toolchain.** `Package.swift` uses `swift-tools-version:6.4`, so every target builds in the Swift 6 language mode with complete data-race checking, locally and on the runner alike. The workflow prints `swift --version` first.
 
 ## Validation status
 

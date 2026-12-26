@@ -815,7 +815,7 @@ struct TemplateTextView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text, highlights: highlights) }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         var highlights: Bool
         init(text: Binding<String>, highlights: Bool) { self.text = text; self.highlights = highlights }
@@ -905,7 +905,7 @@ private struct ModeSegmentedControl: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(isTemplate: $isTemplate) }
 
-    final class Coordinator: NSObject {
+    @MainActor final class Coordinator: NSObject {
         var isTemplate: Binding<Bool>
         init(isTemplate: Binding<Bool>) { self.isTemplate = isTemplate }
         @objc func changed(_ sender: NSSegmentedControl) { isTemplate.wrappedValue = sender.selectedSegment == 1 }

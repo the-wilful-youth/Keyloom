@@ -1,4 +1,4 @@
-// swift-tools-version:5.10
+// swift-tools-version:6.4
 import PackageDescription
 
 // SwiftPM only; Scripts/bundle-app.sh assembles Keyloom.app (app shell + embedded KeyloomAgent.app + CLI + LaunchAgent plist).
@@ -39,9 +39,10 @@ let package = Package(
                                                              "KeyloomTemplates", "KeyloomMigration", "KeyloomUpdate", "KeyloomIPC"],
                           path: "Sources/KeyloomApp"),
         // Black-box harness driving a running agent (not shipped).
-        .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench"),
+        .executableTarget(name: "KeyloomBench", path: "Benchmarks/KeyloomBench", swiftSettings: [.defaultIsolation(MainActor.self)]),
         // Application-compatibility harness: drives real apps against a running agent on an isolated test database (not shipped).
-        .executableTarget(name: "KeyloomCompat", dependencies: ["KeyloomCore", "KeyloomStorage"], path: "Tools/KeyloomCompat"),
+        .executableTarget(name: "KeyloomCompat", dependencies: ["KeyloomCore", "KeyloomStorage"], path: "Tools/KeyloomCompat",
+                          swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(name: "KeyloomAppTests", dependencies: ["KeyloomApp", "KeyloomAppModel", "KeyloomCore", "KeyloomService"]),
         .testTarget(name: "KeyloomCoreTests", dependencies: ["KeyloomCore"]),
         .testTarget(name: "KeyloomTemplatesTests", dependencies: ["KeyloomTemplates", "KeyloomCore"]),

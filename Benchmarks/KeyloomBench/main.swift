@@ -48,7 +48,7 @@ func bundleID(_ pid: Int64) -> String {
     var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     var id = "?"
     if proc_pidpath(p32, &buf, UInt32(buf.count)) > 0 {
-        let path = String(cString: buf)
+        let path = String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         // innermost enclosing .app (the agent sits inside Keyloom.app)
         if let r = path.range(of: ".app/", options: .backwards) {
             id = Bundle(path: String(path[..<r.lowerBound]) + ".app")?.bundleIdentifier ?? "?"

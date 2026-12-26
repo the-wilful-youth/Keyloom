@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import KeyloomApp
 
-@Suite struct WorkspaceEditorTests {
+@Suite @MainActor struct WorkspaceEditorTests {
     @Test func rowAccessibilityDescribesTheSnippet() {
         let plain = Snippet(name: "Signature", shortcut: ";sig", content: "Best\nAnn")
         #expect(SnippetRow.accessibilityLabel(for: plain) == "Signature, shortcut ;sig")

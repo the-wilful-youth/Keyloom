@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import KeyloomApp
 
-@Suite struct EditorFidelityTests {
+@Suite @MainActor struct EditorFidelityTests {
     @Test func disabledNoteNamesTheShortcut() {
         #expect(SnippetEditor.disabledNote(shortcut: ";oldsig") == "Disabled: typing ;oldsig does nothing until you turn on Enabled.")
         #expect(SnippetEditor.disabledNote(shortcut: "") == "Disabled: this snippet doesn't expand until you turn on Enabled.")
