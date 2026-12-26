@@ -2,10 +2,12 @@ import Foundation
 
 /// Fail-closed test-database isolation for runtime validation sessions.
 ///
-/// A marker file, `~/Library/Application Support/Keyloom/test-isolation`, names a disposable database. While it exists,
-/// every Keyloom process (launchd agent, app, CLI, diagnose children) uses that database, even after a restart and
-/// without any environment variable. If the marker is invalid, processes refuse to start (EX_CONFIG) instead of
-/// falling back to the real database. No marker: normal behaviour, unchanged.
+/// A marker file, `~/Library/Application Support/Keyloom/test-isolation`, names a disposable database. Every Keyloom
+/// process (launchd agent, app, CLI, diagnose children) started while it exists uses that database, even after a restart
+/// and without any environment variable. A process that started without it keeps the real database (see `Latch`), so an
+/// isolation session must stop the app and agent before writing the marker (Scripts/compat-run.sh does). If the marker
+/// is invalid, processes refuse to start (EX_CONFIG) instead of falling back to the real database. No marker: normal
+/// behaviour, unchanged.
 public enum TestIsolation {
     public static let exitCode: Int32 = 78 // EX_CONFIG: launchd's KeepAlive (crashes only) doesn't restart it
 
@@ -24,12 +26,13 @@ public enum TestIsolation {
     }
 
     static func resolve(home: URL, environment: [String: String], latch: Latch) -> Result<URL?, Refusal> {
-        latch.check(evaluate(home: home, environment: environment))
+        if latch.isBoundToReal { return .success(nil) } // decided at startup: no marker stat for the rest of the process
+        return latch.check(evaluate(home: home, environment: environment))
     }
 
     /// True when this process is, or must be treated as, in an isolated session: bound to a test database, a marker
     /// resolves now, or isolation is refused (fail closed). Callers then skip production side effects (Keychain, login
-    /// items, the agent's launchd job). Once bound, answered from the latch; before that, one marker stat per call.
+    /// items, the agent's launchd job). Once bound (to a test or the real database), answered from the latch.
     public static var isActive: Bool {
         isActive(home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment,
                  latch: .process)
@@ -41,23 +44,35 @@ public enum TestIsolation {
         return true
     }
 
-    /// Process-wide memory of the first test database resolved. Tests inject a fresh instance.
+    /// Process-wide memory of the first database resolved: the decision is made once, at startup. Tests inject a fresh
+    /// instance.
+    /// - No marker first: the real database for the life of the process. A marker created later (an isolation session
+    ///   started while this process runs) is ignored, so a running agent never switches to a test database.
+    /// - A test database first: that one for the life of the process; a later missing or different marker refuses.
+    /// - A refusal binds nothing: it is refused again on every call (`enforce` exits at launch anyway).
     final class Latch: @unchecked Sendable { // state guarded by `lock`
         static let process = Latch()
+        private enum State { case unbound, real, test(URL) }
         private let lock = NSLock()
-        private var bound: URL?
-        var isBound: Bool { lock.withLock { bound != nil } }
+        private var state = State.unbound
+        /// Bound to a test database.
+        var isBound: Bool { lock.withLock { if case .test = state { true } else { false } } }
+        var isBoundToReal: Bool { lock.withLock { if case .real = state { true } else { false } } }
 
         func check(_ result: Result<URL?, Refusal>) -> Result<URL?, Refusal> {
             lock.lock(); defer { lock.unlock() }
-            guard let bound else {
-                if case .success(let url?) = result { self.bound = url }
+            switch state {
+            case .unbound:
+                if case .success(let url) = result { state = url.map(State.test) ?? .real }
                 return result
+            case .real:
+                return .success(nil)
+            case .test(let bound):
+                if case .success(let url?) = result, url == bound { return result }
+                if case .failure = result { return result }
+                return .failure(Refusal("this process was bound to the test database \(bound.path); the test-isolation marker "
+                                        + "is now missing or points elsewhere (restart the process)"))
             }
-            if case .success(let url?) = result, url == bound { return result }
-            if case .failure = result { return result }
-            return .failure(Refusal("this process was bound to the test database \(bound.path); the test-isolation marker "
-                                    + "is now missing or points elsewhere (restart the process)"))
         }
     }
 

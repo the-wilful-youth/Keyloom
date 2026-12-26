@@ -89,10 +89,14 @@ private func deleteAll(isolated: Bool) async throws -> (problems: [String], call
 @Test func latchReportsBindingWithoutTouchingDisk() {
     let latch = TestIsolation.Latch()
     #expect(!latch.isBound)
-    _ = latch.check(.success(nil))
-    #expect(!latch.isBound)
     _ = latch.check(.success(URL(fileURLWithPath: "/tmp/keyloom-test.sqlite3")))
     #expect(latch.isBound)
+    // Startup-only: a process that first resolved the real database stays there, whatever is resolved later.
+    let real = TestIsolation.Latch()
+    _ = real.check(.success(nil))
+    #expect(!real.isBound)
+    #expect(real.check(.success(URL(fileURLWithPath: "/tmp/keyloom-test.sqlite3"))) == .success(nil))
+    #expect(!real.isBound)
 }
 
 // TE-01: under isolation the app must never open the agent job's Mach service: launchd would start the production agent

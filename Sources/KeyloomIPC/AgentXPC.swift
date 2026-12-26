@@ -70,6 +70,20 @@ public enum AgentIPC {
         return Bundle(url: app)?.bundleIdentifier == "com.keyloom.app" ? app : nil
     }
 
+    /// Keyloom's expansion chime inside a Keyloom.app (Resources/ExpansionChime.wav, copied by Scripts/bundle-app.sh).
+    public static func expansionChime(inApp app: URL) -> URL {
+        app.appendingPathComponent("Contents/Resources/ExpansionChime.wav")
+    }
+
+    /// The sound played after an expansion, in order of preference; the agent plays the first file that exists.
+    /// macOS's "acknowledgment sent" sound is played from the system, never copied; its folder is undocumented, so if a
+    /// macOS release moves it, Keyloom's own chime (nil `app`: not inside a bundle) and then Tink take over.
+    public static func expansionSounds(inApp app: URL?) -> [URL] {
+        [URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/acknowledgment_sent.caf")]
+            + (app.map { [expansionChime(inApp: $0)] } ?? [])
+            + [URL(fileURLWithPath: "/System/Library/Sounds/Tink.aiff")]
+    }
+
     /// The embedded agent bundle of a Keyloom.app.
     public static func embeddedAgent(inApp app: URL) -> URL {
         app.appendingPathComponent("Contents/Library/LoginItems/KeyloomAgent.app")

@@ -53,6 +53,7 @@ public struct AgentStatus: Equatable, Sendable {
 /// user can create `agent-paused`.
 public enum AgentStateFile {
     public static let maxBytes = 4096
+    public static let expansionSoundFileName = "agent-expansion-sound"
 
     /// Contents of a regular file of at most `maxBytes`; nil if missing, a symlink, not a regular file, or too large.
     public static func read(_ url: URL) -> Data? {
