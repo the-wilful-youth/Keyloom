@@ -13,7 +13,8 @@ public enum ImportFormat: String, CaseIterable, Sendable {
         if head.starts(with: Array("bplist00".utf8)) { return .macos }
         let text = String(decoding: head, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(["\u{FEFF}"]))
         switch fileExtension?.lowercased() {
-        case "json": return .keyloom
+        case "json":
+            return TextBlaze.looksLikeExport(data) ? .textblaze : .keyloom
         case "csv": return .csv
         case "tsv", "tab": return .tsv
         case "yml", "yaml": return .espanso
@@ -21,7 +22,7 @@ public enum ImportFormat: String, CaseIterable, Sendable {
         default: break
         }
         if text.hasPrefix("<?xml") || text.hasPrefix("<!DOCTYPE plist") || text.hasPrefix("<plist") { return .macos }
-        if text.hasPrefix("{") { return .keyloom }
+        if text.hasPrefix("{") { return TextBlaze.looksLikeExport(data) ? .textblaze : .keyloom }
         if text.hasPrefix("matches:") || text.hasPrefix("global_vars:") { return .espanso }
         throw ImportError("can't tell the file's format; pass --format keyloom|csv|tsv|espanso|macos|textblaze")
     }
@@ -102,13 +103,7 @@ public enum Importer {
         case .macos:
             candidates = try macOSReplacements(data, warnings: &warnings)
         case .textblaze:
-            // TODO(textblaze): Text Blaze exports JSON from its dashboard, but the schema isn't publicly documented
-            // (docs/user-guide/migration.md). Implement only against a real sample export, with fixtures.
-            throw ImportError("""
-                Text Blaze import isn't supported yet: its export format isn't publicly documented, and Keyloom doesn't guess. \
-                Please share a sample export (with private text removed) so an adapter can be built and tested against it. \
-                Meanwhile, copy snippets into a CSV file (columns shortcut,content,name,folder) and use --format csv.
-                """)
+            candidates = try TextBlaze.candidates(data, folders: &folders, warnings: &warnings)
         }
         var plan = try finalize(candidates, folders: folders, warnings: warnings)
         plan.variables = archive?.variables ?? [:]

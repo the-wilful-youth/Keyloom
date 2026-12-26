@@ -4,6 +4,13 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.2.1] — Unreleased (build 29)
+
+Changes since 1.2.0 (build 28). Release notes: [docs/releases/1.2.1.md](docs/releases/1.2.1.md).
+
+### Added
+- **Text Blaze JSON import (v7):** Keyloom now auto-detects and imports Text Blaze JSON exports (`folders[].snippets[]`), keeping plain `text` and folder names, falling back to the shortcut when `name` is empty, and warning when HTML formatting is stripped. Verified against a real v7 export in the running preview app (17 snippets, 1 folder, 4 HTML-stripped warnings) and synthetic unit tests.
+
 ### Changed
 - **Updates are checked automatically** once a day while Keyloom is open (Settings → About → **Check for updates automatically**, on by default; turn it off to check only when you ask). A found update is downloaded and verified in the background, then Keyloom asks once, when it's in front: **Install and Relaunch** or **Later** (the menu item reads **Install Update…** meanwhile). Check for Updates… now needs one click (**Install and Relaunch**) instead of two (Download, then Install and Relaunch). Nothing is installed without your click. The update *to* this version still goes through the installed version's flow: 1.2.0 offers Install and Relaunch, 1.1.1 and earlier need the app replaced by hand once. Unit-tested; not yet seen in the running app.
 
