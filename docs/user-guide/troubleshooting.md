@@ -116,7 +116,7 @@ Sync is not part of the supported 1.0 scope and hasn't been tested with real syn
 
 ## Update check messages
 
-Check for Updates runs only when you click it ([updates.md](../development/updates.md#channels-and-release-discovery)).
+Check for Updates runs when you click it, and once a day in the background unless **Check for updates automatically** is off; the background check stays silent when it fails ([updates.md](../development/updates.md#channels-and-release-discovery)).
 
 - **"GitHub's limit for update checks was reached"**: the unauthenticated GitHub API allows about 60 requests per hour per network address. Try again later.
 - **"…incomplete (manifest or signature missing)"** or **"doesn't match release …"**: the newest release is published wrongly. Keyloom refuses it rather than offering an older one. Download manually from the releases page and report it.

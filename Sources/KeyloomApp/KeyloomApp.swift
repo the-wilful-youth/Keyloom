@@ -143,7 +143,7 @@ struct KeyloomCommands: Commands {
         }
         CommandGroup(after: .appInfo) {
             Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
-                .disabled(model.updates.state != .idle)
+                .disabled(!UpdateFlow.actionEnabled(model.updates.state))
         }
         CommandGroup(replacing: .help) {
             Button("What's New in Keyloom") { WhatsNewWindow.showForRunningVersion() }
@@ -178,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await forms.checkPending() }
         AppModel.shared.sync.activate() // watches the sync folder only while the app runs
         AppModel.shared.startAutoBackups()
+        startAutomaticUpdateChecks()
         let version = UpdateChecker.bundleVersion()
         if let entry = WhatsNew.pending(current: version) {
             if !launchedAsLoginItem { // a login-item launch stays quiet; shown the next time the app is opened
@@ -193,6 +194,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.setActivationPolicy(.accessory)
             }
         }
+    }
+
+    /// Hourly ticks; UpdateChecker.checkIfDue lets one check a day through (and none when turned off in Settings).
+    /// The first tick waits a minute so launch and login stay quiet.
+    @MainActor
+    private func startAutomaticUpdateChecks() {
+        let tick = { Task { @MainActor in await UpdateFlow.runAutomatically(AppModel.shared.updates) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { _ = tick() }
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in _ = tick() }
     }
 
     @MainActor

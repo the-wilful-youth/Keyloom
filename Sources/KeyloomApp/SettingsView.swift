@@ -689,6 +689,7 @@ private struct ExportSheet: View {
 
 struct AboutSettings: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(UpdateChecker.automaticChecksKey) private var automaticUpdates = true
 
     /// "Version 1.0.0-beta.2 (22)": the full SemVer, including any prerelease, plus the build number.
     static func versionLine(version: String, build: String?) -> String {
@@ -714,12 +715,18 @@ struct AboutSettings: View {
                 .padding(.vertical, DesignSpacing.small)
             }
             Section("About Keyloom") {
-                Text("A native, local-first text expander. No account, no telemetry. The network is used only when you check for updates.")
+                Text("A native, local-first text expander. No account needed, no telemetry. The network is used only to check for updates and, if you set it up, for sign-in sync.")
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent("Licence", value: "Apache License 2.0")
-                SettingsRow(title: "Updates", description: "Keyloom checks only when you ask.") {
+                SettingsRow(title: "Check for updates automatically",
+                            description: automaticUpdates
+                                ? "Once a day. When there's an update, Keyloom downloads and verifies it, then asks before installing."
+                                : "Keyloom checks only when you ask.") {
+                    Toggle("Check for updates automatically", isOn: $automaticUpdates).labelsHidden()
+                }
+                SettingsRow(title: "Updates", description: "Signed and verified before anything is installed.") {
                     Button(UpdateFlow.actionTitle(model.updates.state)) { Task { await UpdateFlow.run(model.updates) } }
-                        .disabled(model.updates.state != .idle)
+                        .disabled(!UpdateFlow.actionEnabled(model.updates.state))
                 }
             }
         }

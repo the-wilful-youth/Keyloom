@@ -27,7 +27,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 - **Free and open source:** Apache 2.0, no account, no server, no telemetry.
 
 > [!NOTE]
-> **Keyloom 1.2.0** is the upcoming release ([release notes](docs/releases/1.2.0.md); current published release: [1.1.1](docs/releases/1.1.1.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 before setting a sync password.
+> **Keyloom 1.2.0** is the current release ([release notes](docs/releases/1.2.0.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 before setting a sync password.
 
 ## Contents
 
@@ -112,7 +112,7 @@ More in the [user guide](docs/user-guide/usage.md).
 
 ## Updates
 
-**Check for Updates…** (Keyloom menu, menu bar or Settings → About) runs only when you click it. It finds the release on GitHub, verifies a manifest signed with the project's Ed25519 key and downloads only after you confirm, checking size and SHA-256. Keyloom never checks in the background.
+**Check for Updates…** (Keyloom menu, menu bar or Settings → About) finds the release on GitHub, verifies a manifest signed with the project's Ed25519 key and downloads it, checking size and SHA-256. Keyloom also checks once a day in the background unless you turn off **Check for updates automatically** (Settings → About): when it finds an update it downloads and verifies it quietly, then asks once, the next time Keyloom is in front. Nothing is installed without your click.
 
 **Install and Relaunch** replaces the app in place after verifying that the update is signed by the same certificate as your installed copy, and moves the old version to the Trash (Put Back rolls back). After updating, the first launch shows a **What's New** window (also under **Help → What's New in Keyloom**). See [updates](docs/development/updates.md#in-app-install).
 
