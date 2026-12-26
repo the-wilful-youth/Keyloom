@@ -81,7 +81,7 @@ done
 check() {
   listing=$1 kind=$2
   echo "$EXPECTED" | while read -r path mode; do
-    case "$kind" in tarball) want="$mode 0/0" ;; *) want="$mode root/root" ;; esac
+    case "$kind" in tarball|deb) want="$mode 0/0" ;; *) want="$mode root/root" ;; esac
     [ "$kind" = rpm ] && [ "$path" = /usr/libexec/keyloom/keyloom-agent ] && want="-rwxr-sr-x root/keyloom-agent"
     line=$(echo "$listing" | awk -v p="$path" '$3 == p')
     [ -n "$line" ] || { echo "FAIL: $kind: missing $path" >&2; echo x; continue; }
@@ -98,7 +98,8 @@ check() {
 for f in "$DEB" "$RPM" "$TGZ"; do [ -f "$f" ] || bad "missing $f (run scripts/package.sh)"; done
 [ "$FAILED" = 0 ] || exit 1
 
-check "$(rpm -qlpv "$RPM" 2>/dev/null | awk '{print $1, $3 "/" $4, $9}')" rpm
+# --qf, not -qlv: -qlv truncates owner and group names to 8 characters.
+check "$(rpm -qp --qf '[%{FILEMODES:perms} %{FILEUSERNAME}/%{FILEGROUPNAME} %{FILENAMES}\n]' "$RPM" 2>/dev/null)" rpm
 # Debian's machine-readable copyright file (cargo-deb, from LICENSE); the tarball is the .deb's tree plus uninstall.sh.
 EXPECTED="$EXPECTED
 /usr/share/doc/keyloom/copyright -rw-r--r--"
