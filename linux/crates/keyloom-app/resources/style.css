@@ -1,0 +1,136 @@
+/* Keyloom design system on top of libadwaita (port of macos/Sources/KeyloomApp/DesignSystem).
+   Colours come from libadwaita's named colours, so light, dark and high contrast follow the system. */
+
+/* Tints (macOS system palette → GNOME palette). */
+.tint-accent { color: @accent_color; }
+.tint-blue { color: @blue_3; }
+.tint-teal { color: #2190a4; }
+.tint-indigo { color: #5e5ce6; }
+.tint-purple { color: @purple_3; }
+.tint-mint { color: #26a269; }
+.tint-green { color: @green_4; }
+.tint-orange { color: @orange_4; }
+.tint-red { color: @red_3; }
+.tint-gray { color: alpha(currentColor, 0.55); }
+.tint-cyan { color: #1a9fb3; }
+
+/* Sidebar badge: a small rounded square tinted with the row's hue. */
+.sidebar-badge {
+  border-radius: 6px;
+  min-width: 22px;
+  min-height: 22px;
+  background-color: alpha(currentColor, 0.14);
+}
+.sidebar-count {
+  font-feature-settings: "tnum";
+  opacity: 0.6;
+  font-size: 0.92em;
+}
+.sidebar-section-title {
+  font-weight: 600;
+  font-size: 0.85em;
+  opacity: 0.65;
+}
+
+/* Snippet list. */
+.snippet-row { padding: 6px 4px; }
+.density-compact .snippet-row { padding: 3px 4px; }
+.density-spacious .snippet-row { padding: 10px 4px; }
+.snippet-title { font-weight: 600; }
+.snippet-title.disabled-snippet { opacity: 0.6; }
+.snippet-shortcut, .monospace-dim {
+  font-family: monospace;
+  font-size: 0.92em;
+  opacity: 0.65;
+}
+.snippet-preview { font-size: 0.92em; opacity: 0.6; }
+.list-count { font-feature-settings: "tnum"; opacity: 0.5; }
+
+/* Tinted tags (chips) and the agent status pill. */
+.tag {
+  border-radius: 7px;
+  padding: 1px 7px;
+  font-size: 0.85em;
+  font-weight: 600;
+  background-color: alpha(currentColor, 0.12);
+}
+.status-pill { border-radius: 999px; padding-left: 10px; padding-right: 10px; }
+.status-dot { min-width: 8px; min-height: 8px; border-radius: 999px; background-color: currentColor; }
+
+/* Editor. */
+.editor-title {
+  font-size: 26px;
+  font-weight: 700;
+  background: none;
+  box-shadow: none;
+  padding-left: 4px;
+}
+.editor-title:focus-within { outline: 2px solid alpha(@accent_color, 0.6); outline-offset: 0; border-radius: 6px; }
+.group-label {
+  font-size: 0.78em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.6;
+}
+.editor-card { padding: 12px; border-radius: 12px; }
+.density-compact .editor-card { padding: 10px; }
+.density-spacious .editor-card { padding: 16px; }
+.shortcut-entry { font-family: monospace; }
+.template-text {
+  font-family: monospace;
+  font-size: 14px;
+}
+textview.template-text > text { background-color: transparent; }
+.editor-surface {
+  border-radius: 12px;
+  background-color: @view_bg_color;
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.12);
+}
+.line-numbers { font-family: monospace; font-size: 0.85em; opacity: 0.5; padding-right: 8px; padding-left: 8px; }
+.char-count {
+  font-size: 0.82em;
+  font-feature-settings: "tnum";
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: alpha(@window_bg_color, 0.9);
+  opacity: 0.8;
+}
+.char-count.over-limit { color: @error_color; opacity: 1; }
+.placeholder-text { font-family: monospace; font-size: 14px; opacity: 0.45; }
+.preview-output { font-family: monospace; }
+.field-row .subtitle { font-family: monospace; }
+.inset-surface { border-radius: 8px; padding: 12px; background-color: alpha(currentColor, 0.05); }
+.save-bar {
+  border-radius: 14px;
+  padding: 6px 8px 6px 14px;
+  background-color: @headerbar_bg_color;
+  box-shadow: 0 1px 3px alpha(black, 0.12), 0 0 0 1px alpha(black, 0.06);
+}
+.status-saved { color: @success_color; }
+.status-dirty { color: @accent_color; }
+.status-new { opacity: 0.6; }
+
+/* Inline feedback (InlineFeedback on macOS). */
+.feedback { border-radius: 8px; padding: 6px 10px; }
+.feedback.warning { background-color: alpha(@warning_color, 0.12); }
+.feedback.warning image { color: @warning_color; }
+.feedback.error { background-color: alpha(@error_color, 0.12); }
+.feedback.error image { color: @error_color; }
+.feedback.info { background-color: alpha(@accent_color, 0.08); }
+.feedback.info image { color: @accent_color; }
+
+/* Welcome pane shortcut hints. */
+.key-hint {
+  font-family: monospace;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background-color: alpha(currentColor, 0.07);
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.12);
+}
+.code-block {
+  font-family: monospace;
+  border-radius: 8px;
+  padding: 12px;
+  background-color: alpha(currentColor, 0.05);
+}

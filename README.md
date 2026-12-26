@@ -34,7 +34,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 | Platform | Folder | Status |
 |---|---|---|
 | macOS 14+ | [`macos/`](macos/) | Released |
-| Linux | [`linux/`](linux/) | Next, not started |
+| Linux | [`linux/`](linux/) | 0.1.0-alpha.1 in preparation, not yet tested on real distributions |
 | Windows | [`windows/`](windows/) | Planned |
 
 Every platform implements the same encrypted [sync format](docs/sync-format.md), so your snippets can follow you between them. Everything below is about the macOS app.

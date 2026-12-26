@@ -1,0 +1,25 @@
+[package]
+name = "keyloom-core"
+description = "Snippet model, rules, matching engine and insertion planning (port of KeyloomCore)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+unicode-segmentation = "1"
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+unicode-normalization = "0.1"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

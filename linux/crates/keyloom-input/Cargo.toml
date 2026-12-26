@@ -1,0 +1,27 @@
+[package]
+name = "keyloom-input"
+description = "Linux input layer: evdev reading, uinput typing, xkb keymaps, focused-window detection."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+keyloom-core = { path = "../keyloom-core" }
+keyloom-ipc = { path = "../keyloom-ipc" }
+log = "0.4"
+# getgid for the setgid-safe tool commands everywhere, fs (inotify) on Linux.
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
+xkbcommon = { version = "0.8", default-features = false }
+x11rb = "0.13"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+zbus = "4"

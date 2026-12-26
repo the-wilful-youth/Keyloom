@@ -1,0 +1,23 @@
+[package]
+name = "keyloom-inputd"
+description = "Privileged-minimal input daemon: the only process that reads keyboards (runs as system user keyloom)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+keyloom-input = { path = "../keyloom-input" }
+keyloom-ipc = { path = "../keyloom-ipc" }
+log = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyloom-core = { path = "../keyloom-core" }
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+rustix = { version = "1", features = ["net"] }
+zbus = "4"

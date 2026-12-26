@@ -1,0 +1,28 @@
+[package]
+name = "keyloom-cloud"
+description = "OAuth 2.0 + PKCE sign-in and Google Drive / OneDrive transports (port of KeyloomCloud)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+keyloom-core = { path = "../keyloom-core" }
+keyloom-sync = { path = "../keyloom-sync" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+url = "2"
+rustix = { version = "1", features = ["event", "net"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[dev-dependencies]
+tempfile = "3"
