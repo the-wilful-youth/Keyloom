@@ -287,7 +287,35 @@ private func plan(_ text: String, _ format: ImportFormat) throws -> ImportPlan {
     #expect(throws: ImportError.self) { try ImportFormat.detect(Data("hello".utf8), fileExtension: "txt") }
 }
 
-@Test func textBlazeRefusesWithoutDocumentedFormat() {
+@Test func textBlazeExportsDetectAndImportPlainText() throws {
+    let json = #"""
+    {
+      "version": 7,
+      "folders": [
+        {
+          "name": "Work",
+          "info": "",
+          "app": "TEXT",
+          "snippets": [
+            { "name": "Greeting", "shortcut": "/hi", "type": "text", "text": "Hello!", "html": "Hello!" },
+            { "name": "Link", "shortcut": "/site", "type": "html", "text": "https://example.com", "html": "<a href=\"https://example.com\">https://example.com</a>" },
+            { "name": "", "shortcut": "/emptyname", "type": "text", "text": "ok", "html": "ok" },
+            { "name": "Broken", "shortcut": "/bad" }
+          ]
+        }
+      ]
+    }
+    """#
+    #expect(try ImportFormat.detect(Data(json.utf8), fileExtension: "json") == .textblaze)
+    #expect(try ImportFormat.detect(Data(json.utf8), fileExtension: nil) == .textblaze)
+    let p = try plan(json, .textblaze)
+    #expect(p.folders == ["Work"])
+    #expect(p.snippets.map(\.shortcut) == ["/hi", "/site", "/emptyname"])
+    #expect(p.snippets.map(\.name) == ["Greeting", "Link", "/emptyname"])
+    #expect(p.snippets.allSatisfy { $0.folder == "Work" })
+    #expect(p.snippets[1].content == "https://example.com")
+    #expect(p.warnings.contains { !$0.rejected && $0.message.contains("HTML formatting stripped") })
+    #expect(p.rejectedCount == 1)
     #expect(throws: ImportError.self) { try plan("{}", .textblaze) }
 }
 
