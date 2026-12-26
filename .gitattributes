@@ -1,0 +1,4 @@
+# Hide helper scripts, packaging manifests, and the tiny C shim from GitHub's language bar so the repo reports Swift.
+Scripts/** linguist-detectable=false
+Packaging/** linguist-detectable=false
+Sources/CKeyloomSQLite/** linguist-detectable=false
