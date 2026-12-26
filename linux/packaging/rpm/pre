@@ -1,8 +1,0 @@
-# RPM %pre: create the user and groups before the files are unpacked, so the agent can be installed
-# root:keyloom-agent 2755 directly (same content as /usr/lib/sysusers.d/keyloom.conf).
-systemd-sysusers --replace=/usr/lib/sysusers.d/keyloom.conf - <<'SYSUSERS' || :
-g input -
-g keyloom-agent -
-u keyloom - "Keyloom input daemon" - -
-m keyloom input
-SYSUSERS

@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=io.github.the_wilful_youth.Keyloom
-Exec=/usr/bin/keyloom-app --gapplication-service

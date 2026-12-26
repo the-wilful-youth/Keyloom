@@ -1,7 +1,0 @@
-#!/bin/sh
-# Debian prerm: on removal, stop and disable the services. Upgrades keep them; the new postinst restarts them.
-set -e
-case "$1" in
-  remove|deconfigure) /usr/libexec/keyloom/keyloom-setup deconfigure ;;
-esac
-exit 0

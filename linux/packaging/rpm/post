@@ -1,2 +1,0 @@
-# RPM %post (install and upgrade): system user and group, setgid agent, uinput, services.
-/usr/libexec/keyloom/keyloom-setup configure
