@@ -6,8 +6,8 @@ DerivedData/
 
 # Local copies of signed builds (rollback); machine-specific, never committed
 artifacts/
-Benchmarks/datasets/
-Benchmarks/results/
+macos/Benchmarks/datasets/
+macos/Benchmarks/results/
 .DS_Store
 
 # Update-signing private keys must never be committed (docs/UPDATES.md); belt and braces next to the script's refusal
@@ -28,5 +28,11 @@ update-private-key*
 *.sparsebundle
 *.sparseimage
 
-# OAuth client IDs and secrets (docs/development/cloud-sync.md): merged into the app's Info.plist by Scripts/bundle-app.sh
-Configuration/*.local.plist
+# OAuth client IDs and secrets (macos/docs/development/cloud-sync.md): merged into the app's Info.plist by macos/Scripts/bundle-app.sh.
+# The same rule for the other platforms' local OAuth files.
+macos/Configuration/*.local.plist
+*.local.json
+*.local.toml
+
+# Rust build output (linux/, windows/)
+target/

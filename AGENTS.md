@@ -2,6 +2,17 @@
 
 These rules apply to any automated assistant working in this repository (Claude Code, Codex, Copilot agents, etc.).
 
+## Repository layout
+
+| Folder | What |
+|---|---|
+| `macos/` | The macOS app (Swift package). Its commands run there; Mac paths below (`Scripts/…`, `docs/…`) are relative to it. |
+| `linux/` | The Linux app (next). |
+| `windows/` | The Windows app (later). |
+| `docs/sync-format.md` | The sync format every platform implements, with test vectors. A change to it needs matching changes and vectors in every platform that exists. |
+
+The rules below apply to every platform; the architecture budgets and macOS details apply to `macos/`. Releases are tagged per platform: macOS `vX.Y.Z` (the Mac updater reads only these), Linux `linux-vX.Y.Z`, Windows `windows-vX.Y.Z`. Never give another platform a plain `v` tag: the Mac updater would pick it up and fail to find its manifest. Don't mark a Linux or Windows release as GitHub's "latest release" either: the README's Download button points there.
+
 ## Git: the maintainer integrates, agents never do
 
 Never commit, stage (`git add`), push, merge, rebase, cherry-pick, reset, stash, create pull requests, create tags or rewrite history.
