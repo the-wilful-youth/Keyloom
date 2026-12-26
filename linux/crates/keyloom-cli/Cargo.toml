@@ -1,0 +1,120 @@
+[package]
+name = "keyloom-cli"
+description = "Text expander for Linux: type a few keys, get any text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+keyloom-core = { path = "../keyloom-core" }
+keyloom-storage = { path = "../keyloom-storage" }
+keyloom-migration = { path = "../keyloom-migration" }
+keyloom-templates = { path = "../keyloom-templates" }
+keyloom-sync = { path = "../keyloom-sync" }
+keyloom-ipc = { path = "../keyloom-ipc" }
+keyloom-service = { path = "../keyloom-service" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+uuid = { version = "1", features = ["v4"] }
+unicode-segmentation = "1"
+rustix = { version = "1", features = ["termios", "process", "system"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "keyloom"
+path = "src/main.rs"
+
+# Packaging (linux/packaging, linux/scripts/package.sh). The one `keyloom` package carries all four workspace binaries;
+# build them first (`cargo build --release --workspace`), then `cargo deb -p keyloom-cli --no-build` /
+# `cargo generate-rpm -p crates/keyloom-cli`. Installed layout: linux/DESIGN.md, "Packaging". Keep both lists in sync
+# with packaging/aur/PKGBUILD.
+[package.metadata.deb]
+name = "keyloom"
+maintainer = "The Keyloom Authors <https://github.com/the-wilful-youth/Keyloom/issues>"
+copyright = "2026 The Keyloom Authors"
+license-file = ["../../../LICENSE", "0"]
+extended-description = """\
+Keyloom turns short abbreviations into text, dynamic templates and fill-in forms, in any app, on X11 and Wayland. \
+A small system service (keyloom-inputd) reads the keyboard and types expansions; a per-user agent does the matching. \
+Everything you type stays on your computer."""
+section = "utils"
+priority = "optional"
+depends = "$auto, systemd (>= 249), udev, libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), libxkbcommon0"
+recommends = "wl-clipboard | xclip"
+maintainer-scripts = "../../packaging/deb"
+assets = [
+    ["target/release/keyloom", "usr/bin/keyloom", "755"],
+    ["target/release/keyloom-app", "usr/bin/keyloom-app", "755"],
+    # root:keyloom-agent 2755 is applied by keyloom-setup in postinst (the group is created at install time).
+    ["target/release/keyloom-agent", "usr/libexec/keyloom/keyloom-agent", "755"],
+    ["target/release/keyloom-inputd", "usr/libexec/keyloom/keyloom-inputd", "755"],
+    ["../../packaging/common/keyloom-setup", "usr/libexec/keyloom/keyloom-setup", "755"],
+    ["../../packaging/systemd/keyloom-inputd.service", "usr/lib/systemd/system/keyloom-inputd.service", "644"],
+    ["../../packaging/systemd/keyloom-agent.service", "usr/lib/systemd/user/keyloom-agent.service", "644"],
+    ["../../packaging/sysusers/keyloom.conf", "usr/lib/sysusers.d/keyloom.conf", "644"],
+    ["../../packaging/udev/70-keyloom.rules", "usr/lib/udev/rules.d/70-keyloom.rules", "644"],
+    ["../../packaging/modules-load/keyloom.conf", "usr/lib/modules-load.d/keyloom.conf", "644"],
+    ["../../packaging/desktop/io.github.the_wilful_youth.Keyloom.desktop", "usr/share/applications/io.github.the_wilful_youth.Keyloom.desktop", "644"],
+    ["../../packaging/desktop/io.github.the_wilful_youth.Keyloom.Agent.desktop", "etc/xdg/autostart/io.github.the_wilful_youth.Keyloom.Agent.desktop", "644"],
+    ["../../packaging/desktop/io.github.the_wilful_youth.Keyloom.metainfo.xml", "usr/share/metainfo/io.github.the_wilful_youth.Keyloom.metainfo.xml", "644"],
+    ["../../packaging/desktop/io.github.the_wilful_youth.Keyloom.service", "usr/share/dbus-1/services/io.github.the_wilful_youth.Keyloom.service", "644"],
+    ["../../packaging/icons/hicolor/*/apps/*", "usr/share/icons/hicolor/", "644"],
+    ["../../../LICENSE", "usr/share/doc/keyloom/LICENSE", "644"],
+    ["../../../NOTICE", "usr/share/doc/keyloom/NOTICE", "644"],
+    ["../../THIRD-PARTY-NOTICES.md", "usr/share/doc/keyloom/THIRD-PARTY-NOTICES.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "keyloom"
+summary = "Text expander for Linux: abbreviations, templates and forms"
+url = "https://github.com/the-wilful-youth/Keyloom"
+release = "1"
+pre_install_script = "packaging/rpm/pre"
+post_install_script = "packaging/rpm/post"
+pre_uninstall_script = "packaging/rpm/preun"
+post_uninstall_script = "packaging/rpm/postun"
+assets = [
+    { source = "target/release/keyloom", dest = "/usr/bin/keyloom", mode = "755" },
+    { source = "target/release/keyloom-app", dest = "/usr/bin/keyloom-app", mode = "755" },
+    # The group exists before unpacking (%pre runs systemd-sysusers); %post re-applies it.
+    { source = "target/release/keyloom-agent", dest = "/usr/libexec/keyloom/keyloom-agent", mode = "2755", user = "root", group = "keyloom-agent" },
+    { source = "target/release/keyloom-inputd", dest = "/usr/libexec/keyloom/keyloom-inputd", mode = "755" },
+    { source = "packaging/common/keyloom-setup", dest = "/usr/libexec/keyloom/keyloom-setup", mode = "755" },
+    { source = "packaging/systemd/keyloom-inputd.service", dest = "/usr/lib/systemd/system/keyloom-inputd.service", mode = "644" },
+    { source = "packaging/systemd/keyloom-agent.service", dest = "/usr/lib/systemd/user/keyloom-agent.service", mode = "644" },
+    { source = "packaging/sysusers/keyloom.conf", dest = "/usr/lib/sysusers.d/keyloom.conf", mode = "644" },
+    { source = "packaging/udev/70-keyloom.rules", dest = "/usr/lib/udev/rules.d/70-keyloom.rules", mode = "644" },
+    { source = "packaging/modules-load/keyloom.conf", dest = "/usr/lib/modules-load.d/keyloom.conf", mode = "644" },
+    { source = "packaging/desktop/io.github.the_wilful_youth.Keyloom.desktop", dest = "/usr/share/applications/io.github.the_wilful_youth.Keyloom.desktop", mode = "644" },
+    { source = "packaging/desktop/io.github.the_wilful_youth.Keyloom.Agent.desktop", dest = "/etc/xdg/autostart/io.github.the_wilful_youth.Keyloom.Agent.desktop", mode = "644", config = "noreplace" },
+    { source = "packaging/desktop/io.github.the_wilful_youth.Keyloom.metainfo.xml", dest = "/usr/share/metainfo/io.github.the_wilful_youth.Keyloom.metainfo.xml", mode = "644" },
+    { source = "packaging/desktop/io.github.the_wilful_youth.Keyloom.service", dest = "/usr/share/dbus-1/services/io.github.the_wilful_youth.Keyloom.service", mode = "644" },
+    { source = "packaging/icons/hicolor/16x16/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/16x16/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/24x24/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/24x24/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/32x32/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/32x32/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/48x48/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/48x48/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/64x64/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/128x128/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/256x256/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/512x512/apps/io.github.the_wilful_youth.Keyloom.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.the_wilful_youth.Keyloom.png", mode = "644" },
+    { source = "packaging/icons/hicolor/symbolic/apps/io.github.the_wilful_youth.Keyloom-symbolic.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/io.github.the_wilful_youth.Keyloom-symbolic.svg", mode = "644" },
+    { source = "../LICENSE", dest = "/usr/share/doc/keyloom/LICENSE", mode = "644", doc = true },
+    { source = "../NOTICE", dest = "/usr/share/doc/keyloom/NOTICE", mode = "644", doc = true },
+    { source = "THIRD-PARTY-NOTICES.md", dest = "/usr/share/doc/keyloom/THIRD-PARTY-NOTICES.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+systemd = ">= 249"
+gtk4 = ">= 4.14"
+libadwaita = ">= 1.5"
+libxkbcommon = "*"
+
+[package.metadata.generate-rpm.recommends]
+"(wl-clipboard or xclip)" = ""

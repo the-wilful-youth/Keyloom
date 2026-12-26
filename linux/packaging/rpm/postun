@@ -1,0 +1,6 @@
+# RPM %postun: on final removal forget the units and udev rule. The system user and groups stay (Fedora packaging
+# policy: never delete system users); user data is never touched.
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || :
+  udevadm control --reload-rules || :
+fi

@@ -1,0 +1,14 @@
+# Linux build and test environment for Keyloom (used from macOS or any machine with Docker).
+# Ubuntu 24.04 is the oldest supported base: binaries built here run on it and newer distros (glibc 2.39,
+# GTK 4.14, libadwaita 1.5). See linux/docs/development.md.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl build-essential pkg-config git \
+      libgtk-4-dev libadwaita-1-dev libxkbcommon-dev libdbus-1-dev libssl-dev \
+      dpkg-dev rpm file xvfb dbus-x11 sqlite3 librsvg2-common \
+    && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy -c rustfmt \
+    && cargo install --locked cargo-deb cargo-generate-rpm
+WORKDIR /src/linux

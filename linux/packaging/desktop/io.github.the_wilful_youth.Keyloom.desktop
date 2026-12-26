@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Keyloom
+GenericName=Text Expander
+Comment=Turn short abbreviations into text, templates and forms
+Exec=keyloom-app
+Icon=io.github.the_wilful_youth.Keyloom
+Terminal=false
+Categories=Utility;TextTools;
+Keywords=snippet;abbreviation;expansion;autotext;template;shortcut;
+StartupNotify=true
+StartupWMClass=io.github.the_wilful_youth.Keyloom
+DBusActivatable=true
+SingleMainWindow=true

@@ -1,0 +1,13 @@
+# pacman install hooks for Keyloom (packaging/common/keyloom-setup does the work; pacman's own hooks already run
+# sysusers, daemon-reload and the udev reload, so the post-removal step only has to stop the services first).
+post_install() {
+  /usr/libexec/keyloom/keyloom-setup configure
+}
+
+post_upgrade() {
+  /usr/libexec/keyloom/keyloom-setup configure
+}
+
+pre_remove() {
+  /usr/libexec/keyloom/keyloom-setup deconfigure
+}
