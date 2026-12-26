@@ -154,4 +154,4 @@ If the inspection fails, do not publish the DMG until the issue is resolved and 
 2. Create the GitHub release. Betas: check **"Set as a pre-release"** and never mark them "latest". Attach ZIP, DMG, `SHA256SUMS.txt`, `manifest.json` and `manifest.json.sig` (exact names), then publish. A draft is invisible to Check for Updates.
 3. Update the Homebrew tap if one exists.
 4. Verify the published files: checksums, manifest signature, and Check for Updates from the previous build (a beta build must be offered the new beta; a stable build must not).
-5. Renew the manifest before its `expiresAt` ([updates.md](updates.md#renewing-the-manifest-before-it-expires)). The 1.0.0-beta.1 manifest expires on 2027-03-07.
+5. Renew the manifest before its `expiresAt` ([updates.md](updates.md#renewing-the-manifest-before-it-expires)). The current release's manifest (1.3.0, published 2026-12-27) expires on 2027-03-26 (22:40 UTC).

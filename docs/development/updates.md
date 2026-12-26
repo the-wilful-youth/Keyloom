@@ -220,7 +220,7 @@ Open, not fixed (reported):
 
 ## Renewing the manifest before it expires
 
-Every published manifest carries `expiresAt` (90 days after signing). Once it passes, installed apps reject that manifest as `expired` and show no update. The 1.0.0-beta.1 manifest expires **2027-03-07**. Renew it at least two weeks earlier, or replace it with a newer release:
+Every published manifest carries `expiresAt` (90 days after signing). Once it passes, installed apps reject that manifest as `expired` and show no update. The current release's manifest (1.3.0) expires **2027-03-26** (22:40 UTC). Renew it at least two weeks earlier, or replace it with a newer release:
 
 1. Attach the key image: `hdiutil attach ~/KeyloomKeys.dmg` (or a USB copy), then confirm `/Volumes/KeyloomKeys`.
 2. Copy the published `manifest.json` from the release, and update **only** `publishedAt` (now) and `expiresAt` (now + 90 days). Leave `version`, `build`, `url`, `sha256` and `size` unchanged; the ZIP isn't rebuilt.

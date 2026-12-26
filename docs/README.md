@@ -9,7 +9,7 @@
 | [Using Keyloom](user-guide/usage.md) | first run, snippets, folders, triggers, templates, forms, import/export, sync (outside the 1.0 scope), updates, CLI |
 | [Template language](user-guide/templates.md) | full template reference: grammar, functions, forms, conditionals, calculations, limits |
 | [Workflows](user-guide/workflows.md) | practical form-based templates and the bundled examples |
-| [Import and export](user-guide/migration.md) | supported formats, limits, Espanso and Text Replacements mapping, backup and restore |
+| [Import and export](user-guide/migration.md) | supported formats, limits, Espanso, Text Replacements and Text Blaze mapping, backup and restore |
 | [Sync](user-guide/sync.md) | encrypted folder sync (not part of the supported 1.0 scope): keys, file format, conflict rules, limitations |
 | [Troubleshooting](user-guide/troubleshooting.md) | common problems and fixes, reporting a problem |
 | [Privacy](user-guide/privacy.md) | what Keyloom observes, stores, syncs and sends |
@@ -41,7 +41,7 @@
 
 ## Releases
 
-- [1.3.0](releases/1.3.0.md) (not yet published)
+- [1.3.0](releases/1.3.0.md)
 - [1.2.1](releases/1.2.1.md)
 - [1.2.0](releases/1.2.0.md)
 - [1.1.1](releases/1.1.1.md)

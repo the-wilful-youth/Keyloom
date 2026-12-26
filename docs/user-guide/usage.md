@@ -2,7 +2,7 @@
 
 Keyloom replaces short abbreviations with longer text as you type, in any app. Type `;sig` and it becomes your signature. Everything stays on your Mac unless you turn on sync.
 
-> **Current download: 1.1.0 (build 26).** This page describes the current source (1.1.1, build 27, not yet built or published); the refreshed main window and editor are not in 1.1.0. Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status).
+> **Current download: 1.3.0 (build 30).** This page describes that release. Most features below are covered by automated tests; runtime checks on real hardware are listed in [testing.md](../development/testing.md#validation-status).
 
 Contents: [Install](#install) · [First run](#first-run) · [Menu bar](#menu-bar) · [Snippets](#snippets) · [Folders](#folders) · [Triggers](#triggers) · [Templates](#templates) · [Forms](#forms-and-workflows) · [Pause and exclusions](#pause-and-exclusions) · [Import, export, backup](#import-export-and-backup) · [Sync](#sync) · [Updates](#updates) · [Command line](#command-line) · [Uninstall](#uninstall)
 
@@ -120,13 +120,14 @@ Field kinds: text, multiline text, number, select, radio, checkbox, multi-select
 
 - **Pause expansion** (menu bar or Settings → Expansion): Keyloom ignores typing completely. It stays paused across restarts until you resume.
 - **Excluded apps** (Settings → Expansion → **Add App…**, or `keyloom exclude add BUNDLE_ID`): shortcuts never expand while one of these apps is in front.
+- **Sound after expansion** (Settings → Expansion → **Play sound after expansion**, off by default): a short acknowledgment sound each time a snippet finishes expanding. Keyloom plays macOS's own acknowledgment sound; if a future macOS moves it, Keyloom's own chime plays instead.
 - Keyloom never expands in **password fields** (Secure Input), pauses while a **Japanese, Chinese, Korean or other input method** is selected, and forgets what you were typing when the Mac sleeps or the screen locks.
 
 ## Import, export and backup
 
 Settings → Data & Backups, the **File** menu (Import Snippets…, Export All Snippets…, Back Up Now…, Restore from Backup…), or the CLI. The File menu's export saves every snippet as Keyloom JSON; for a folder, chosen snippets, CSV, variables or counters use Settings.
 
-- **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML or macOS text replacements (plist); **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Text Blaze isn't supported yet (its export format isn't documented). Details and limits: [migration.md](migration.md).
+- **Import Snippets…** from Keyloom JSON, CSV, TSV, Espanso YAML, macOS text replacements (plist) or a Text Blaze JSON export; **Format** can detect automatically. Everything is checked and previewed first, including templates that read the clipboard. If anything is invalid or conflicts, **nothing** is imported. Details and limits: [migration.md](migration.md).
 - **Export Snippets…**: all, one folder or chosen snippets, as Keyloom JSON or CSV (snippets only); optionally named variables and counters. Exports are clear text, saved readable only by you. Don't open CSV files from untrusted sources in a spreadsheet (formula risk).
 - **Back Up Now…** (with **Include sensitive variables** if you want them) makes a complete copy of the database. Save it outside Keyloom's data folder (`~/Library/Application Support/Keyloom`): Keyloom refuses a backup directly in that folder, and Delete All Local Data removes everything under it, subfolders included. **Restore from Backup…** checks the file, stops the background agent, replaces your library and keeps the current one next to it (`keyloom.sqlite3.before-restore-<time>`). From the CLI, stop the agent first.
 - **Automatic backups** (Settings → Data & Backups): Daily or Weekly into a folder you choose, keeping the last 1–100 (10 by default). Only files named `Keyloom auto-backup <date> <time>.sqlite3` are ever deleted from that folder. Sensitive variables are left out. Backups run while Keyloom is open, including from the menu bar; one missed while Keyloom was quit runs at the next launch, and a failure is shown on the page and retried hourly. A folder in iCloud Drive or Google Drive keeps the copies off this Mac.

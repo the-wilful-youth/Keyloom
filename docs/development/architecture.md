@@ -2,7 +2,7 @@
 
 > Always available. Almost never consuming resources.
 
-Status (1.0.0-beta.1, build 15): the features below are implemented and covered by 391 unit tests and 210 CLI checks; runtime checks on real hardware are summarised in [testing.md](testing.md#validation-status) and measurements in [benchmarks.md](benchmarks.md). Things marked *verify* are assumptions that haven't been tested on hardware yet. Phase numbers refer to the development history.
+Status (1.3.0, build 30): the features below are implemented and covered by 727 unit tests and 220 CLI checks; runtime checks on real hardware are summarised in [testing.md](testing.md#validation-status) and measurements in [benchmarks.md](benchmarks.md). Things marked *verify* are assumptions that haven't been tested on hardware yet. Phase numbers refer to the development history.
 
 ---
 
@@ -54,7 +54,7 @@ As built (`Package.swift`). Zero third-party dependencies.
 | `KeyloomStorage` | SQLite (system `libsqlite3`), schema migrations (v3), snippets, folders, variables, counters, exclusions, backup/restore, selective export, sync journal and conflict rules, `OwnerOnlyFile`. | Core, Templates | yes |
 | `KeyloomIPC` | `NSXPCConnection` protocols (v1 commands, v2 interactive forms) and code-signing helpers. Foundation + Security. | — | yes |
 | `KeyloomSync` | Encrypted folder sync: `SyncEngine`, `FolderTransport` (vnode watchers), AES-GCM bundles, HKDF key epochs, sync password key file, `SyncKeyStore` (Keychain) ([sync.md](../user-guide/sync.md)). | Core, Storage | **no** |
-| `KeyloomMigration` | Import adapters: Keyloom JSON, CSV/TSV, Espanso YAML subset, macOS Text Replacements plist; Text Blaze refuses ([migration.md](../user-guide/migration.md)). Parsing only, nothing executed. | Core, Templates | **no** |
+| `KeyloomMigration` | Import adapters: Keyloom JSON, CSV/TSV, Espanso YAML subset, macOS Text Replacements plist, Text Blaze JSON (version 7, plain text) ([migration.md](../user-guide/migration.md)). Parsing only, nothing executed. | Core, Templates | **no** |
 | `KeyloomUpdate` | Signed update manifests: Ed25519 verification, artifact hash/size checks, SemVer comparison. No networking. | — | **no** |
 | `KeyloomService` | `SMAppService` and launchd control for the app and CLI. | ServiceManagement | **no** |
 | `KeyloomAppModel` | Non-UI app state: agent monitor + XPC client, library, editor, template preview, form sessions, import/export/backup services, exclusions, update checker. Unit-tested. | Core, Storage, Templates, IPC, Service, Sync, Migration, Update | **no** |

@@ -43,7 +43,7 @@ Sizes are rough: S under a day, M a few days, L a project. "Engine" means the ag
 | C13 | Printable shortcut list (PDF) | Print list of shortcuts | S | App only |
 | C14 | Personal usage stats (counts, time saved) | Analytics (personal) | M, engine | Local counters only; would add stored usage history, a privacy-doc change |
 | C15 | Rich text, links, tables, images in snippets | Pro features | L, engine | Storage format, editor, and pasting instead of typing; its own project |
-| C16 | Text Blaze importer | Import/Export | M | Still blocked: the export format isn't public. Needs a real, sanitized export |
+| C16 | Text Blaze importer | Import/Export | M | Done in 1.2.1: JSON export (version 7), plain text; dynamic commands imported as literal text ([migration.md](../user-guide/migration.md#text-blaze)) |
 
 ## 3. Not applicable or against Keyloom's design
 
