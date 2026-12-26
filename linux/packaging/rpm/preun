@@ -1,4 +1,0 @@
-# RPM %preun: on final removal ($1 = 0) stop and disable the services; upgrades keep them.
-if [ "$1" -eq 0 ]; then
-  /usr/libexec/keyloom/keyloom-setup deconfigure
-fi

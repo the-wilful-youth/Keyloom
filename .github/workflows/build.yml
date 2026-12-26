@@ -1,24 +1,12 @@
-# macOS compile check for every PR and every push to main that touches the Mac app or what it shares. Catches merges that drop or break code (see docs/development/building.md).
+# Compile check for every PR and every push to main. Catches merges that drop or break code (see docs/development/building.md).
 # No keyboard permissions, signing, Apple Developer membership or benchmarks: SwiftPM build + fast unit tests only.
 # macOS runners are free for public repositories.
 name: build
 
 on:
   pull_request:
-    paths:
-      - 'macos/**'
-      - 'docs/sync-format.md'
-      - 'LICENSE'
-      - 'NOTICE'
-      - '.github/workflows/build.yml'
   push:
     branches: [main]
-    paths:
-      - 'macos/**'
-      - 'docs/sync-format.md'
-      - 'LICENSE'
-      - 'NOTICE'
-      - '.github/workflows/build.yml'
 
 permissions:
   contents: read
@@ -52,13 +40,9 @@ jobs:
           git log -1 --format='%H %s'
       - name: Toolchain
         run: swift --version
-      # Everything below is the Swift package in macos/.
       - name: Build all targets (debug, incl. tests)
-        working-directory: macos
         run: swift build --build-tests
       - name: Release build
-        working-directory: macos
         run: swift build -c release
       - name: Unit tests (pure logic + temp SQLite files; no permissions, ~1 s)
-        working-directory: macos
         run: swift test --skip-build

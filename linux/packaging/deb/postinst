@@ -1,7 +1,0 @@
-#!/bin/sh
-# Debian postinst: system user and group, setgid agent, uinput, services (packaging/common/keyloom-setup).
-set -e
-case "$1" in
-  configure) /usr/libexec/keyloom/keyloom-setup configure ;;
-esac
-exit 0

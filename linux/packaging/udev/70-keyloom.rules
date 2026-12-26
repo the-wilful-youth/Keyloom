@@ -1,4 +1,0 @@
-# Keyloom: let keyloom-inputd (system user and group keyloom) open /dev/uinput to type expansions. Not group input:
-# its members may only read keyboards, and write access to uinput would let them type into any session.
-# static_node also applies the permissions to the node systemd-tmpfiles creates before the module is loaded.
-KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="keyloom", MODE="0660", OPTIONS+="static_node=uinput"
