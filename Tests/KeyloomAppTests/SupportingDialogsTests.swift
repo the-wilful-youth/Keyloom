@@ -1,6 +1,7 @@
 import SwiftUI
 import Testing
 @testable import KeyloomApp
+import KeyloomAppModel
 
 @Suite
 struct SupportingDialogsTests {
@@ -23,13 +24,11 @@ struct SupportingDialogsTests {
         #expect(!ArchiveTransfer.isInsideDataDirectory(directory.appendingPathComponent("Keyloom-backups/file"), directories: [protected]))
     }
 
-    @Test func recoveryCodeIsMaskedUntilRevealed() {
-        let code = "ABCD-1234-wxyz"
-        #expect(RecoveryCodeDisplay.masked(code) == "••••-••••-••••")
-        #expect(RecoveryCodeDisplay.text(code, revealed: false) == "••••-••••-••••")
-        #expect(RecoveryCodeDisplay.text(code, revealed: true) == code)
-        #expect(!RecoveryCodeDisplay.accessibilityLabel(code, revealed: false).contains("ABCD"))
-        #expect(RecoveryCodeDisplay.accessibilityLabel(code, revealed: true).contains(code))
+    @Test func newSyncPasswordNeedsLengthAndAMatchingConfirmation() {
+        let ok = String(repeating: "a", count: SyncCoordinator.minimumPasswordLength)
+        #expect(PasswordRules.isValidNew(ok, confirm: ok))
+        #expect(!PasswordRules.isValidNew(ok, confirm: ok + "b"))
+        #expect(!PasswordRules.isValidNew(String(ok.dropLast()), confirm: String(ok.dropLast())))
     }
 
     @Test func countsUseSingularAndPlural() {

@@ -290,7 +290,7 @@ There's no row border or card. Selection, focus, context menus, Delete and the u
 
 - **Form panel:** header with the title or shortcut and `ShortcutLabel`; errors in `InlineFeedback`; a collapsible preview with Live clipboard inside; initial focus on the first text or number field (the panel only; the editor's trial form takes no focus).
 - **Examples:** a field summary from the compiled template, a side-effect-free sample preview, and "Add Snippet" (still explicit; the new snippet is added disabled).
-- **Sync:** `SectionHeading`, `SettingsRow` and `InlineFeedback`; "Connected Macs"; the recovery code is masked until "Show Code" (VoiceOver "Recovery code, hidden"), with `CopyFeedbackButton`.
+- **Sync:** `SectionHeading`, `SettingsRow` and `InlineFeedback`; "Connected Macs"; the sync password is entered in `SecureField`s (twice when chosen) and never shown.
 - **Data dialogs:** singular and plural counts, tooltips and consistent alert styles; flows unchanged.
 - **Update alerts:** full-sentence titles; failures use the warning style.
 

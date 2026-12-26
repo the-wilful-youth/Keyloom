@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import KeyloomAppModel
+import KeyloomCloud
 import KeyloomCore
 import KeyloomStorage
 import KeyloomSync
@@ -97,7 +98,7 @@ private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
     await c.beginDatabaseMaintenance()
     await release.value
     #expect(c.runCount == 1 && !c.isRunning)
-    await #expect(throws: ValidationError.self) { try await c.rotateKey() }
+    await #expect(throws: ValidationError.self) { try await c.changePassword("a long password") }
     c.requestSync()
     #expect(!c.isRunning)
     c.endDatabaseMaintenance() // resumes by itself: same configuration as before
@@ -120,27 +121,42 @@ private func coordinator(_ runner: FakeRunner) throws -> SyncCoordinator {
     #expect(!c.isRunning && runner.runs == SyncCoordinator.maxRunsPerTrigger && c.settings?.enabled == false)
 }
 
-@MainActor @Test func setUpAndJoinWithARealEngine() async throws {
+@MainActor @Test func setUpAndJoinWithAPasswordAndARealEngine() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keyloom-folder-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let storeA = try tempStore(), keysA = InMemoryKeyStore()
-    let a = SyncCoordinator(storeURL: storeA, keys: keysA, makeWatcher: { _ in nil }, notifies: false)
+    let password = "correct horse battery", changed = "a brand new password"
+    let storeA = try tempStore()
+    let a = SyncCoordinator(storeURL: storeA, keys: InMemoryKeyStore(), makeWatcher: { FolderTransport(url: $0) }, notifies: false)
+    a.passwordIterations = 100_000
     let s = try SnippetStore(url: storeA)
     try s.insert(Snippet(name: "Sig", shortcut: ";sig", content: "Best"))
     s.close()
-    let code = try a.setUp(folder: folder, deviceName: "A")
+    await #expect(throws: SyncError.passwordTooShort(SyncCoordinator.minimumPasswordLength)) {
+        try await a.connect(folder: folder, password: "short", deviceName: "A")
+    }
+    #expect(try await !a.connect(folder: folder, password: password, deviceName: "A"))
     await a.waitUntilIdle()
-    #expect(a.isEnabled && a.deviceName == "A" && a.settings?.lastError == nil && a.recoveryCode() == code)
-    #expect(throws: (any Error).self) { try a.setUp(folder: folder, deviceName: "again") } // already on
+    #expect(a.isEnabled && a.hasPassword && a.deviceName == "A" && a.settings?.lastError == nil)
+    await #expect(throws: (any Error).self) { try await a.connect(folder: folder, password: password, deviceName: "again") } // already on
 
     let storeB = try tempStore()
-    let b = SyncCoordinator(storeURL: storeB, keys: InMemoryKeyStore(), makeWatcher: { _ in nil }, notifies: false)
-    #expect(throws: (any Error).self) { try b.join(folder: folder, recoveryCode: "nonsense", deviceName: "B") }
-    try b.join(folder: folder, recoveryCode: code, deviceName: "B")
+    let b = SyncCoordinator(storeURL: storeB, keys: InMemoryKeyStore(), makeWatcher: { FolderTransport(url: $0) }, notifies: false)
+    await #expect(throws: SyncError.wrongPassword) { try await b.connect(folder: folder, password: "not the password", deviceName: "B") }
+    #expect(try await b.connect(folder: folder, password: password, deviceName: "B"))
     await b.waitUntilIdle()
     #expect(try SnippetStore(url: storeB).find(";sig")?.content == "Best")
-    let newCode = try await b.rotateKey()
-    #expect(newCode != code)
+
+    // Changed on A: B is asked once, then syncs again.
+    try await a.changePassword(changed)
+    b.requestSync()
+    await b.waitUntilIdle()
+    #expect(b.needsPassword)
+    await #expect(throws: SyncError.wrongPassword) { try await b.unlock(password: password) }
+    try await b.unlock(password: changed)
+    await b.waitUntilIdle()
+    #expect(!b.needsPassword && b.settings?.lastError == nil)
+    try a.disable(forgetKey: true)
+    try b.disable(forgetKey: true)
 }
 
 @Test func conflictItemsDecodeBothSidesAndMaskSensitiveValues() throws {
@@ -228,4 +244,70 @@ private final class KeyMergingRunner: SyncRunner, @unchecked Sendable {
     c.endDatabaseMaintenance()
     await c.waitUntilIdle()
     #expect(c.error == nil && runner.runs == 2) // resumed by itself: the key changed before maintenance excluded work
+}
+
+/// A provider account as the coordinator sees it: a transport that also holds the key file. Nothing reaches the
+/// network or the Keychain.
+final class FakeAccount: SyncTransport, SyncKeyFileStorage, @unchecked Sendable {
+    var key: Data?
+    var writes = 0
+    func readKeyFile() throws -> Data? { key }
+    func writeKeyFile(_ data: Data) throws { key = data; writes += 1 }
+    func deviceIDs() throws -> [String] { [] }
+    func readManifest(deviceID: String) throws -> Data? { nil }
+    func writeManifest(_ data: Data, deviceID: String) throws {}
+    func bundleSequences(deviceID: String) throws -> [Int64] { [] }
+    func readBundle(deviceID: String, sequence: Int64) throws -> Data? { nil }
+    func writeBundle(_ data: Data, deviceID: String, sequence: Int64) throws {}
+    func startWatching(onChange: @escaping () -> Void) throws {}
+    func stopWatching() {}
+}
+
+/// Sign-in sync: setup stores the provider and account (no folder), keeps the locked key in the account, watches
+/// through the provider, and turning sync off signs out.
+@MainActor @Test func connectToAnEmptyAccountStartsAGroupAndStoresItsLockedKey() async throws {
+    let runner = FakeRunner(blockFirst: false)
+    let account = FakeAccount()
+    let keys = InMemoryKeyStore()
+    nonisolated(unsafe) var watched: [String] = []
+    nonisolated(unsafe) var signedOut: [CloudProvider.Kind] = []
+    let c = SyncCoordinator(storeURL: try tempStore(), keys: keys, makeRunner: { _, _, _ in runner },
+                            makeWatcher: { _ in Issue.record("folder watcher used for a provider sync"); return nil },
+                            makeCloudWatcher: { s in watched.append(s.location); return account },
+                            signOut: { signedOut.append($0) }, notifies: false)
+    c.passwordIterations = 100_000
+    let joined = try await c.connect(provider: "googleDrive", account: "a@example.com", password: "correct horse battery", deviceName: "A")
+    await c.waitUntilIdle()
+    #expect(!joined && c.isEnabled && c.hasPassword)
+    let saved = try keys.load()
+    let fromAccount = try SyncPassword.unlock(account, existing: nil, password: "correct horse battery")
+    #expect(fromAccount.recoveryCode == saved?.recoveryCode)
+    #expect(c.settings?.provider == "googleDrive" && c.settings?.account == "a@example.com" && c.settings?.folder == "")
+    #expect(!watched.isEmpty && watched.allSatisfy { $0 == "googleDrive:a@example.com" })
+    try c.disable(forgetKey: false)
+    #expect(signedOut == [.googleDrive] && !c.isEnabled)
+}
+
+@MainActor @Test func connectToAnAccountWithAGroupJoinsWithItsPassword() async throws {
+    let account = FakeAccount()
+    let (group, _) = try SyncPassword.connect(account, existing: nil, password: "correct horse battery", iterations: 100_000)
+    let keys = InMemoryKeyStore()
+    try keys.save(SyncKeyring.generate()) // left from an earlier, unrelated group
+    let c = SyncCoordinator(storeURL: try tempStore(), keys: keys, makeRunner: { _, _, _ in FakeRunner(blockFirst: false) },
+                            makeCloudWatcher: { _ in account }, signOut: { _ in }, notifies: false)
+    await #expect(throws: SyncError.wrongPassword) {
+        try await c.connect(provider: "oneDrive", account: "a@example.com", password: "not the password", deviceName: "B")
+    }
+    #expect(try await c.connect(provider: "oneDrive", account: "a@example.com", password: "correct horse battery", deviceName: "B"))
+    await c.waitUntilIdle()
+    let saved = try keys.load()
+    #expect(saved?.recoveryCode == group.recoveryCode && saved?.hasPassword == true && account.writes == 1 && c.isEnabled)
+}
+
+/// sync.json written before sign-in sync existed still loads as folder sync.
+@Test func syncSettingsWithoutProviderFieldsLoadAsFolderSync() throws {
+    let store = try tempStore()
+    try Data(#"{"enabled":true,"folder":"/tmp/x"}"#.utf8).write(to: SyncSettings.url(forStore: store))
+    let s = try #require(try SyncSettings.load(storeURL: store))
+    #expect(s.provider == nil && s.location == "/tmp/x" && s.enabled)
 }

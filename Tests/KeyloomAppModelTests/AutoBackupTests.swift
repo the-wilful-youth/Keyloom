@@ -108,8 +108,15 @@ private func database() throws -> URL {
     try fm.createDirectory(at: home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs"), withIntermediateDirectories: true)
     try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/GoogleDrive-a@example.com/My Drive"), withIntermediateDirectories: true)
     try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/GoogleDrive-old@example.com (1-2-25)"), withIntermediateDirectories: true)
+    // Leftovers macOS keeps after an account is removed or re-added still hold "My Drive".
+    try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/GoogleDrive-a@example.com (13-03-25 1:24 AM)/My Drive"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/GoogleDrive-b@example.com (10-02-25 10:01 PM)/My Drive"), withIntermediateDirectories: true)
+    for live in ["OneDrive-Personal", "OneDrive-Contoso Ltd", "Dropbox"] {
+        try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/\(live)"), withIntermediateDirectories: true)
+    }
+    try fm.createDirectory(at: home.appendingPathComponent("Library/CloudStorage/OneDrive-Personal (22-02-24 6:58 PM)"), withIntermediateDirectories: true)
     let names = CloudFolders.available(home: home).map(\.name)
-    #expect(names == ["iCloud Drive", "Google Drive (a@example.com)"])
+    #expect(names == ["iCloud Drive", "Google Drive (a@example.com)", "OneDrive (Contoso Ltd)", "OneDrive (Personal)", "Dropbox"])
 }
 
 @Test func shortcutSheetGroupsEnabledSnippetsByFolder() {

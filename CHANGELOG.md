@@ -4,12 +4,18 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+- **A sync password replaces the recovery code**, for folder and sign-in sync alike. You choose it when you set up sync; another device needs only the same folder or account and the password, once. It locks the group's key in a `sync-key` file next to the synced files (PBKDF2-SHA256, 600 000 rounds), so neither Keyloom nor the storage provider can read your snippets. **Change Sync Password…** replaces both the password and the key (also the way back from a forgotten password), and removing a Mac asks for a new password so it can't read new changes. Groups set up earlier keep working and can set a password in Settings → Sync. CLI: `setup` and `join` read the password from a prompt or standard input; `rotate-key` and the recovery-code options are replaced by `change-password` and `unlock`.
+
 ### Added
+- **Sign-in sync with Google Drive or Microsoft OneDrive** (Set Up Sync / Join → Continue with Google / Continue with Microsoft): Keyloom stores its end-to-end encrypted sync files in its own app folder in your account (Google's hidden app data, OneDrive's Apps/Keyloom), checks for changes every 30 seconds while open, and signs out when sync is turned off. Sign in with the same account on another Mac and enter your sync password. Only the app has this network code; the agent and the `keyloom` CLI don't (the CLI refuses to run a sign-in sync). Shown only in builds with registered client IDs ([cloud-sync.md](docs/development/cloud-sync.md)). Not offered for Apple (CloudKit needs the paid Apple Developer Program). Unit-tested against fakes; not yet run against the live services.
+- Sync folder buttons also offer OneDrive and Dropbox folders, and skip the dated leftovers macOS keeps after an account is removed or re-added (which showed up as several identical "Google…" buttons).
+- **What's New after an update**: the first time a newer version opens, a window shows what changed (the release notes from the verified update), with a link to the full release notes; also under Help → What's New in Keyloom. A manual update that skipped Install and Relaunch shows the link only. Not shown on a fresh install, a downgrade, or a launch at login (it waits for the next time Keyloom is opened). Starts with the update after this one: earlier versions don't record what was last opened. Unit-tested; not yet seen in the running app.
 - **Install and Relaunch** after Check for Updates: once the download is verified, Keyloom can replace itself and open again. The new app must be signed by the same certificate as the installed one (app and agent), the old app goes to the Trash (Put Back rolls back), and the agent restarts with the new version. Refused, with the manual steps, when Keyloom runs from a disk image or a translocated path, can't write to its folder, isn't release-signed, or a snippet has unsaved changes. Only installs started from a version that has this button benefit; earlier versions still update by hand. Unit-tested; not yet checked with a real release-signed update.
 
-## [1.1.1] — Unreleased (build 27)
+## [1.1.1] — 2026-12-25 (build 27)
 
-Changes since 1.1.0 (build 26). Not yet built, signed, runtime-tested or published; everything below is covered by unit tests only unless stated. Upgrade path: from 1.1.0 or 1.0.0. Release notes: [docs/releases/1.1.1.md](docs/releases/1.1.1.md).
+Changes since 1.1.0 (build 26); everything below is covered by unit tests only unless stated. Upgrade path: from 1.1.0 or 1.0.0. Release notes: [docs/releases/1.1.1.md](docs/releases/1.1.1.md).
 
 ### Changed
 - **Refreshed main window:** native sidebar with all-caps group labels, coloured folder icons and counts, a **+** in the Folders header (⇧⌘N), Examples at the bottom of the sidebar, and Sync, Disabled and Unfiled shown only when they have something to show. The toolbar holds the Expansion status, New Snippet, Settings and the Inspector; search is the list's search field (⌘F). Not yet checked visually.

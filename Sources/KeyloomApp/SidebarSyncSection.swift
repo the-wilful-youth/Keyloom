@@ -33,7 +33,8 @@ struct SidebarSyncSummary: Equatable {
     }
 
     @MainActor init(_ sync: SyncCoordinator) {
-        self.init(enabled: sync.isEnabled, folder: sync.settings?.folder, otherMacs: sync.peers.filter { !$0.removed }.count,
+        // Provider sync: the account ("Google Drive (a@…)") stands in for the folder name.
+        self.init(enabled: sync.isEnabled, folder: sync.settings.map { CloudSync.displayName($0) ?? $0.folder }, otherMacs: sync.peers.filter { !$0.removed }.count,
                   hasKey: sync.hasKey, isRunning: sync.isRunning, conflicts: sync.conflicts.count,
                   lastError: sync.settings?.lastError, actionError: sync.error)
     }

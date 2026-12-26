@@ -1,5 +1,6 @@
 // `keyloom sync …`: drives KeyloomSync (docs/user-guide/sync.md) from the CLI. Config lives next to the database in sync.json (0600):
-// the folder, whether sync is on and the last run's outcome. The keyring lives in the Keychain (KeychainKeyStore).
+// the folder, whether sync is on and the last run's outcome. The keyring lives in the Keychain (KeychainKeyStore); the
+// group's key file, locked with the sync password, lives in the sync folder (SyncPassword).
 import Foundation
 import KeyloomCore
 import KeyloomStorage
@@ -58,21 +59,30 @@ private func syncFailure(_ e: Error) -> Failure {
     if let s = e as? StoreError { return storeFailure(s) }
     if let s = e as? SyncError {
         switch s {
-        case .noKeys, .keyIDCollision: return Failure(.invalid, s.description)
+        case .noKeys, .keyIDCollision, .wrongPassword, .passwordTooShort, .passwordRequired, .passwordNotSet:
+            return Failure(.invalid, s.description)
         case .database(let m): return Failure(.storage, "database error: \(m)")
         default: return Failure(.error, s.description)
         }
     }
-    if e is RecoveryCodeError { return Failure(.invalid, "invalid recovery code (\(e)); check it and try again") }
     return Failure(.error, "\(e)")
 }
 
-private func readRecoveryCode(_ value: String) throws -> String {
-    guard value == "-" else { return value }
-    // Read from stdin so the code stays out of shell history.
-    if isatty(STDIN_FILENO) == 1 { fputs("Recovery code: ", stderr) }
-    guard let line = readLine(), !line.isEmpty else { throw Failure(.usage, "no recovery code on standard input") }
-    return line
+/// Never from an argument (shell history, process list): a prompt on a terminal, else one line on standard input.
+private func readPassword(_ prompt: String, confirm: Bool = false) throws -> String {
+    guard isatty(STDIN_FILENO) == 1 else {
+        guard let line = readLine(), !line.isEmpty else { throw Failure(.usage, "no sync password on standard input") }
+        return line
+    }
+    func ask(_ prompt: String) -> String {
+        var buffer = [CChar](repeating: 0, count: 1024)
+        defer { buffer.withUnsafeMutableBufferPointer { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+        return readpassphrase(prompt, &buffer, buffer.count, RPP_REQUIRE_TTY).map { String(cString: $0) } ?? ""
+    }
+    let password = ask(prompt)
+    guard !password.isEmpty else { throw Failure(.usage, "no sync password entered") }
+    if confirm, ask("Confirm password: ") != password { throw Failure(.usage, "the passwords don't match") }
+    return password
 }
 
 private func folderURL(_ path: String) throws -> URL {
@@ -83,18 +93,16 @@ private func folderURL(_ path: String) throws -> URL {
     return URL(fileURLWithPath: path).standardizedFileURL
 }
 
-private func printCode(_ code: String, show: Bool, what: String) {
-    if show {
-        print("\(what): \(code)")
-        print("Treat it like a password: anyone with it can read and change your synced snippets.")
-    } else {
-        print("Show the \(what.lowercased()) with `keyloom sync status --show-recovery-code` (enter it on your other Macs).")
+private func folderTransport(_ config: SyncConfig) throws -> FolderTransport {
+    // Sign-in sync needs the app's network code and Keychain sign-in; the CLI has neither.
+    if let provider = config.provider {
+        throw Failure(.invalid, "this Mac syncs through \(provider == "oneDrive" ? "OneDrive" : "Google Drive"); the Keyloom app runs that sync")
     }
+    return FolderTransport(url: try folderURL(config.folder))
 }
 
 private func engine(_ store: SnippetStore, _ config: SyncConfig) throws -> SyncEngine {
-    SyncEngine(store: store, transport: FolderTransport(url: try folderURL(config.folder)), keys: syncKeyStore(),
-               deviceName: try store.syncDeviceName() ?? "Mac")
+    SyncEngine(store: store, transport: try folderTransport(config), keys: syncKeyStore(), deviceName: try store.syncDeviceName() ?? "Mac")
 }
 
 private func enabledConfig(_ store: SnippetStore) throws -> SyncConfig {
@@ -112,11 +120,10 @@ private func conflictRef(_ ref: String, _ store: SnippetStore) throws -> SyncCon
 }
 
 func sync(_ raw: ArraySlice<String>) throws {
-    let usage = "usage: keyloom sync status | setup FOLDER | join FOLDER --recovery-code CODE|- | now | conflicts | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID | rotate-key | disable [--forget-key]"
+    let usage = "usage: keyloom sync status | setup FOLDER | join FOLDER | now | conflicts | resolve ID keep-local|keep-remote|keep-both | devices | remove-device ID | change-password | unlock | disable [--forget-key]\nThe sync password is read from a prompt, or one line on standard input."
     guard let action = raw.first else { throw Failure(.usage, usage) }
-    let a = try Args(raw.dropFirst(), valued: ["name", "recovery-code"], flags: ["show-recovery-code", "forget-key"])
+    let a = try Args(raw.dropFirst(), valued: ["name"], flags: ["forget-key"])
     let p = a.positional
-    let show = a.flags.contains("show-recovery-code")
     let readOnly = ["status", "devices", "conflicts"].contains(action)
     if action == "status", !FileManager.default.fileExists(atPath: SnippetStore.defaultURL().path) {
         print("sync:       not set up (no database yet)")
@@ -129,7 +136,7 @@ func sync(_ raw: ArraySlice<String>) throws {
             let config = try SyncConfig.load(store)
             let f = ISO8601DateFormatter()
             print("sync:       \(config?.enabled == true ? "on" : config == nil ? "not set up" : "off")")
-            if let c = config { print("folder:     \(c.folder)") }
+            if let c = config { print(c.provider == nil ? "folder:     \(c.folder)" : "provider:   \(c.provider!) (\(c.account ?? "signed in"))") }
             print("device:     \(try store.syncDeviceName() ?? "-") (\(store.syncDeviceID))")
             if let c = config {
                 print("last run:   \(c.lastAttempt.map(f.string) ?? "never")\(c.lastError.map { " — \($0)" } ?? "")")
@@ -137,27 +144,23 @@ func sync(_ raw: ArraySlice<String>) throws {
             }
             print("conflicts:  \(try store.conflicts().count)")
             let keyring = try syncKeyStore().load()
-            print("key:        \(keyring.map { "epoch \($0.currentKeyID)" } ?? "none on this Mac")")
-            if show, let k = keyring { printCode(k.recoveryCode, show: true, what: "Recovery code") }
+            print("password:   \(keyring.map { $0.hasPassword ? "set" : "not set (run `keyloom sync change-password`)" } ?? "not set up on this Mac")")
         case ("setup", 1), ("join", 1):
-            if let c = try SyncConfig.load(store), c.enabled { throw Failure(.invalid, "sync is already on (folder \(c.folder)); run `keyloom sync disable` first") }
+            if let c = try SyncConfig.load(store), c.enabled { throw Failure(.invalid, "sync is already on (\(c.location)); run `keyloom sync disable` first") }
             let folder = try folderURL(p[0])
-            let keys = syncKeyStore()
-            let keyring: SyncKeyring
-            if action == "setup" {
-                guard a.options["recovery-code"] == nil else { throw Failure(.usage, "setup creates a new group; use `sync join` with a recovery code") }
-                keyring = SyncKeyring.generate()
-            } else {
-                guard let v = a.options["recovery-code"] else { throw Failure(.usage, "join needs --recovery-code CODE (or - to read it from standard input)") }
-                let code = try readRecoveryCode(v)
-                keyring = try keys.load().map { try $0.adopting(recoveryCode: code) } ?? SyncKeyring(recoveryCode: code)
+            let transport = FolderTransport(url: folder)
+            if action == "join", try transport.readKeyFile() == nil, try transport.deviceIDs().isEmpty {
+                throw Failure(.notFound, "no sync group in \(folder.path) yet; run `keyloom sync setup` there first")
             }
+            let keys = syncKeyStore()
+            let password = try readPassword(action == "setup" ? "New sync password: " : "Sync password: ", confirm: action == "setup")
+            // setup in a folder that already has a group joins it with the password.
+            let (keyring, joined) = try SyncPassword.connect(transport, existing: try keys.load(), password: password)
             try keys.save(keyring)
             if let n = a.options["name"] { try store.setSyncDeviceName(n) } else if try store.syncDeviceName() == nil { try store.setSyncDeviceName(defaultDeviceName()) }
             try SyncConfig(folder: folder.path, enabled: true).save(store)
-            print("sync \(action == "setup" ? "set up" : "joined") with folder \(folder.path) as \(try store.syncDeviceName() ?? "Mac")")
-            if action == "setup" { printCode(keyring.recoveryCode, show: show, what: "Recovery code") }
-            print("Run `keyloom sync now` to sync.")
+            print("sync \(joined ? "joined" : "set up") with folder \(folder.path) as \(try store.syncDeviceName() ?? "Mac")")
+            print("Run `keyloom sync now` to sync.\(joined ? "" : " On your other devices, join with the same folder and password.")")
         case ("now", 0):
             var config = try enabledConfig(store)
             let e = try engine(store, config)
@@ -208,14 +211,22 @@ func sync(_ raw: ArraySlice<String>) throws {
             let config = try enabledConfig(store)
             guard p[0] != store.syncDeviceID else { throw Failure(.usage, "can't remove this Mac; use `keyloom sync disable`") }
             guard try store.peers().contains(where: { $0.deviceID == p[0] }) else { throw Failure(.notFound, "no device \(p[0]) (see `keyloom sync devices`)") }
-            let code = try engine(store, config).removeDevice(p[0])
-            print("removed \(p[0]) and rotated the sync key; enter the new code on every remaining Mac")
-            printCode(code, show: show, what: "New recovery code")
-        case ("rotate-key", 0):
-            let config = try enabledConfig(store)
-            let code = try engine(store, config).rotateKey()
-            print("rotated the sync key; enter the new code on every other Mac (`keyloom sync join FOLDER --recovery-code -`)")
-            printCode(code, show: show, what: "New recovery code")
+            guard try syncKeyStore().load()?.hasPassword == true else {
+                throw Failure(.invalid, "set a sync password first: `keyloom sync change-password`")
+            }
+            try engine(store, config).removeDevice(p[0])
+            print("removed \(p[0]); now run `keyloom sync change-password` so it can't read new changes")
+        case ("change-password", 0):
+            let transport = try folderTransport(try enabledConfig(store))
+            let keys = syncKeyStore()
+            guard let keyring = try keys.load() else { throw SyncError.noKeys }
+            try keys.save(SyncPassword.change(transport, keyring: keyring, to: try readPassword("New sync password: ", confirm: true)))
+            print("sync password changed; your other devices ask for it once (`keyloom sync unlock`)")
+        case ("unlock", 0):
+            let transport = try folderTransport(try enabledConfig(store))
+            let keys = syncKeyStore()
+            try keys.save(SyncPassword.unlock(transport, existing: try keys.load(), password: try readPassword("Sync password: ")))
+            print("unlocked; run `keyloom sync now` to sync")
         case ("disable", 0):
             guard var c = try SyncConfig.load(store) else { throw Failure(.error, "sync isn't set up") }
             c.enabled = false

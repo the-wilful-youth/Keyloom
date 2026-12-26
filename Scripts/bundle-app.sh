@@ -46,6 +46,9 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchAgents" "$APP/Contents/Library/LoginItems"
 cp Configuration/Keyloom-Info.plist "$APP/Contents/Info.plist"
+# OAuth clients stay out of git (docs/development/cloud-sync.md); without the file, sign-in sync is hidden
+[ -f Configuration/OAuthClients.local.plist ] &&
+  /usr/libexec/PlistBuddy -c "Merge Configuration/OAuthClients.local.plist" "$APP/Contents/Info.plist" >/dev/null
 cp "$BIN/KeyloomApp" "$APP/Contents/MacOS/KeyloomApp"
 cp "$BIN/keyloom" "$APP/Contents/MacOS/keyloom"
 [ -d Resources ] && cp -R Resources/. "$APP/Contents/Resources/"

@@ -236,14 +236,14 @@ Text Blaze stays unsupported until a genuine, sanitized export exists. So `--for
 
 Sync itself is documented in [sync.md](sync.md); it is not part of the supported 1.0 scope. The CLI commands are summarised here.
 
-- `keyloom sync setup FOLDER [--name N] [--show-recovery-code]` creates a new sync group.
-- `keyloom sync join FOLDER --recovery-code CODE|- [--name N]` pairs this Mac. With `-`, the code is read from standard input, so it stays out of shell history. If this Mac already has a keyring, the code is adopted on top of it (older epochs are kept).
+- `keyloom sync setup FOLDER [--name N]` creates a new sync group with a sync password (asked twice on a terminal, or one line on standard input). In a folder that already has a group, it joins with the password instead.
+- `keyloom sync join FOLDER [--name N]` joins with the group's sync password. The password is never a command-line argument, so it stays out of shell history.
 - `keyloom sync now` runs `syncOnce` until nothing is left, at most 50 runs. It prints a summary and any issues, and exits 1 if there were issues.
 - `keyloom sync conflicts` lists conflicts. `keyloom sync resolve ID keep-local|keep-remote|keep-both` resolves one.
 - `keyloom sync devices` lists this Mac and its peers.
-- `keyloom sync remove-device ID` and `keyloom sync rotate-key` rotate the key.
+- `keyloom sync remove-device ID` ignores a device's changes; follow it with `keyloom sync change-password` so it can't read new ones.
+- `keyloom sync change-password` sets a new password and key; `keyloom sync unlock` enters the new password on the other Macs.
 - `keyloom sync disable [--forget-key]` turns sync off. Snippets are kept.
-- The recovery code is never printed unless `--show-recovery-code` is given (on `setup`, `remove-device`, `rotate-key` or `status`).
 
 Storage:
 - The folder path, the on/off state and the last run's outcome are kept in `sync.json` next to the database. It is written 0600 through `OwnerOnlyFile`.

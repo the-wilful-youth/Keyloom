@@ -11,7 +11,9 @@ user chooses. Any file-sync tool can move that folder between Macs: iCloud Drive
 a USB disk. Keyloom has no server, no account, no network code and no CloudKit, and it needs no paid Apple service
 ([release-process.md](../development/release-process.md)). Only the app runs sync. The agent never does.
 
-**Using your Apple ID or Google account.** Set Up Sync and Join offer one-click buttons for iCloud Drive and for each signed-in Google Drive for desktop account found on the Mac (`~/Library/Mobile Documents/com~apple~CloudDocs`, `~/Library/CloudStorage/GoogleDrive-<account>/My Drive`). Each uses a `Keyloom Sync` folder there, created by Set Up; choose the same one on every Mac. Keyloom still never signs in to either service: the provider's own app moves the encrypted files (decided 2026-12-22 over CloudKit, which needs the paid Apple Developer Program, and Google sign-in, which would need network code in the app).
+**Using your Apple, Google or Microsoft account.** Set Up Sync and Join offer one-click buttons for iCloud Drive and for each signed-in Google Drive for desktop, OneDrive and Dropbox account found on the Mac (`~/Library/Mobile Documents/com~apple~CloudDocs`, `~/Library/CloudStorage/GoogleDrive-<account>/My Drive`, `~/Library/CloudStorage/OneDrive-<account>`, `~/Library/CloudStorage/Dropbox[-<account>]`). Folders macOS keeps after an account is removed or re-added (named with a trailing date, e.g. `GoogleDrive-<account> (13-03-25 1:24 AM)`) are skipped. Each uses a `Keyloom Sync` folder there, created by Set Up; choose the same one on every Mac. With these folder buttons Keyloom doesn't sign in: the provider's own app moves the encrypted files.
+
+**Signing in with Google or Microsoft.** Builds registered with Google and Microsoft also offer **Continue with Google** and **Continue with Microsoft** in Set Up Sync and Join. Keyloom then talks to Google Drive or OneDrive itself, without their desktop apps, and stores the encrypted files in its own app folder there (Google's hidden app data, OneDrive's *Apps/Keyloom*); it can't see your other files. Sign in to the **same account on every Mac** and enter your **sync password**. Google or Microsoft hold only encrypted files and a key file locked with that password, so they can't read your snippets. While Keyloom is open it checks for changes every 30 seconds; real push needs a server, which Keyloom doesn't run. Turning sync off signs out on that Mac. Apple (CloudKit) isn't offered because it needs the paid Apple Developer Program. Details and what is still untested: [cloud-sync.md](../development/cloud-sync.md).
 
 **Sync encryption is not database encryption.** Keyloom doesn't encrypt its local SQLite database. FileVault and file
 permissions protect it ([architecture.md](../development/architecture.md) §9). Sync encryption protects only the copies that leave the Mac through the
@@ -29,46 +31,46 @@ sync folder. The live database file is never written to that folder.
   never logged. `SyncKeyring.description` prints epoch ids only. Tests use `InMemoryKeyStore` and never touch the
   Keychain.
 
-### Recovery and pairing code
+### Sync password
 
-The code holds 40 bytes: version `1`, the key id (4 bytes, big-endian), the 32-byte secret, and the first 3 bytes of the
-SHA-256 of the preceding 37 bytes. It's written as 64 Crockford base32 characters in 16 groups of 4, for example
-`7K2Q-…-M4ZD`. Decoding ignores case, spaces and hyphens, and reads `O` as `0` and `I`/`L` as `1`. It returns one of
-these errors: invalid character, wrong length, checksum mismatch, unsupported version.
+You choose a sync password (at least 10 characters) when you set up sync on the first device. It locks the group's key
+in a `sync-key` file stored with the encrypted files (in the sync folder, or in the account's app folder). Another device
+needs only the same folder or account and the password: it opens the file, keeps the key in its Keychain together with
+a key derived from the password (never the password itself), and doesn't ask again. Keyloom and the storage provider
+never see the password. Exact format: [sync-format.md](../development/sync-format.md#sync-password-and-key-file).
 
-- **Pairing:** create the group on the first Mac (`SyncKeyring.generate()`) and show `recoveryCode`. Type the code on
-  each other Mac (`SyncKeyring(recoveryCode:)`), which replaces whatever keyring that Mac had. Pairing is manual, and
-  the code is the only secret. Anyone who has it can read and write the group's data, so treat it like a password.
-- **Older epochs** don't travel in the code. Each device's manifest is sealed with the current key and carries the
-  retired epochs. A Mac paired after a rotation learns them from any current-key manifest, so it can still read old
-  bundles. Retired keys are accepted only from current-key manifests and only for ids below the current one. A removed
-  device, which lacks the new key, therefore can't plant keys.
+- **The password is only as strong as you make it:** anyone who copies the key file can try passwords offline.
+  PBKDF2-SHA256 with 600 000 rounds slows that down. Use a password you don't use elsewhere.
+- **Forgot it?** On any device that still syncs, choose **Change Sync Password…**. No old password is needed. Your
+  other devices then ask for the new one once.
+- **Older epochs** travel in each device's manifest, sealed with the current key, so a device that joins after a key
+  change can still read old bundles. Retired keys are accepted only from current-key manifests and only for ids below
+  the current one, so a removed device, which lacks the new key, can't plant keys.
+- **Groups set up before sync passwords** keep working. Settings offers **Set Sync Password…**; once a device sets one,
+  the others ask for it once. A new device can't join such a group until one has been set.
 
-### Rotation and device removal
+### Device removal and password changes
 
-`SyncEngine.removeDevice(id)` marks the peer `removed` (its folder is ignored from then on) and calls `rotateKey()`,
-which adds a new random epoch and returns the new code. The user types that code on every remaining Mac
-(`keyring.adopting(recoveryCode:)` keeps older epochs and never downgrades). Until a Mac does so, it reports
-`unknownKey(N)` for new files and keeps working with what it has.
+**Remove…** marks the peer `removed` (its folder is ignored from then on) and replaces the key, then Settings asks for
+a new sync password. Changing the password replaces the key again and locks the key file with the new password, so the
+removed device can't open it. Every other device asks for the new password once and then catches up.
 
-What rotation guarantees:
-- The removed Mac can't read anything sealed after the rotation.
-- It can't forge new-epoch files.
-- Once a Mac knows a peer uses the new epoch, it rejects that peer's later bundles sealed with an older epoch
-  (`retiredKey`), so the removed Mac can't plant records in that peer's folder. A Mac learns this when it applies a
-  new-epoch bundle from the peer, or reads a new-epoch manifest from it after applying everything that manifest lists.
-  The epoch is kept per peer and never goes back.
+What this guarantees:
+- The removed device can't read anything sealed after the change, or forge new-key files, once you've chosen a new
+  password it doesn't know.
+- Once a device knows a peer uses the new key, it rejects that peer's later bundles sealed with an older key
+  (`retiredKey`), so the removed device can't plant records in that peer's folder. The epoch is kept per peer and never
+  goes back.
 
-What rotation doesn't guarantee:
-- The removed Mac still knows everything it saw before.
-- It can still decrypt old bundles left in the folder.
-- Until a remaining Mac has entered the new code and synced once, its old-epoch bundles are still accepted (they
-  can't be told apart from the removed Mac's), so the removed Mac can still write files that look like that Mac's
-  during that window. Enter the new code on every Mac promptly.
+What it doesn't guarantee:
+- The removed device still knows everything it saw before, and can still decrypt old bundles left in the folder.
+- Until every remaining device has entered the new password and synced once, its old-key bundles are still accepted
+  (they can't be told apart from the removed device's). Enter the new password on your other devices promptly.
+- If you skip the new password, the removed device can still open the key file with the old one.
 
-Old keys stay readable indefinitely: the "rotation completes" step (re-encrypting history and pruning old epochs) isn't
-implemented. If the old data matters, delete the removed device's folder and start a fresh sync folder: each device
-re-exports everything automatically into an empty folder.
+Old keys stay readable indefinitely: re-encrypting history and pruning old epochs isn't implemented. If the old data
+matters, delete the removed device's folder and start a fresh sync folder: each device re-exports everything into an
+empty folder.
 
 ## File format (`.klsb` bundles, `.klsm` manifests)
 

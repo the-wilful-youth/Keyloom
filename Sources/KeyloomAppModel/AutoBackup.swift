@@ -73,8 +73,8 @@ public enum AutoBackup {
     }
 }
 
-/// iCloud Drive and Google Drive for desktop folders on this Mac, offered as one-click sync and backup locations.
-/// Keyloom never signs in to either: the provider's own app moves the (encrypted) files.
+/// iCloud Drive, Google Drive, OneDrive and Dropbox folders on this Mac, offered as one-click sync and backup locations.
+/// Keyloom never signs in to any of them: the provider's own app moves the (encrypted) files.
 public enum CloudFolders {
     public struct Location: Hashable, Sendable {
         public let name: String
@@ -93,17 +93,34 @@ public enum CloudFolders {
         var found: [Location] = []
         let iCloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
         if isDirectory(iCloud) { found.append(Location(name: "iCloud Drive", url: iCloud)) }
-        // Google Drive for desktop: ~/Library/CloudStorage/GoogleDrive-<account>/My Drive. Stale leftovers of removed
-        // accounts lack "My Drive", so they are skipped.
+        // Google Drive for desktop: ~/Library/CloudStorage/GoogleDrive-<account>/My Drive. Leftovers of removed or
+        // re-added accounts (often still with "My Drive") are filtered out by isLeftover.
         let storage = home.appendingPathComponent("Library/CloudStorage")
-        let entries = (try? fm.contentsOfDirectory(atPath: storage.path)) ?? []
-        for entry in entries.sorted() where entry.hasPrefix("GoogleDrive-") {
+        let entries = ((try? fm.contentsOfDirectory(atPath: storage.path)) ?? []).sorted()
+            .filter { !isLeftover($0) }
+        for entry in entries where entry.hasPrefix("GoogleDrive-") {
             let myDrive = storage.appendingPathComponent(entry).appendingPathComponent("My Drive")
-            guard isDirectory(myDrive) else { continue }
             let account = String(entry.dropFirst("GoogleDrive-".count))
+            guard isDirectory(myDrive) else { continue }
             found.append(Location(name: "Google Drive (\(account))", url: myDrive))
         }
+        // OneDrive (Microsoft account): CloudStorage/OneDrive-Personal or OneDrive-<organisation>, synced at its root.
+        for entry in entries where entry.hasPrefix("OneDrive-") && isDirectory(storage.appendingPathComponent(entry)) {
+            let account = String(entry.dropFirst("OneDrive-".count))
+            found.append(Location(name: "OneDrive (\(account))", url: storage.appendingPathComponent(entry)))
+        }
+        // Dropbox: CloudStorage/Dropbox, or Dropbox-<account> with several accounts.
+        for entry in entries where (entry == "Dropbox" || entry.hasPrefix("Dropbox-")) && isDirectory(storage.appendingPathComponent(entry)) {
+            let account = entry.dropFirst("Dropbox".count).drop(while: { $0 == "-" })
+            found.append(Location(name: account.isEmpty ? "Dropbox" : "Dropbox (\(account))", url: storage.appendingPathComponent(entry)))
+        }
         return found
+    }
+
+    /// A folder macOS kept after an account was removed or re-added: renamed with a trailing " (<date>)".
+    static func isLeftover(_ entry: String) -> Bool {
+        guard entry.hasSuffix(")"), let open = entry.range(of: " (", options: .backwards) else { return false }
+        return entry[open.upperBound...].contains(where: \.isNumber)
     }
 }
 

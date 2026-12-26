@@ -138,15 +138,15 @@ Optional, off by default, end-to-end encrypted. Your Macs exchange encrypted fil
 
 ### Set up (first Mac)
 
-Settings → **Sync** → **Set Up Sync…**: choose a folder your Macs share (for example in iCloud Drive), check **This Mac's name**, then **Set Up**. Keyloom shows the **Recovery code** (64 characters in groups of 4). **Copy** it and store it like a password, for example in a password manager: anyone with the code and access to the folder can read and change your synced snippets.
+Settings → **Sync** → **Set Up Sync…**: choose a folder your Macs share (for example in iCloud Drive), check **This Mac's name**, choose a **sync password** (at least 10 characters, typed twice), then **Set Up**. Store the password safely, for example in a password manager: Keyloom can't recover it.
 
-CLI: `keyloom sync setup FOLDER [--name N] --show-recovery-code`.
+CLI: `keyloom sync setup FOLDER [--name N]` (asks for the password, or reads one line from standard input).
 
 ### Join (each other Mac)
 
-Settings → Sync → **Join from Another Mac…**: choose the same shared folder, name this Mac, and enter the **Recovery code** (find it on the first Mac in Settings → Sync → **Show Recovery Code…**). **Join**.
+Settings → Sync → **Join from Another Mac…**: choose the same shared folder, name this Mac, and enter the **sync password** you chose on the first Mac. **Join**.
 
-CLI: `keyloom sync join FOLDER --recovery-code -` (reads the code from standard input, so it doesn't land in your shell history).
+CLI: `keyloom sync join FOLDER` (the password is never an argument, so it doesn't land in your shell history).
 
 ### Day to day
 
@@ -165,10 +165,10 @@ CLI: `keyloom sync conflicts`, `keyloom sync resolve ID keep-local|keep-remote|k
 
 ### Remove a Mac, replace the key, turn off
 
-- **Remove…** next to a Mac (**Remove and Replace Key**): its changes are ignored from now on and a new recovery code is created. Enter it on every Mac you keep. The removed Mac can't read anything new, but keeps what it already had. CLI: `keyloom sync remove-device ID --show-recovery-code`.
-- **Replace Sync Key…** creates a new code without removing a Mac. CLI: `keyloom sync rotate-key --show-recovery-code`.
+- **Remove…** next to a Mac (**Remove and Change Password…**): its changes are ignored from now on, then you choose a new sync password. Your other Macs ask for it once. The removed Mac can't read anything new, but keeps what it already had. CLI: `keyloom sync remove-device ID`, then `keyloom sync change-password`.
+- **Change Sync Password…** sets a new password (also if you forgot the old one) and replaces the key. CLI: `keyloom sync change-password`; on the other Macs, `keyloom sync unlock`.
 - **Turn Off Sync…**: **Turn Off, Keep Key** (turn it back on later without the code) or **Turn Off and Forget Key**. Your snippets stay on this Mac. CLI: `keyloom sync disable [--forget-key]`.
-- If Settings → Sync says "The sync key isn't on this Mac", turn sync off and join again with the recovery code.
+- If Settings → Sync asks for the sync password, it was changed on another Mac: enter the new one.
 
 Settings are stored next to the database as `sync.json` (owner-only), shared by the app and the CLI. Details: [sync.md](sync.md).
 
@@ -191,7 +191,7 @@ Keyloom never checks in the background and never installs without your click. **
 | `import [--format …] [--dry-run] [--skip-invalid] [--include-variables] [--include-counters] FILE` | import (all or nothing) |
 | `export [--format keyloom\|csv] [FILE] [--snippets …] [--variables …] [--counters]` | export |
 | `backup FILE [--include-sensitive]`, `restore FILE [--yes]` | backup and restore (stop the agent first) |
-| `sync status\|setup\|join\|now\|conflicts\|resolve\|devices\|remove-device\|rotate-key\|disable` | encrypted folder sync; the recovery code is printed only with `--show-recovery-code` |
+| `sync status\|setup\|join\|now\|conflicts\|resolve\|devices\|remove-device\|change-password\|unlock\|disable` | encrypted folder sync; the sync password is read from a prompt or standard input |
 | `status`, `doctor [--repair]`, `reload [--wait]` | health and reload |
 | `agent status\|start\|stop\|restart\|enable\|disable\|uninstall` | background agent and start at login |
 

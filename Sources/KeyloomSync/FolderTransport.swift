@@ -18,9 +18,10 @@ public protocol SyncTransport: AnyObject {
 ///
 ///     <url>/keyloom-sync/v1/devices/<deviceID>/manifest.klsm
 ///     <url>/keyloom-sync/v1/devices/<deviceID>/bundles/<sequence>.klsb
+///     <url>/keyloom-sync/v1/sync-key        (the group's key, locked with the sync password)
 ///
 /// Each device writes only its own folder, with temp file + rename. The live SQLite database is never placed here.
-public final class FolderTransport: SyncTransport {
+public final class FolderTransport: SyncTransport, SyncKeyFileStorage {
     public let url: URL
     public let maxFileBytes: Int
     public var rootURL: URL { url.appendingPathComponent("keyloom-sync/v1", isDirectory: true) }
@@ -56,6 +57,9 @@ public final class FolderTransport: SyncTransport {
     public func writeManifest(_ data: Data, deviceID: String) throws { try write(data, to: deviceURL(deviceID).appendingPathComponent("manifest.klsm")) }
     public func readBundle(deviceID: String, sequence: Int64) throws -> Data? { try read(bundleURL(deviceID, sequence)) }
     public func writeBundle(_ data: Data, deviceID: String, sequence: Int64) throws { try write(data, to: bundleURL(deviceID, sequence)) }
+
+    public func readKeyFile() throws -> Data? { try read(rootURL.appendingPathComponent("sync-key")) }
+    public func writeKeyFile(_ data: Data) throws { try write(data, to: rootURL.appendingPathComponent("sync-key")) }
 
     public func bundleSequences(deviceID: String) throws -> [Int64] {
         // Strict "<positive integer>.klsb": skips ".x.tmp", "5 2.klsb", "5 (conflicted copy).klsb", ".icloud" stubs.
