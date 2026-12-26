@@ -51,11 +51,11 @@ Examples of what we especially want to hear about:
 - Crafted archives, imports, backups, sync bundles or templates that run code, escape limits, or corrupt data.
 - Weaknesses in the sync encryption or update signature checks.
 
-Out of scope (see [threat-model.md](docs/security/threat-model.md) §6 for the reasoning):
+Out of scope (see [threat-model.md](macos/docs/security/threat-model.md) §6 for the reasoning):
 - Attacks that need root or admin rights, a disabled SIP, MDM or configuration profiles.
 - Malware already running as the same user reading or modifying Keyloom's files. The database isn't encrypted at rest; this is documented. Reports about **privilege gain** through Keyloom (e.g. inheriting its TCC grants) are in scope.
 - Other apps that hold Input Monitoring or Accessibility.
-- Gatekeeper warnings on unsigned or ad-hoc builds. They are expected and documented in [installation.md](docs/user-guide/installation.md).
+- Gatekeeper warnings on unsigned or ad-hoc builds. They are expected and documented in [installation.md](macos/docs/user-guide/installation.md).
 - Vulnerabilities in macOS itself. Please report those to Apple.
 - Social engineering of the maintainer, and physical access to an unlocked Mac.
 
@@ -63,17 +63,17 @@ Out of scope (see [threat-model.md](docs/security/threat-model.md) §6 for the r
 
 These facts describe the code in this repository; check them against the release notes of the build you run.
 
-- **Code signing.** Public releases are signed with one persistent, self-signed certificate, "Keyloom Release" (SHA-1 `BE887DBF11D6AF665CC040DA89B184375A27048A`; [release-process.md](docs/development/release-process.md)). They are **not notarised**, and macOS requires explicit approval of the first launch ("Open Anyway"). Other Macs don't trust the certificate automatically, so the signature identifies builds made with the same key, not a verified developer. Ad-hoc-signed builds are unsupported. Its private key is kept in a separate, locked keychain and an encrypted offline backup. The update-manifest public key is `ISyX3cFZ7SkGMeh4fJbLNwNRNOMb5LMGOlRcuWH3KaI=`. Every build has the hardened runtime and no entitlements. The local development identity (`Scripts/dev-signing-cert.sh`) has its key only in the developer's login keychain, never in the repository, and `package-dist.sh` refuses to package an app signed with it.
-- **Downloads.** Each release lists SHA-256 checksums (`SHA256SUMS.txt`); see [installation.md](docs/user-guide/installation.md).
-- **Updates.** Keyloom never updates itself and never checks in the background. Only when you click **Check for Updates** does the app list releases through the GitHub Releases API (`api.github.com`, unauthenticated; drafts ignored; beta builds see pre-releases, stable builds don't; nothing equal or older is offered), fetch the newest eligible release's `manifest.json` and its detached Ed25519 signature over HTTPS from GitHub, verify the signature with the public key bundled in the app before decoding, require the signed version to equal the release tag, apply expiry, replay and channel rules, and, if you confirm, download the ZIP, check its size and SHA-256, and show it in Finder. You replace the app yourself. With a missing or invalid bundled key the app makes no request and only opens the releases page. Key handling and the manifest format: [updates.md](docs/development/updates.md).
+- **Code signing.** Public releases are signed with one persistent, self-signed certificate, "Keyloom Release" (SHA-1 `BE887DBF11D6AF665CC040DA89B184375A27048A`; [release-process.md](macos/docs/development/release-process.md)). They are **not notarised**, and macOS requires explicit approval of the first launch ("Open Anyway"). Other Macs don't trust the certificate automatically, so the signature identifies builds made with the same key, not a verified developer. Ad-hoc-signed builds are unsupported. Its private key is kept in a separate, locked keychain and an encrypted offline backup. The update-manifest public key is `ISyX3cFZ7SkGMeh4fJbLNwNRNOMb5LMGOlRcuWH3KaI=`. Every build has the hardened runtime and no entitlements. The local development identity (`Scripts/dev-signing-cert.sh`) has its key only in the developer's login keychain, never in the repository, and `package-dist.sh` refuses to package an app signed with it.
+- **Downloads.** Each release lists SHA-256 checksums (`SHA256SUMS.txt`); see [installation.md](macos/docs/user-guide/installation.md).
+- **Updates.** Keyloom never updates itself and never checks in the background. Only when you click **Check for Updates** does the app list releases through the GitHub Releases API (`api.github.com`, unauthenticated; drafts ignored; beta builds see pre-releases, stable builds don't; nothing equal or older is offered), fetch the newest eligible release's `manifest.json` and its detached Ed25519 signature over HTTPS from GitHub, verify the signature with the public key bundled in the app before decoding, require the signed version to equal the release tag, apply expiry, replay and channel rules, and, if you confirm, download the ZIP, check its size and SHA-256, and show it in Finder. You replace the app yourself. With a missing or invalid bundled key the app makes no request and only opens the releases page. Key handling and the manifest format: [updates.md](macos/docs/development/updates.md).
 - **Network.** The update check above is the only network code (`URLSession` in `UpdateChecker`, app only; hosts `api.github.com`, `github.com` and GitHub's download redirects). The background agent has no network code. Sync exchanges encrypted files through a folder you choose; Keyloom itself opens no network connection for it. No accounts, analytics or telemetry.
 
 ## Security documentation
 
-- [threat-model.md](docs/security/threat-model.md): assets, trust boundaries, threats and residual risks.
-- [security-review.md](docs/security/security-review.md): review findings and their status.
-- [permissions.md](docs/user-guide/permissions.md): what each macOS permission is used for.
-- [privacy.md](docs/user-guide/privacy.md): what Keyloom observes, stores and sends.
-- [code-signing.md](docs/development/code-signing.md): development signing and why one stable identity is needed.
-- [release-process.md](docs/development/release-process.md): the release certificate, key ceremony and packaging.
-- [updates.md](docs/development/updates.md): the update signature scheme and key handling.
+- [threat-model.md](macos/docs/security/threat-model.md): assets, trust boundaries, threats and residual risks.
+- [security-review.md](macos/docs/security/security-review.md): review findings and their status.
+- [permissions.md](macos/docs/user-guide/permissions.md): what each macOS permission is used for.
+- [privacy.md](macos/docs/user-guide/privacy.md): what Keyloom observes, stores and sends.
+- [code-signing.md](macos/docs/development/code-signing.md): development signing and why one stable identity is needed.
+- [release-process.md](macos/docs/development/release-process.md): the release certificate, key ceremony and packaging.
+- [updates.md](macos/docs/development/updates.md): the update signature scheme and key handling.
