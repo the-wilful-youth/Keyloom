@@ -176,7 +176,7 @@ func emptyToNil(_ s: String?) -> String?? { s.map { $0.isEmpty ? nil : $0 } }
 /// The exclusive maintenance lock (DatabaseMaintenanceLock) for `restore` and `doctor --repair`, held until this
 /// short-lived process exits. Ordinary writes hold the shared lock through their read-write SnippetStore. Neither
 /// waits: a conflict is reported and nothing is written.
-var databaseAccess: DatabaseMaintenanceLock?
+nonisolated(unsafe) var databaseAccess: DatabaseMaintenanceLock? // the CLI is single-threaded; only its main thread touches this
 
 func holdExclusiveDatabaseAccess() throws {
     let lock: DatabaseMaintenanceLock?

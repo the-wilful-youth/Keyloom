@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import KeyloomApp
 
-@Suite
+@Suite @MainActor
 struct SettingsNavigationTests {
     @Test func categoriesAreInSidebarOrder() {
         #expect(SettingsCategory.allCases.map(\.title) == [

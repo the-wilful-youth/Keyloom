@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 import Testing
 @testable import KeyloomCore
@@ -180,7 +181,7 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let stop = DispatchSemaphore(value: 0)
     let writerDone = DispatchSemaphore(value: 0)
-    var writerError: Error?
+    let writerError = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
     Thread.detachNewThread {
         defer { writerDone.signal() }
         do {
@@ -191,7 +192,7 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
                 try w.importSnippets([Snippet(name: "n", shortcut: ";w\(i)z", content: "c", folder: "F\(i)")])
                 i += 1
             }
-        } catch { writerError = error }
+        } catch { writerError.withLock { $0 = error } }
     }
     let reader = try SnippetStore(url: url, checkIntegrity: false)
     for n in 0..<15 {
@@ -203,7 +204,7 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
     }
     stop.signal()
     writerDone.wait()
-    #expect(writerError == nil)
+    #expect(writerError.withLock { $0 } == nil)
 }
 
 @Test func restoreRejectsCorruptNewerAndTruncatedBackupsWithoutTouchingLiveData() throws {
@@ -343,8 +344,7 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
     let url = freshURL()
     let setup = try SnippetStore(url: url)
     let seqBefore = try setup.latestLocalSequence()
-    let lock = NSLock()
-    var values: [Int] = [], errors: [String] = []
+    let results = OSAllocatedUnfairLock(initialState: (values: [Int](), errors: [String]()))
     DispatchQueue.concurrentPerform(iterations: 8) { worker in
         do {
             let s = try SnippetStore(url: url, checkIntegrity: false)
@@ -353,10 +353,11 @@ private func snapshot(_ s: SnippetStore) throws -> [String] {
                 let v = try s.reserveCounter("invoice")
                 if i % 5 == 4 { s.rollback(); continue } // failed expansion: number not consumed
                 try s.commit()
-                lock.withLock { values.append(v) }
+                results.withLock { $0.values.append(v) }
             }
-        } catch { lock.withLock { errors.append("\(worker): \(error)") } }
+        } catch { results.withLock { $0.errors.append("\(worker): \(error)") } }
     }
+    let (values, errors) = results.withLock { ($0.values, $0.errors) }
     #expect(errors.isEmpty, "\(errors)")
     #expect(values.count == 8 * 40 && Set(values).count == values.count)    // never repeats
     #expect(Set(values) == Set(1...(8 * 40)))                              // rollbacks leave no holes

@@ -372,7 +372,8 @@ final class Session {
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = true
         let done = DispatchSemaphore(value: 0)
-        var opened: NSRunningApplication?, error: Error?
+        // Written by the completion handler before `done.signal()`, read only after `done.wait`: the semaphore orders them.
+        nonisolated(unsafe) var opened: NSRunningApplication?, error: Error?
         switch target.launch {
         case .shared:
             NSWorkspace.shared.open([doc], withApplicationAt: appURL, configuration: cfg) { a, e in opened = a; error = e; done.signal() }
@@ -777,7 +778,7 @@ if let times = opt("--open-permissions").flatMap(Int.init) {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.keyloom.app") else { fail("Keyloom not installed") }
     for i in 1...times {
         let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
-        let done = DispatchSemaphore(value: 0); var app: NSRunningApplication?
+        let done = DispatchSemaphore(value: 0); nonisolated(unsafe) var app: NSRunningApplication? // ordered by `done`
         NSWorkspace.shared.openApplication(at: url, configuration: cfg) { a, _ in app = a; done.signal() }
         _ = done.wait(timeout: .now() + 30)
         guard let app else { fail("Keyloom didn't open") }

@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import KeyloomApp
 
-@Suite struct TextSubstitutionTests {
+@Suite @MainActor struct TextSubstitutionTests {
     /// Writes into a throwaway suite, never .standard.
     @Test func disablingWritesFalseForEverySubstitutionKey() throws {
         let suite = "keyloom-test-\(UUID().uuidString)"

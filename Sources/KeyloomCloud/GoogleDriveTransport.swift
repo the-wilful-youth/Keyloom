@@ -9,7 +9,7 @@ import KeyloomSync
 ///
 /// Drive allows duplicate names: the most recently modified file wins (ties: the greater id), so every Mac picks the same one.
 /// No push without a public server, so `startWatching` polls the changes feed.
-public final class GoogleDriveTransport: SyncTransport, SyncKeyFileStorage {
+public final class GoogleDriveTransport: SyncTransport, SyncKeyFileStorage, @unchecked Sendable {
     public let pollInterval: TimeInterval
     public let maxFileBytes: Int
     private let client: AuthorizedClient

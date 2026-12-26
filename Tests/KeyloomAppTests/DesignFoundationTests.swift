@@ -7,7 +7,7 @@ import KeyloomTemplates
 import Testing
 @testable import KeyloomApp
 
-@Suite
+@Suite @MainActor
 struct DesignFoundationTests {
     @MainActor @Test func appearancePersistsAndDefaultsToSystem() throws {
         let suite = "keyloom-test-appearance-\(UUID().uuidString)"

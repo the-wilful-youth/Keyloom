@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import Testing
 @testable import KeyloomAppModel
@@ -13,9 +14,9 @@ struct InterfaceDensityTests {
         let settings = AppSettings(defaults: defaults)
         #expect(settings.interfaceDensity == .balanced)
 
-        var defaultsChanges = 0
+        let defaultsChanges = OSAllocatedUnfairLock(initialState: 0)
         let token = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in defaultsChanges += 1 }
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in defaultsChanges.withLock { $0 += 1 } }
         defer { NotificationCenter.default.removeObserver(token) }
 
         func notifies(_ change: () -> Void) -> Bool {
@@ -26,16 +27,16 @@ struct InterfaceDensityTests {
         }
 
         #expect(!notifies { settings.interfaceDensity = .balanced })
-        #expect(defaultsChanges == 0)
+        #expect(defaultsChanges.withLock { $0 } == 0)
         #expect(defaults.persistentDomain(forName: suite)?["interfaceDensity"] == nil)
 
         #expect(notifies { settings.interfaceDensity = .compact })
         #expect(defaults.string(forKey: "interfaceDensity") == "compact")
         #expect(AppSettings(defaults: defaults).interfaceDensity == .compact)
 
-        defaultsChanges = 0
+        defaultsChanges.withLock { $0 = 0 }
         #expect(!notifies { settings.interfaceDensity = .compact })
-        #expect(defaultsChanges == 0)
+        #expect(defaultsChanges.withLock { $0 } == 0)
 
         defaults.set("unknown", forKey: "interfaceDensity")
         #expect(AppSettings(defaults: defaults).interfaceDensity == .balanced)

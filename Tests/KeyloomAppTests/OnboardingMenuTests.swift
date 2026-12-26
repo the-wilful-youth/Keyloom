@@ -3,7 +3,7 @@ import KeyloomCore
 import Testing
 @testable import KeyloomApp
 
-@Suite
+@Suite @MainActor
 struct OnboardingMenuTests {
     @Test func stepLabelsAndTitles() {
         #expect((0..<3).map(OnboardingView.stepLabel) == ["Step 1 of 3", "Step 2 of 3", "Step 3 of 3"])

@@ -2,7 +2,7 @@
 
 ## Build and test
 
-Requires macOS 14+ and Xcode or the Command Line Tools with Swift 5.10+. No third-party dependencies, no paid Apple membership.
+Requires Xcode 27 or its Command Line Tools with Swift 6.4+ (Swift 6 language mode) to build; the app runs on macOS 14+. No third-party dependencies, no paid Apple membership.
 
 ```sh
 swift build                    # every target (debug)
@@ -24,12 +24,12 @@ Bundling re-signs the app, and an ad-hoc signature change invalidates permission
 
 ## CI (`.github/workflows/build.yml`)
 
-Runs on every pull request and every push to `main`, on GitHub's `macos-15` runner (free for public repositories):
+Runs on every pull request and every push to `main`, on GitHub's `xcode-27` runner (Xcode 27, Swift 6.4):
 1. `swift build --build-tests` (every target, including tests and the bench harness)
 2. `swift build -c release`
 3. `swift test` (unit tests: pure logic plus temporary SQLite files, about a second)
 
-CI never needs keyboard permissions, signing certificates, an Apple Developer membership or a GUI session. Benchmarks and permission-dependent tests stay manual ([testing.md](testing.md)). The runner's Swift is older than most local toolchains; see [testing.md](testing.md#continuous-integration). The workflow token is read-only (`contents: read`). Checkout is a plain `git fetch` with no token: the repository uses SHA-256 object IDs, which `actions/checkout` doesn't support.
+CI never needs keyboard permissions, signing certificates, an Apple Developer membership or a GUI session. Benchmarks and permission-dependent tests stay manual ([testing.md](testing.md)). The workflow token is read-only (`contents: read`). Checkout is a plain `git fetch` with no token: the repository uses SHA-256 object IDs, which `actions/checkout` doesn't support.
 
 Why it exists: on 2026-12-05 a merge of `main` into a feature branch silently kept stale copies of 6 files. `main` then didn't compile until the files were restored (commit `8333836`). A required build check would have blocked that merge.
 

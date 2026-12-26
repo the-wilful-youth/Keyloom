@@ -28,7 +28,7 @@ These apply to people and to coding agents ([AGENTS.md](AGENTS.md) is the source
 
 ## Build and test
 
-Requires Xcode or the Command Line Tools (Swift 5.10+) on macOS 14+.
+Requires Xcode 27 or its Command Line Tools (Swift 6.4+) to build; the app runs on macOS 14+.
 
 ```sh
 swift build                    # all targets

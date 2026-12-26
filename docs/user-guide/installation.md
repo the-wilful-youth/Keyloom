@@ -72,7 +72,7 @@ The uninstall flow hasn't been run end to end on a release build yet ([testing.m
 
 ## Build from source
 
-Requires Xcode (or the Command Line Tools) with Swift 5.10+ on macOS 14+.
+Requires Xcode 27 (or its Command Line Tools) with Swift 6.4+ to build; the app runs on macOS 14+.
 
 ```sh
 git clone https://github.com/the-wilful-youth/Keyloom.git && cd Keyloom

@@ -771,7 +771,7 @@ private struct WelcomeDetailPane: View {
 }
 
 /// The production app icon (onboarding, About).
-enum Brand {
+@MainActor enum Brand {
     /// Read from the bundle's AppIcon.icns, not `NSApp.applicationIconImage`: that asks LaunchServices, and
     /// Scripts/bundle-app.sh unregisters build copies (`lsregister -u`), so they got the generic icon. The
     /// fallback covers `swift run` (no bundle resources).
@@ -819,7 +819,7 @@ struct LibrarySearchField: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
+    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
         var focusRequest: Int
 

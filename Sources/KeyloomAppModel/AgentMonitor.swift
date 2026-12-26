@@ -320,7 +320,7 @@ public final class AgentMonitor {
 
     /// Runs `refresh` on each permission change (debounced) and on the fallback interval while `pending` has an
     /// unverified permission; returns on success, after the limit, or when the caller's task is cancelled.
-    public func watchWhilePending(_ pending: Set<PermissionKind>, refresh: @escaping @MainActor () async -> Void) async {
+    public func watchWhilePending(_ pending: Set<PermissionKind>, refresh: @escaping @MainActor @Sendable () async -> Void) async {
         guard Self.needsFreshCheck(pending: pending, status) else { return }
         let start = ContinuousClock.now
         let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { c in
@@ -331,21 +331,28 @@ public final class AgentMonitor {
             c.onTermination = { _ in notify_cancel(registered) }
         }
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
-                for await _ in changes {
-                    guard (try? await Task.sleep(for: Self.permissionChangeDebounce)) != nil else { return }
-                    await refresh()
-                    if !Self.continueChecking(elapsed: .now - start, pending: pending, self.status) { return }
-                }
-            }
-            group.addTask { @MainActor in
-                while Self.continueChecking(elapsed: .now - start, pending: pending, self.status) {
-                    guard (try? await Task.sleep(for: Self.permissionCheckInterval)) != nil else { return }
-                    await refresh()
-                }
-            }
+            group.addTask { await self.refreshOnChanges(changes, pending: pending, start: start, refresh: refresh) }
+            group.addTask { await self.refreshPeriodically(pending: pending, start: start, refresh: refresh) }
             await group.next()
             group.cancelAll()
+        }
+    }
+
+    // The two halves of watchWhilePending, as methods: Swift 6.4's region checker rejects them as inline task closures.
+    private func refreshOnChanges(_ changes: AsyncStream<Void>, pending: Set<PermissionKind>, start: ContinuousClock.Instant,
+                                  refresh: @MainActor @Sendable () async -> Void) async {
+        for await _ in changes {
+            guard (try? await Task.sleep(for: Self.permissionChangeDebounce)) != nil else { return }
+            await refresh()
+            if !Self.continueChecking(elapsed: .now - start, pending: pending, status) { return }
+        }
+    }
+
+    private func refreshPeriodically(pending: Set<PermissionKind>, start: ContinuousClock.Instant,
+                                     refresh: @MainActor @Sendable () async -> Void) async {
+        while Self.continueChecking(elapsed: .now - start, pending: pending, status) {
+            guard (try? await Task.sleep(for: Self.permissionCheckInterval)) != nil else { return }
+            await refresh()
         }
     }
 
@@ -875,19 +882,19 @@ final class AgentClient {
         await call(timeout: Self.postEventRequestTimeout) { proxy, done in proxy.requestPostEventAccess { done($0) } }
     }
 
-    private func call<T>(timeout: TimeInterval = AgentIPC.requestTimeout,
-                         _ body: @escaping (AgentXPC, @escaping (T) -> Void) -> Void) async -> T? {
+    private func call<T: Sendable>(timeout: TimeInterval = AgentIPC.requestTimeout,
+                         _ body: @escaping (AgentXPC, @escaping @Sendable (T) -> Void) -> Void) async -> T? {
         await connect(AgentIPC.interface(), timeout: timeout) { (proxy: AgentXPC, done) in body(proxy, done) }
     }
 
     /// v2 calls; nil from an agent that doesn't speak v2 (its exported interface lacks the method, so the call errors).
-    private func callV2<T>(timeout: TimeInterval = AgentIPC.requestTimeout,
-                           _ body: @escaping (AgentXPCv2, @escaping (T) -> Void) -> Void) async -> T? {
+    private func callV2<T: Sendable>(timeout: TimeInterval = AgentIPC.requestTimeout,
+                           _ body: @escaping (AgentXPCv2, @escaping @Sendable (T) -> Void) -> Void) async -> T? {
         await connect(AgentIPC.interfaceV2(), timeout: timeout, body)
     }
 
-    private func connect<P, T>(_ interface: NSXPCInterface, timeout: TimeInterval,
-                               _ body: @escaping (P, @escaping (T) -> Void) -> Void) async -> T? {
+    private func connect<P, T: Sendable>(_ interface: NSXPCInterface, timeout: TimeInterval,
+                               _ body: @escaping (P, @escaping @Sendable (T) -> Void) -> Void) async -> T? {
         // Checked per request: TestIsolation.isActive is latched, so removing the marker later doesn't re-enable XPC.
         guard !isTestIsolated(), let connection = openConnection(interface) else { return nil }
         connection.resume()
@@ -960,7 +967,7 @@ enum AgentIdentity: Equatable {
 }
 
 /// XPC replies, interruptions and error handlers arrive on arbitrary queues; the continuation must resume exactly once.
-final class ResumeOnce<T>: @unchecked Sendable {
+final class ResumeOnce<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T?, Never>?
     init(_ c: CheckedContinuation<T?, Never>) { continuation = c }

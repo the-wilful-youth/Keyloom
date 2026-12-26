@@ -100,9 +100,11 @@ struct Evaluator {
     var clipboardValue: String?
 
     /// For field conditions: no clipboard, counters, snippets or locale-dependent behaviour.
-    static let pureContext = TemplateContext(now: Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US_POSIX"),
-                                             timeZone: TimeZone(identifier: "UTC")!, randomIndex: { _ in 0 },
-                                             uuid: { UUID(uuid: UUID_NULL) }, clock: { 0 })
+    static var pureContext: TemplateContext {
+        TemplateContext(now: Date(timeIntervalSince1970: 0), locale: Locale(identifier: "en_US_POSIX"),
+                        timeZone: TimeZone(identifier: "UTC")!, randomIndex: { _ in 0 },
+                        uuid: { UUID(uuid: UUID_NULL) }, clock: { 0 })
+    }
 
     init(context: TemplateContext, fields: [String: Value] = [:], placeholders: Bool = false, conditionMode: Bool = false) {
         self.context = context

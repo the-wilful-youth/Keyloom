@@ -126,11 +126,11 @@ public enum TemplateCompiler {
 
 /// The built-in functions. Adding one = one registry entry plus an evaluation case; unknown names are rejected.
 enum TemplateFunctions {
-    struct Spec {
+    struct Spec: Sendable {
         let minArguments: Int
         let maxArguments: Int
         let literalArguments: [Int]
-        let check: (TemplateCall, inout TemplateCompiler.Info) throws -> Void
+        let check: @Sendable (TemplateCall, inout TemplateCompiler.Info) throws -> Void
 
         var arityDescription: String {
             if maxArguments == 0 { return "takes no arguments" }
@@ -139,7 +139,7 @@ enum TemplateFunctions {
         }
     }
 
-    static let none: (TemplateCall, inout TemplateCompiler.Info) throws -> Void = { _, _ in }
+    static let none: @Sendable (TemplateCall, inout TemplateCompiler.Info) throws -> Void = { _, _ in }
 
     /// Pure functions allowed inside field conditions (`if=`, `requiredif=`).
     static let conditionFunctions: Set<String> = [
@@ -147,7 +147,7 @@ enum TemplateFunctions {
         "add", "sub", "mul", "div", "round", "min", "max", "num", "trim", "lower", "upper",
     ]
 
-    private static func spec(_ min: Int, _ max: Int, literal: [Int] = [], check: @escaping (TemplateCall, inout TemplateCompiler.Info) throws -> Void = none) -> Spec {
+    private static func spec(_ min: Int, _ max: Int, literal: [Int] = [], check: @escaping @Sendable (TemplateCall, inout TemplateCompiler.Info) throws -> Void = none) -> Spec {
         Spec(minArguments: min, maxArguments: max, literalArguments: literal, check: check)
     }
 

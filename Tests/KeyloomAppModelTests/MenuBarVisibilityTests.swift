@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import Testing
 @testable import KeyloomAppModel
@@ -14,9 +15,9 @@ struct MenuBarVisibilityTests {
         let settings = AppSettings(defaults: defaults)
         #expect(settings.showMenuBarIcon) // registered default
 
-        var defaultsChanges = 0
+        let defaultsChanges = OSAllocatedUnfairLock(initialState: 0)
         let token = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in defaultsChanges += 1 }
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in defaultsChanges.withLock { $0 += 1 } }
         defer { NotificationCenter.default.removeObserver(token) }
 
         func notifies(_ change: () -> Void) -> Bool {
@@ -27,17 +28,17 @@ struct MenuBarVisibilityTests {
         }
 
         #expect(!notifies { settings.showMenuBarIcon = true })
-        #expect(defaultsChanges == 0)
+        #expect(defaultsChanges.withLock { $0 } == 0)
         #expect(defaults.persistentDomain(forName: suite)?["showMenuBarIcon"] == nil) // nothing written
 
         #expect(notifies { settings.showMenuBarIcon = false })
         #expect(defaults.bool(forKey: "showMenuBarIcon") == false)
-        #expect(defaultsChanges > 0)
+        #expect(defaultsChanges.withLock { $0 } > 0)
         #expect(!AppSettings(defaults: defaults).showMenuBarIcon) // persisted
 
-        defaultsChanges = 0
+        defaultsChanges.withLock { $0 = 0 }
         #expect(!notifies { settings.showMenuBarIcon = false })
-        #expect(defaultsChanges == 0)
+        #expect(defaultsChanges.withLock { $0 } == 0)
     }
 }
 

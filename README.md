@@ -10,7 +10,7 @@ Native, local-first text expansion for macOS.
 
 [![Release](https://img.shields.io/github/v/release/the-wilful-youth/Keyloom?style=flat-square&color=2ea44f)](https://github.com/the-wilful-youth/Keyloom/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B-000000?style=flat-square&logo=apple&logoColor=white)](docs/user-guide/installation.md)
-[![Swift](https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square&logo=swift&logoColor=white)](docs/development/building.md)
+[![Swift](https://img.shields.io/badge/Swift-6.4%2B-F05138?style=flat-square&logo=swift&logoColor=white)](docs/development/building.md)
 [![Build](https://img.shields.io/github/actions/workflow/status/the-wilful-youth/Keyloom/build.yml?branch=main&style=flat-square&label=build)](https://github.com/the-wilful-youth/Keyloom/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square)](LICENSE)
 
@@ -142,7 +142,7 @@ Later builds haven't been re-benchmarked; the benchmark page lists every run and
 
 ## Building from source
 
-Requires macOS 14 or later and Xcode or the Command Line Tools (Swift 5.10+). No paid Apple Developer membership is needed.
+Requires Xcode 27 or its Command Line Tools (Swift 6.4+) to build; the app runs on macOS 14 or later. No paid Apple Developer membership is needed.
 
 ```sh
 git clone https://github.com/the-wilful-youth/Keyloom.git && cd Keyloom

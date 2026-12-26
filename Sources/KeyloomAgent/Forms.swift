@@ -14,7 +14,7 @@ import KeyloomStorage
 import KeyloomTemplates
 import notify
 
-private struct FormJob {
+private struct FormJob: Sendable {
     let template: CompiledTemplate
     let hit: ShortcutIndex.Match
     /// Process that received the shortcut's keystrokes; 0 = unknown, and then the result can only be copied.
@@ -24,19 +24,19 @@ private struct FormJob {
     let request: FormRequest
 }
 
-private var pendingForm = PendingForm<FormJob>()
+@MainActor private var pendingForm = PendingForm<FormJob>()
 
 /// Bumped by input that can change the original app's text or caret while a form is open: keystrokes and clicks
 /// whose target is the original process (or unknown, to be safe), plus context resets (sleep/wake, input source, lock,
 /// tap re-enable). Keystrokes typed into the form (Keyloom.app) or other apps don't count: macOS keeps a field's
 /// caret when its app loses and regains focus. `typingGeneration` can't be used, every form keystroke bumps it.
-var formGeneration: UInt64 = 0
-private var formTargets = FormInputTargets()
+@MainActor var formGeneration: UInt64 = 0
+@MainActor private var formTargets = FormInputTargets()
 
 private func monotonicNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) } // keeps counting during sleep
 
 /// Called from the tap for every user keystroke and click.
-func noteFormInput(_ event: CGEvent) {
+@MainActor func noteFormInput(_ event: CGEvent) {
     if formTargets.countsInput(target: event.getIntegerValueField(.eventTargetUnixProcessID), now: monotonicNs) {
         formGeneration &+= 1
     }
@@ -44,7 +44,7 @@ func noteFormInput(_ event: CGEvent) {
 
 /// A match of an interactive template: nothing is erased, the shortcut stays typed while the form is open. A new
 /// match replaces an older waiting request (only one form at a time; the old id then answers `.unknownRequest`).
-func openForm(_ template: CompiledTemplate, hit: ShortcutIndex.Match, keyTarget: Int64) {
+@MainActor func openForm(_ template: CompiledTemplate, hit: ShortcutIndex.Match, keyTarget: Int64) {
     guard let fields = try? JSONEncoder().encode(template.fields) else { return }
     let now = Date()
     let timeoutNs = UInt64(AgentIPC.formTimeout * 1e9), openedAt = monotonicNs()
@@ -63,11 +63,11 @@ func openForm(_ template: CompiledTemplate, hit: ShortcutIndex.Match, keyTarget:
     log.info("form request opened")
 }
 
-func pendingFormRequest() -> Data? {
+@MainActor func pendingFormRequest() -> Data? {
     try? pendingForm.pending(now: monotonicNs())?.request.encoded()
 }
 
-func cancelPendingForm(_ id: String) -> Bool {
+@MainActor func cancelPendingForm(_ id: String) -> Bool {
     let cancelled = pendingForm.cancel(id, now: monotonicNs())
     if cancelled { formTargets.closed() }
     return cancelled
@@ -77,7 +77,7 @@ func cancelPendingForm(_ id: String) -> Bool {
 /// any counters at once (the text is exposed either way: typed or offered for Copy) → wait (bounded, no lock held) for
 /// focus to return → verify → type, or reply `.contextLost` with the committed text. A failed commit replies `.failed`
 /// with no text. Rules: `FormCompletion` (KeyloomCore). The agent never touches the clipboard.
-func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String?, String?) -> Void) {
+@MainActor func submitPendingForm(_ id: String, values: Data, reply: @escaping @Sendable (Int, String?, String?) -> Void) {
     guard values.count <= AgentIPC.maxPayloadBytes else { // also enforced at the XPC entry; kept here for direct callers (S10-09)
         reply(FormOutcome.invalid.rawValue, "the form values are too large", nil); return
     }
@@ -94,7 +94,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
         reply(FormOutcome.invalid.rawValue, "\(field.label ?? field.name): \(errors[field.name] ?? "")", nil); return
     }
     formTargets.submitted(target: job.targetPID)
-    func finish(_ outcome: FormOutcome, _ message: String? = nil, _ text: String? = nil) {
+    let finish: @MainActor @Sendable (FormOutcome, String?, String?) -> Void = { outcome, message, text in
         pendingForm.finish(id)
         formTargets.finished(target: job.targetPID, formPending: pendingForm.pending(now: monotonicNs()) != nil)
         reply(outcome.rawValue, message, text)
@@ -111,7 +111,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
             case .success(let o): out = o
             case .failure(let failure): // rolled back, nothing exposed
                 log.error("form expansion failed: \(failure.message, privacy: .private)")
-                finish(.failed, failure.message); return
+                finish(.failed, failure.message, nil); return
             }
             waitForFocus(on: job.targetPID) {
                 let reason = formRejection(job)
@@ -125,7 +125,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
                         finish(.contextLost, nil, out.text); return
                     }
                     log.info("form expansion inserted") // content-free; lets `log stream` time forms (BENCHMARK_PLAN §6)
-                    finish(.inserted)
+                    finish(.inserted, nil, nil)
                 case .contextLost, .failed: // deliver never fails: counters were settled before the wait
                     log.info("form expansion not inserted, offered for copying (counters committed): \(reason ?? "", privacy: .public)")
                     finish(.contextLost, nil, out.text)
@@ -137,7 +137,7 @@ func submitPendingForm(_ id: String, values: Data, reply: @escaping (Int, String
 
 /// Why the result must not be typed now, or nil. Same checks as non-interactive templates, with `formGeneration` for
 /// the typing generation and the original key target (required here: the form itself took focus) for focus.
-private func formRejection(_ job: FormJob) -> String? {
+@MainActor private func formRejection(_ job: FormJob) -> String? {
     guard job.targetPID != 0 else { return "original app unknown" }
     let matched = InsertionContext(typingGeneration: job.generation, frontPID: Int32(truncatingIfNeeded: job.targetPID),
                                    body: job.hit.expansion)
@@ -151,7 +151,7 @@ private func formRejection(_ job: FormJob) -> String? {
 /// is scheduled while idle. After the last one the verification fails and the text is offered for copying.
 private let focusChecks: [Double] = [0, 0.05, 0.15, 0.3, 0.6, 1.0, 1.5]
 
-private func waitForFocus(on pid: Int64, then done: @escaping () -> Void) {
+@MainActor private func waitForFocus(on pid: Int64, then done: @escaping () -> Void) {
     let start = DispatchTime.now()
     func check(_ i: Int) {
         if pid == 0 || Int64(frontWindowOwnerPID() ?? 0) == pid || i + 1 == focusChecks.count { done(); return }

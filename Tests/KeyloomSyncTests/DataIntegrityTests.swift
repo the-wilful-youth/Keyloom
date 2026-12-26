@@ -1,4 +1,5 @@
 import Foundation
+import os
 import KeyloomCore
 import KeyloomStorage
 import SQLite3
@@ -534,8 +535,7 @@ final class CrashingDatabase: SyncDatabase {
         SyncRecord(kind: .snippet, id: s.id.uuidString, revision: 1, modifiedAt: Date(), deviceID: "peerdevice", deleted: false,
                    payload: try enc.encode(s))
     }
-    let lock = NSLock()
-    var updates = 0, conflicts = 0, failures: [String] = []
+    let tally = OSAllocatedUnfairLock(initialState: (updates: 0, conflicts: 0, failures: [String]()))
     DispatchQueue.concurrentPerform(iterations: 8) { worker in
         do {
             let store = try SnippetStore(url: url, checkIntegrity: false)
@@ -550,10 +550,11 @@ final class CrashingDatabase: SyncDatabase {
                 // Everyone also races on one snippet with optimistic concurrency.
                 var s = try #require(try store.find(";shared"))
                 s.content = "\(worker)-\(i)"
-                do { try store.update(s); lock.withLock { updates += 1 } } catch StoreError.conflict { lock.withLock { conflicts += 1 } }
+                do { try store.update(s); tally.withLock { $0.updates += 1 } } catch StoreError.conflict { tally.withLock { $0.conflicts += 1 } }
             }
-        } catch { lock.withLock { failures.append("\(worker): \(error)") } }
+        } catch { tally.withLock { $0.failures.append("\(worker): \(error)") } }
     }
+    let (updates, conflicts, failures) = tally.withLock { ($0.updates, $0.conflicts, $0.failures) }
     #expect(failures.isEmpty, "\(failures)")
     let store = try SnippetStore(url: url)
     var db: OpaquePointer?

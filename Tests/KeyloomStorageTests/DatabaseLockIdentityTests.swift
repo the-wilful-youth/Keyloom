@@ -50,7 +50,7 @@ private func tempFolder() throws -> URL {
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     var held = try DatabaseMaintenanceLock.tryAcquire(at: url, .exclusive, bypassingProcessRegistry: true)
     var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-    let original = (Int32(0)..<4096).first { fcntl($0, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix(url.deletingLastPathComponent().lastPathComponent + "/" + DatabaseMaintenanceLock.fileName) }
+    let original = (Int32(0)..<4096).first { fcntl($0, F_GETPATH, &path) == 0 && String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self).hasSuffix(url.deletingLastPathComponent().lastPathComponent + "/" + DatabaseMaintenanceLock.fileName) }
     let shared = dup(try #require(original)) // what a concurrently spawned child holds until its exec
     defer { close(shared) }
     #expect(held != nil)
