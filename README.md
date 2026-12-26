@@ -27,7 +27,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 - **Free and open source:** Apache 2.0, no account, no server, no telemetry.
 
 > [!NOTE]
-> **Keyloom 1.1.1** is the current release ([release notes](docs/releases/1.1.1.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading.
+> **Keyloom 1.2.0** is the upcoming release ([release notes](docs/releases/1.2.0.md); current published release: [1.1.1](docs/releases/1.1.1.md)). It is signed with the project's own certificate but **not notarised by Apple**, so macOS asks you to approve the first launch. Runtime verification so far covers macOS 27.3 on Apple silicon; Intel Macs are untested. Back up your snippets before upgrading — and if you use sync, update every Mac to 1.2.0 before setting a sync password.
 
 ## Contents
 
@@ -44,7 +44,7 @@ Type `;sig` and it becomes your signature, in any app. Keyloom turns short abbre
 | **Backups** | Verified backups and restore, plus optional daily or weekly automatic backups to a folder you choose |
 | **Command line** | The bundled `keyloom` CLI manages snippets, templates, import/export, backups and the background agent |
 | **Interface** | Three-column library, inspector, System/Light/Dark appearance, three densities, Liquid Glass on macOS 26 |
-| **Sync** *(experimental)* | End-to-end encrypted sync through a folder your Macs share (iCloud Drive, Google Drive, Dropbox). Not yet tested with real providers ([sync](docs/user-guide/sync.md)) |
+| **Sync** *(experimental)* | End-to-end encrypted sync with a sync password, either by signing in with Google Drive (or OneDrive when configured) or through a shared folder (iCloud Drive, Google Drive, OneDrive, Dropbox). App-only; agent and CLI stay network-free ([sync](docs/user-guide/sync.md), [cloud-sync](docs/development/cloud-sync.md)) |
 
 ## How it works
 
@@ -114,14 +114,14 @@ More in the [user guide](docs/user-guide/usage.md).
 
 **Check for Updates…** (Keyloom menu, menu bar or Settings → About) runs only when you click it. It finds the release on GitHub, verifies a manifest signed with the project's Ed25519 key and downloads only after you confirm, checking size and SHA-256. Keyloom never checks in the background.
 
-*Coming in the next release:* **Install and Relaunch**, which replaces the app in place after verifying that the update is signed by the same certificate as your installed copy, and moves the old version to the Trash. See [updates](docs/development/updates.md#in-app-install).
+**Install and Relaunch** replaces the app in place after verifying that the update is signed by the same certificate as your installed copy, and moves the old version to the Trash (Put Back rolls back). After updating, the first launch shows a **What's New** window (also under **Help → What's New in Keyloom**). See [updates](docs/development/updates.md#in-app-install).
 
 ## Privacy and security
 
 - Keystrokes are matched in memory and never written to disk or logs. Secure Input (password fields) is respected.
 - The agent has no network code; it accepts XPC connections only from Keyloom signed with the same certificate.
 - Templates can't run code, open files or reach the network.
-- Sync and backups are local files you control. Sync is end-to-end encrypted with AES-GCM under a key that only your Macs can unlock, with a sync password you choose; sensitive variables are excluded from sync and from backups unless you choose otherwise.
+- Sync and backups are end-to-end encrypted with AES-GCM under a key unlocked by a sync password you choose; sensitive variables are excluded from sync and from backups unless you choose otherwise. If you turn on sign-in sync, Keyloom connects only to Google Drive's hidden app folder or OneDrive's `Apps/Keyloom` folder with encrypted files they can't read.
 - Updates are verified with Ed25519 signatures, with replay and downgrade protection.
 
 Read more in [privacy](docs/user-guide/privacy.md), the [threat model](docs/security/threat-model.md) and the [security review](docs/security/security-review.md).
@@ -163,7 +163,8 @@ Sign local builds with the local identity: ad-hoc builds lose their permissions 
 | `KeyloomCore` | Matching engine, snippet rules, safety checks (pure Swift) |
 | `KeyloomTemplates` | Template parser, validator and evaluator |
 | `KeyloomStorage` | SQLite storage on the system library, migrations, backups |
-| `KeyloomSync` | Encrypted folder sync (CryptoKit) |
+| `KeyloomSync` | Encrypted sync engine and folder transport (CryptoKit) |
+| `KeyloomCloud` | OAuth 2.0 + PKCE sign-in, Google Drive and OneDrive transports (app only) |
 | `KeyloomMigration` | Importers for CSV/TSV, Espanso and macOS Text Replacements |
 | `KeyloomUpdate` | Signed update manifests and version policy |
 | `KeyloomIPC` | App ↔ agent XPC protocol and code-signature checks |
