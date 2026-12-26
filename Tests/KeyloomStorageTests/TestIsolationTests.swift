@@ -106,12 +106,30 @@ import Testing
     }
 
     // Latch: a process bound to a test database never switches (beta.3 teardown removed the marker under a live process).
-    @Test func latchNeverBoundStaysUnchanged() throws {
-        for _ in 0..<3 { #expect(resolve([:]) == .success(nil)) }
-        try mark("relative") // a refusal doesn't bind either
+    @Test func refusalBindsNothing() throws {
+        try mark("relative")
         guard case .failure = resolve([:]) else { Issue.record("must refuse"); return }
+        guard case .failure = resolve([:]) else { Issue.record("must refuse again"); return }
+        #expect(!latch.isBound && !latch.isBoundToReal)
         try FileManager.default.removeItem(at: TestIsolation.markerURL(home: home))
         #expect(resolve([:]) == .success(nil))
+    }
+    // Startup-only (2026-12-27: a preview session wrote a marker under the running login agent, which switched to the
+    // preview's 1-snippet database and then refused every reload once the marker was gone).
+    @Test func processStartedWithoutMarkerKeepsTheRealDatabase() throws {
+        #expect(resolve([:]) == .success(nil))
+        #expect(latch.isBoundToReal)
+        let db = try testDB(); try mark(db.path) // a valid marker created later is ignored
+        #expect(resolve([:]) == .success(nil))
+        try mark("relative") // so is an invalid one
+        #expect(resolve([:]) == .success(nil))
+        #expect(!TestIsolation.isActive(home: home, environment: [:], latch: latch))
+        #expect(!latch.isBound)
+    }
+    @Test func processStartedWithMarkerIsIsolated() throws {
+        let db = try testDB(); try mark(db.path)
+        #expect(TestIsolation.isActive(home: home, environment: [:], latch: latch))
+        #expect(latch.isBound && !latch.isBoundToReal)
     }
     @Test func latchRefusesWhenTheMarkerDisappears() throws {
         let db = try testDB(); try mark(db.path)

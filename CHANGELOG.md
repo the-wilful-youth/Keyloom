@@ -5,6 +5,7 @@ All notable changes to Keyloom are documented here. The format follows [Keep a C
 ## [Unreleased]
 
 ### Changed
+- **Test isolation is decided at startup:** a Keyloom process that started without a test-isolation marker keeps the real database for its whole life, so an isolation session started while the agent runs can no longer switch it to a test database and leave it refusing reloads (TE-04). Unit-tested.
 - **Swift 6.4 and the Swift 6 language mode:** `Package.swift` now uses `swift-tools-version:6.4`, so every target is built with complete data-race checking (0 warnings). Building needs Xcode 27 or its Command Line Tools; the app still runs on macOS 14+. CI moved to GitHub's `xcode-27` runner. No intended behaviour change; the agent's runtime check is pending ([V-35](docs/VALIDATION_BACKLOG.md)). Unit tests and CLI tests pass.
 
 ## [1.2.1] — Unreleased (build 29)
