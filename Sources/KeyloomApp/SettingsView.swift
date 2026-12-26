@@ -247,6 +247,13 @@ private struct ExpansionSettings: View {
                         .disabled(!agent.canControl)
                 }
             }
+            Section("Feedback") {
+                SettingsRow(title: "Play sound after expansion",
+                            description: "Plays a subtle system sound (Tink) whenever a snippet finishes expanding.") {
+                    Toggle("Play sound after expansion", isOn: $settings.playExpansionSound)
+                        .labelsHidden()
+                }
+            }
             Section("New snippets") {
                 SettingsRow(title: "Default trigger") {
                     Picker("Default trigger", selection: $settings.defaultTrigger) {

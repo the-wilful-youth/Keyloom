@@ -231,6 +231,8 @@ public enum InterfaceDensity: String, CaseIterable, Sendable {
 public final class AppSettings {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let isTestIsolated: () -> Bool
+    @ObservationIgnored private let expansionSoundFile: URL
+    @ObservationIgnored private let notifyChange: () -> Void
 
     /// Menu bar icon. When shown, closing the window keeps Keyloom in the menu bar; otherwise closing quits the app.
     /// Equal assignments are ignored: MenuBarExtra(isInserted:) writes the binding back on every scene update, and a
@@ -264,6 +266,17 @@ public final class AppSettings {
     private var densityStorage: InterfaceDensity
     public var onboardingCompleted: Bool { didSet { defaults.set(onboardingCompleted, forKey: "onboardingCompleted") } }
     public var defaultTrigger: Trigger { didSet { defaults.set(defaultTrigger.rawValue, forKey: "defaultTrigger") } }
+    /// Subtle system sound (`Tink.aiff`) played by the background agent when an expansion finishes.
+    public var playExpansionSound: Bool {
+        get { expansionSoundStorage }
+        set {
+            guard newValue != expansionSoundStorage else { return }
+            expansionSoundStorage = newValue
+            if newValue { AgentStateFile.write(expansionSoundFile) } else { AgentStateFile.remove(expansionSoundFile) }
+            notifyChange()
+        }
+    }
+    private var expansionSoundStorage: Bool
     /// Automatic backups (Settings → Data & Backups).
     public var autoBackupFrequency: BackupFrequency { didSet { defaults.set(autoBackupFrequency.rawValue, forKey: "autoBackup.frequency") } }
     public var autoBackupFolder: String? { didSet { defaults.set(autoBackupFolder, forKey: "autoBackup.folder") } }
@@ -272,15 +285,22 @@ public final class AppSettings {
     /// Mirrors SMAppService.mainApp (the menu bar app at login; independent of the agent).
     public private(set) var openAtLogin = false
 
-    public init(defaults: UserDefaults = .standard, isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive }) {
+    public init(defaults: UserDefaults = .standard,
+                isTestIsolated: @escaping () -> Bool = { TestIsolation.isActive },
+                expansionSoundFile: URL = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Application Support/Keyloom/\(AgentStateFile.expansionSoundFileName)"),
+                notifyChange: @escaping () -> Void = { ChangeNotification.post() }) {
         self.defaults = defaults
         self.isTestIsolated = isTestIsolated
+        self.expansionSoundFile = expansionSoundFile
+        self.notifyChange = notifyChange
         defaults.register(defaults: ["showMenuBarIcon": true])
         menuBarIconStorage = defaults.bool(forKey: "showMenuBarIcon")
         appearanceStorage = defaults.string(forKey: "appearance").flatMap(AppAppearance.init(rawValue:)) ?? .system
         densityStorage = defaults.string(forKey: "interfaceDensity").flatMap(InterfaceDensity.init(rawValue:)) ?? .balanced
         onboardingCompleted = defaults.bool(forKey: "onboardingCompleted")
         defaultTrigger = Trigger(rawValue: defaults.string(forKey: "defaultTrigger") ?? "") ?? .immediate
+        expansionSoundStorage = AgentStateFile.exists(expansionSoundFile)
         autoBackupFrequency = defaults.string(forKey: "autoBackup.frequency").flatMap(BackupFrequency.init(rawValue:)) ?? .off
         autoBackupFolder = defaults.string(forKey: "autoBackup.folder")
         let keep = defaults.integer(forKey: "autoBackup.keep")

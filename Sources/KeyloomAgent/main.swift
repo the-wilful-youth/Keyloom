@@ -41,6 +41,9 @@ var templateVariables: [String: String] = [:]
 let templateQueue = DispatchQueue(label: "com.keyloom.agent.templates", qos: .userInitiated)
 private let supportDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Keyloom")
 private let pausedFile = supportDirectory.appendingPathComponent("agent-paused")
+private let expansionSoundFile = supportDirectory.appendingPathComponent(AgentStateFile.expansionSoundFileName)
+private var expansionSoundEnabled = false
+private var expansionSoundID: SystemSoundID = 0
 private let launchedByLaunchd = ProcessInfo.processInfo.environment["KEYLOOM_LAUNCHD_JOB"] == "1" // set in the plist
 private var statusToken: Int32 = 0
 private var lastPostGranted = false
@@ -301,8 +304,23 @@ private var terminalCheckBundle: String?
         return false
     }
     log.debug("expansion performed") // never log shortcut or body
+    if expansionSoundEnabled { playExpansionSound() }
     if multilineBlocked { multilineBlocked = false; publishStatus() }
     return true
+}
+
+@MainActor private func playExpansionSound() {
+    if expansionSoundID == 0 {
+        let url = URL(fileURLWithPath: "/System/Library/Sounds/Tink.aiff") as CFURL
+        var id: SystemSoundID = 0
+        if AudioServicesCreateSystemSoundID(url, &id) == kAudioServicesNoError {
+            expansionSoundID = id
+        } else {
+            AudioServicesPlayAlertSound(kSystemSoundID_UserPreferredAlert)
+            return
+        }
+    }
+    AudioServicesPlaySystemSound(expansionSoundID)
 }
 
 private let callback: CGEventTapCallBack = { _, type, event, _ in
@@ -456,6 +474,7 @@ nonisolated(unsafe) private var lastStamp: SnippetStore.FileStamp?
         let ms = millis(since: start)
         DispatchQueue.main.async {
             reloading = false
+            expansionSoundEnabled = AgentStateFile.exists(expansionSoundFile)
             switch result {
             case nil: publish() // unchanged: nothing read, nothing swapped
             case .success(let new): install(new, loadMs: ms)
@@ -591,6 +610,7 @@ guard let instanceLock = DatabaseMaintenanceLock.tryHoldAgentLock(at: lockURL) e
 }
 notify_register_check(AgentStatus.notificationName, &statusToken)
 paused = AgentStateFile.exists(pausedFile) // the user's choice survives restarts (a preference, not a security control)
+expansionSoundEnabled = AgentStateFile.exists(expansionSoundFile)
 
 // KEYLOOM_NO_TAP is a compile-time test flag (never set in release builds): it skips permissions and the tap so the
 // storage/reload path can be exercised without TCC grants.
