@@ -49,7 +49,10 @@ deconfigure() {
   each_user stop keyloom-agent.service
   # The udev rule goes with the package; give /dev/uinput back its kernel default now rather than at the next boot,
   # so a group created later with the same gid can't write to it.
-  if [ -c /dev/uinput ]; then chown root:root /dev/uinput && chmod 0600 /dev/uinput || true; fi
+  if [ -c /dev/uinput ]; then
+    chown root:root /dev/uinput || true
+    chmod 0600 /dev/uinput || true
+  fi
   if booted; then
     systemctl disable --now keyloom-inputd.service || true
   else
