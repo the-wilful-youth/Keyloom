@@ -141,6 +141,18 @@ compiled and packaged; nothing below has run on a real desktop yet.
   .deb carries the `GROUP="keyloom"` rule), and `scripts/test-cli.sh` natively on macOS. Not run: shellcheck on the
   changed `keyloom-setup` and `test-cli.sh` (CI's lint job has it), anything on a real distribution.
 
+- Package install and removal in throwaway containers (2026-12-27, aarch64 packages built from this commit, systemd
+  not PID 1, so `keyloom-setup` took its not-booted branch): `.deb` on Ubuntu 24.04 (`apt install`, `apt purge`),
+  `.rpm` on Fedora 45 (`dnf install`, `dnf remove`), `.tar.gz` on Ubuntu 24.04 (`install.sh`, `uninstall.sh`). Each:
+  users `keyloom` (groups `input keyloom`) and group `keyloom-agent` created, agent `root:keyloom-agent 2755`,
+  `keyloom-inputd` enabled, agent not enabled globally, `keyloom help` runs, `keyloom-setup configure` re-run keeps the
+  agent's mode, removal deletes every file, `/usr/libexec/keyloom`, `/usr/share/doc/keyloom` and the inputd enable link
+  (the deb purge and the tarball also delete the `keyloom` user; the rpm keeps it by design). This found one defect,
+  fixed and re-checked: the rpm left `/usr/libexec/keyloom` and `/usr/share/doc/keyloom` behind (cargo-generate-rpm
+  records no directories; `%postun` now removes them if empty). `check-packages.sh` now reads rpm owners with `--qf`
+  (`-qlv` truncated `keyloom-agent`) and expects `0/0` in the deb listing, as CI's dpkg prints. Not covered by this:
+  anything that needs a booted systemd (starting inputd, udev, `/dev/uinput`), the x86_64 packages, the AUR package.
+
 ### Built or written, not yet run on a real system
 
 - **Packages** (`.deb`, `.rpm`, `.tar.gz`): file list and modes are checked by `scripts/check-packages.sh`; installing,
