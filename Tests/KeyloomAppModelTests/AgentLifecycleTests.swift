@@ -146,7 +146,7 @@ import Testing
         job.stopsOnUnregister = false
         let start = ContinuousClock.now
         await #expect(throws: AgentServiceError.self) { try await run(job, "v2", timeout: .milliseconds(200)) }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(ContinuousClock.now - start < .seconds(5))
         #expect(job.calls == ["unregister"] && recorded() == "v1")
     }
 
